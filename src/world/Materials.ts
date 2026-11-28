@@ -413,7 +413,7 @@ export function createXiaoyaoRobeTexture(): THREE.CanvasTexture {
 }
 
 export function createShushanSkyDome(panoramaUrl?: string): THREE.Mesh {
-  const geo = new THREE.SphereGeometry(140, 48, 32);
+  const geo = new THREE.SphereGeometry(140, 56, 36);
 
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -422,7 +422,7 @@ export function createShushanSkyDome(panoramaUrl?: string): THREE.Mesh {
       uTime: { value: 0 },
       uPanorama: { value: null as THREE.Texture | null },
       uHasPanorama: { value: 0 },
-      uMoonDir: { value: new THREE.Vector3(-0.35, 0.32, -0.88).normalize() },
+      uMoonDir: { value: new THREE.Vector3(-0.35, 0.34, -0.87).normalize() },
       uSkyTint: { value: new THREE.Color('#ffffff') },
       uSkyAdd: { value: new THREE.Color('#000000') },
     },
@@ -461,7 +461,7 @@ export function createShushanSkyDome(panoramaUrl?: string): THREE.Mesh {
         float v = 0.0, a = 0.5;
         for (int i = 0; i < 4; i++) {
           v += a * noise(p);
-          p *= 2.04;
+          p *= 2.03;
           a *= 0.5;
         }
         return v;
@@ -469,39 +469,76 @@ export function createShushanSkyDome(panoramaUrl?: string): THREE.Mesh {
 
       void main() {
         vec3 d = normalize(vDir);
-        vec3 zenith = vec3(0.025, 0.048, 0.112);
-        vec3 midSky = vec3(0.072, 0.135, 0.228);
-        vec3 horizon = vec3(0.135, 0.225, 0.31);
-        vec3 below = vec3(0.05, 0.088, 0.145);
-        vec3 col = d.y >= 0.0
-          ? mix(horizon, mix(midSky, zenith, smoothstep(0.08, 0.72, d.y)), smoothstep(0.0, 0.38, d.y))
-          : mix(horizon, below, smoothstep(0.0, -0.35, d.y));
 
-        if (d.y > -0.05) {
-          vec2 cuv = d.xz / (max(d.y, 0.08) + 0.22) * 1.4 + vec2(uTime * 0.008, 0.0);
-          float cl = fbm(cuv * 1.7);
-          float clMask = smoothstep(0.46, 0.78, cl) * smoothstep(-0.02, 0.25, d.y) * smoothstep(0.95, 0.22, d.y);
-          col = mix(col, vec3(0.30, 0.45, 0.56), clMask * 0.40);
+        // Luminous twilight Xianxia gradient fallback (never muddy dark)
+        vec3 zenith = vec3(0.045, 0.088, 0.195);
+        vec3 midSky = vec3(0.105, 0.225, 0.345);
+        vec3 horizon = vec3(0.275, 0.410, 0.465);
+        vec3 warmBand = vec3(0.76, 0.62, 0.42);
+        vec3 below = vec3(0.095, 0.195, 0.270);
+
+        vec3 baseSky = d.y >= 0.0
+          ? mix(horizon, mix(midSky, zenith, smoothstep(0.08, 0.72, d.y)), smoothstep(0.0, 0.40, d.y))
+          : mix(horizon, below, smoothstep(0.0, -0.38, d.y));
+
+        // Warm golden-peach horizon atmospheric glow
+        float horizonGlow = exp(-abs(d.y - 0.02) * 9.5);
+        baseSky += warmBand * horizonGlow * 0.24;
+
+        // Subtle drifting luminous golden-cyan cloud wisps across mid/upper sky
+        float cloudWisp = 0.0;
+        if (d.y > -0.08) {
+          vec2 cuv = d.xz / (max(d.y, 0.10) + 0.26) * 1.35 + vec2(uTime * 0.009, -uTime * 0.004);
+          float cl1 = fbm(cuv * 1.55);
+          float cl2 = fbm(cuv * 2.65 - vec2(uTime * 0.012, 0.0));
+          float cl = cl1 * 0.65 + cl2 * 0.35;
+          cloudWisp = smoothstep(0.45, 0.80, cl) * smoothstep(-0.06, 0.18, d.y) * smoothstep(0.92, 0.16, d.y);
+          vec3 wispCol = mix(vec3(0.96, 0.82, 0.58), vec3(0.46, 0.86, 0.90), smoothstep(0.02, 0.36, d.y));
+          baseSky = mix(baseSky, wispCol, cloudWisp * 0.36);
         }
 
+        // Soft moon/sun celestial aura & disc
         float mDot = max(dot(d, normalize(uMoonDir)), 0.0);
-        float moonHalo = pow(mDot, 16.0) * 0.44 + pow(mDot, 90.0) * 0.58;
-        float moonDisc = smoothstep(0.9968, 0.9984, mDot);
-        col += vec3(0.52, 0.75, 0.88) * moonHalo;
-        col = mix(col, vec3(1.06, 1.05, 0.94), moonDisc);
+        float moonCorona = pow(mDot, 10.0) * 0.32 + pow(mDot, 48.0) * 0.44;
+        float moonCore = pow(mDot, 220.0) * 0.55;
+        float moonDisc = smoothstep(0.9968, 0.9985, mDot);
 
-        // Crisp twinkling night starfield in upper celestial dome
-        if (d.y > 0.10) {
-          vec2 starUv = floor(d.xz / (d.y + 0.35) * 95.0);
-          float sh = hash(starUv);
-          float star = smoothstep(0.9945, 0.9995, sh) * (0.55 + 0.45 * sin(uTime * 2.2 + sh * 62.0));
-          col += vec3(0.75, 0.88, 1.05) * star * smoothstep(0.10, 0.45, d.y);
-        }
-
+        vec3 col = baseSky;
         if (uHasPanorama > 0.5) {
           vec3 pano = texture2D(uPanorama, vUv).rgb;
-          col = mix(col, pano * 0.98, 0.76);
-          col += vec3(0.40, 0.63, 0.78) * moonHalo * 0.26;
+          // Crisp luminous clarity lift without blowing out highlights
+          vec3 crispPano = pano * 1.07 + vec3(0.012, 0.018, 0.024);
+          col = mix(baseSky, crispPano, 0.86);
+
+          // Blend subtle animated golden-cyan cloud wisps over the panorama so the sky feels alive
+          vec3 driftTint = mix(vec3(0.98, 0.84, 0.56), vec3(0.45, 0.90, 0.88), smoothstep(0.04, 0.34, d.y));
+          col += driftTint * cloudWisp * 0.11;
+
+          // Subtle animated emerald-gold twilight aurora veil
+          float az = atan(d.z, d.x);
+          float auroraWave = sin(az * 4.0 + uTime * 0.28 + sin(az * 7.0 - uTime * 0.18) * 0.7) * 0.5 + 0.5;
+          float auroraMask = smoothstep(0.04, 0.20, d.y) * smoothstep(0.48, 0.18, d.y) * pow(auroraWave, 2.2);
+          vec3 auroraCol = mix(vec3(0.28, 0.86, 0.76), vec3(0.96, 0.80, 0.46), 0.5 + 0.5 * sin(az * 2.0 + uTime * 0.15));
+          col += auroraCol * auroraMask * 0.10;
+
+          // Soft warm atmospheric horizon haze & luminous moon/sun halo
+          col += vec3(0.92, 0.78, 0.54) * horizonGlow * 0.08;
+          col += vec3(0.68, 0.86, 0.96) * moonCorona * 0.28 + vec3(1.0, 0.95, 0.80) * moonCore * 0.30;
+        } else {
+          col += vec3(0.58, 0.82, 0.94) * moonCorona + vec3(1.0, 0.95, 0.82) * moonCore;
+          col = mix(col, vec3(1.08, 1.05, 0.94), moonDisc);
+        }
+
+        // Shimmering celestial starlight in upper twilight dome
+        if (d.y > 0.14) {
+          float upperMask = smoothstep(0.14, 0.46, d.y);
+          vec2 starUv1 = floor(d.xz / (d.y + 0.36) * 96.0);
+          float sh1 = hash(starUv1);
+          float s1 = smoothstep(0.9935, 0.9994, sh1) * (0.55 + 0.45 * sin(uTime * 2.4 + sh1 * 72.0));
+          vec2 starUv2 = floor(d.xz / (d.y + 0.42) * 148.0 + 17.3);
+          float sh2 = hash(starUv2);
+          float s2 = smoothstep(0.9955, 0.9997, sh2) * (0.5 + 0.5 * cos(uTime * 3.1 + sh2 * 54.0));
+          col += (vec3(0.84, 0.94, 1.08) * s1 + vec3(1.0, 0.92, 0.76) * s2 * 0.8) * upperMask * 0.85;
         }
 
         gl_FragColor = vec4(col * uSkyTint + uSkyAdd * smoothstep(0.65, -0.18, d.y), 1.0);
@@ -517,6 +554,9 @@ export function createShushanSkyDome(panoramaUrl?: string): THREE.Mesh {
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.anisotropy = 4;
         mat.uniforms.uPanorama.value = tex;
         mat.uniforms.uHasPanorama.value = 1;
       },

@@ -1,6 +1,16 @@
 import * as THREE from 'three';
 import { clamp, damp, easeInOutCubic } from '../utils/math';
 
+export type InspectFocusTarget = 'full' | 'face' | 'torso' | 'waist' | 'boots';
+
+const INSPECT_FOCUS_LOOK_Y: Record<InspectFocusTarget, number> = {
+  full: 0.94,
+  face: 1.54,
+  torso: 1.24,
+  waist: 0.96,
+  boots: 0.36,
+};
+
 interface CutsceneState {
   active: boolean;
   elapsed: number;
@@ -31,6 +41,7 @@ export class CameraRig {
   private followRamp = 1.0;
   private prevHeroZ: number | null = null;
   private forwardZBias = -0.85;
+  private inspectLookY = 0.94;
 
   private readonly cutscene: CutsceneState = {
     active: false,
@@ -77,43 +88,68 @@ export class CameraRig {
   }
 
   /**
-   * Moonlit front-facing title lobby framing:
-   * - Portrait: frames front-facing Li Xiaoyao in the unobstructed upper-center window above the bottom dock.
-   * - Landscape / Desktop: frames Li Xiaoyao cleanly in the left 46% showcase pane beside the right lobby panel.
+   * Moonlit front-facing interactive 360° title lobby framing:
+   * - Defaults to gentle front breathing sway until the user drags on the Lobby 3D canvas.
+   * - Supports full 360° yaw orbit, wide vertical pitch (-0.45..+0.82 rad), and smooth zoom.
+   * - Portrait: frames Li Xiaoyao in the unobstructed middle window above the bottom dock.
+   * - Landscape / Desktop: frames Li Xiaoyao cleanly in the left showcase pane beside the right lobby card.
    */
-  updateTitleOrbit(heroPos: THREE.Vector3, elapsed: number, isPortrait = false): void {
+  updateTitleOrbit(
+    heroPos: THREE.Vector3,
+    elapsed: number,
+    isPortrait = false,
+    userYawOffset = 0,
+    userPitchOffset = 0,
+    userZoom = 0,
+    userInteracted = false,
+  ): void {
     const aspect = Math.max(0.35, this.camera.aspect || (isPortrait ? 390 / 844 : 16 / 9));
     const portraitView = isPortrait || aspect < 0.92;
-    const sway = Math.sin(elapsed * 0.28) * 0.14;
+    const zT = clamp(userZoom, 0, 1);
+    const sway = userInteracted ? 0 : Math.sin(elapsed * 0.28) * 0.14;
+    const orbitYaw = userYawOffset + sway;
+    const clampedPitch = clamp(userPitchOffset, -0.45, 0.82);
 
     if (portraitView) {
-      const dist = 4.35;
-      const lookY = heroPos.y + 0.58;
-      const camY = heroPos.y + 1.65 + Math.sin(elapsed * 0.48) * 0.05;
+      const baseDist = 4.35;
+      const closeDist = 1.68;
+      const dist = baseDist + (closeDist - baseDist) * zT;
+      const lookY = heroPos.y + 0.58 + (1.42 - 0.58) * zT;
+      const basePitch = 0.22 * (1 - zT) + 0.04 * zT;
+      const pitch = clamp(basePitch + clampedPitch, -0.45, 0.86);
+      const horizDist = dist * Math.cos(pitch);
+      const bob = userInteracted ? 0 : Math.sin(elapsed * 0.48) * 0.045;
+      const camY = Math.max(heroPos.y + 0.18, lookY + dist * Math.sin(pitch) + bob);
       this.currentLook.set(heroPos.x, lookY, heroPos.z);
       this.currentPos.set(
-        heroPos.x + Math.sin(sway) * dist,
+        heroPos.x + Math.sin(orbitYaw) * horizDist,
         camY,
-        heroPos.z + Math.cos(sway) * dist,
+        heroPos.z + Math.cos(orbitYaw) * horizDist,
       );
     } else {
-      const dist = 4.85;
-      const lookY = heroPos.y + 1.06;
-      const camY = heroPos.y + 1.50 + Math.sin(elapsed * 0.45) * 0.05;
+      const baseDist = 4.75;
+      const closeDist = 1.62;
+      const dist = baseDist + (closeDist - baseDist) * zT;
+      const lookY = heroPos.y + 1.02 + (1.50 - 1.02) * zT;
+      const basePitch = 0.09 * (1 - zT) + 0.02 * zT;
+      const pitch = clamp(basePitch + clampedPitch, -0.45, 0.86);
+      const horizDist = dist * Math.cos(pitch);
+      const bob = userInteracted ? 0 : Math.sin(elapsed * 0.45) * 0.045;
+      const camY = Math.max(heroPos.y + 0.18, lookY + dist * Math.sin(pitch) + bob);
       const fovRad = THREE.MathUtils.degToRad(this.camera.fov || 40);
-      const actualDist = Math.hypot(dist, camY - lookY);
+      const actualDist = Math.hypot(horizDist, camY - lookY);
       const halfH = actualDist * Math.tan(fovRad * 0.5);
       const halfW = halfH * aspect;
       const leftZoneRatio = aspect > 1.85 ? 0.46 : 0.50;
       const targetNdcX = clamp(leftZoneRatio - 1, -0.64, -0.42);
       const rightShift = Math.abs(targetNdcX) * halfW;
 
-      const rightX = Math.cos(sway);
-      const rightZ = -Math.sin(sway);
+      const rightX = Math.cos(orbitYaw);
+      const rightZ = -Math.sin(orbitYaw);
       const lookX = heroPos.x + rightX * rightShift;
       const lookZ = heroPos.z + rightZ * rightShift;
-      const camX = lookX + Math.sin(sway) * dist;
-      const camZ = lookZ + Math.cos(sway) * dist;
+      const camX = lookX + Math.sin(orbitYaw) * horizDist;
+      const camZ = lookZ + Math.cos(orbitYaw) * horizDist;
 
       this.currentLook.set(lookX, lookY, lookZ);
       this.currentPos.set(camX, camY, camZ);
@@ -132,12 +168,19 @@ export class CameraRig {
     this.camera.lookAt(this.currentLook);
   }
 
+  snapInspectFocus(focusTarget: InspectFocusTarget = 'full', zoomFactor = 0): void {
+    const zT = clamp(zoomFactor, 0, 1);
+    this.inspectLookY =
+      focusTarget === 'full'
+        ? INSPECT_FOCUS_LOOK_Y.full + (INSPECT_FOCUS_LOOK_Y.face - INSPECT_FOCUS_LOOK_Y.full) * zT
+        : INSPECT_FOCUS_LOOK_Y[focusTarget];
+  }
+
   /**
-   * Honor-of-Kings 360° Turntable + Face Close-Up Zoom Dressing-Room Camera:
-   * - At yawOffset = 0, camera sits directly in front of the Hero's face.
-   * - zoomFactor (0..1) smoothly transitions between Full-Body Showcase and Head/Face Portrait Close-Up.
-   * - pitchOffset (-0.28..0.34 rad) tilts camera elevation while keeping camY >= 0.45.
-   * - Shifts lookAt + camPos along camera +right so Hero stays dead-center in the LEFT 44% pane at all zooms & 360° angles.
+   * Honor-of-Kings Multi-Axis 360° Full-Inspection Dressing-Room & Full-Screen Showcase Camera:
+   * - Full 360° horizontal orbit (`yawOffset`) with wide vertical pitch (`-0.50 .. +0.88 rad`) and camY >= heroPos.y + 0.18.
+   * - Continuous zoom (`zoomFactor` 0..1) + Focus Target (`'full' | 'face' | 'torso' | 'waist' | 'boots'`) with smooth damped `lookY`.
+   * - Full-Screen Pure 360° Mode (`fullscreen = true`): sets `targetNdcX = 0` (`panelRatio = 1.0`) so Li Xiaoyao is dead-center!
    */
   updateShopPreview(
     heroPos: THREE.Vector3,
@@ -147,35 +190,64 @@ export class CameraRig {
     leftPanelRatio?: number,
     pitchOffset = 0,
     zoomFactor = 0,
+    fullscreen = false,
+    focusTarget: InspectFocusTarget = 'full',
+    dt = 0.016,
   ): void {
     const aspect = Math.max(0.35, this.camera.aspect || (isPortrait ? 390 / 844 : 844 / 390));
     const portraitView = isPortrait || aspect < 1;
-    const panelRatio = leftPanelRatio ?? (portraitView ? 0.44 : aspect > 1.9 ? 0.44 : 0.47);
+    const panelRatio = fullscreen
+      ? 1.0
+      : (leftPanelRatio ?? (portraitView ? 0.44 : aspect > 1.9 ? 0.44 : 0.47));
     const zT = clamp(zoomFactor, 0, 1);
 
-    const fullDist = portraitView
-      ? clamp(1.83 / Math.max(0.43, aspect), 3.85, 4.15)
-      : aspect > 1.9
-        ? 3.62
-        : 3.58;
-    const closeDist = portraitView ? 1.50 : 1.38;
+    const fullDist = fullscreen
+      ? portraitView
+        ? clamp(1.76 / Math.max(0.43, aspect), 3.65, 4.10)
+        : aspect > 1.9
+          ? 3.72
+          : 3.68
+      : portraitView
+        ? clamp(1.83 / Math.max(0.43, aspect), 3.85, 4.15)
+        : aspect > 1.9
+          ? 3.62
+          : 3.58;
+
+    const closeDistByFocus: Record<InspectFocusTarget, number> = {
+      full: portraitView ? 1.46 : 1.36,
+      face: portraitView ? 1.44 : 1.32,
+      torso: portraitView ? 1.92 : 1.78,
+      waist: portraitView ? 1.95 : 1.82,
+      boots: portraitView ? 2.05 : 1.88,
+    };
+    const closeDist = closeDistByFocus[focusTarget];
     const dist = fullDist + (closeDist - fullDist) * zT;
 
-    const lookY = heroPos.y + 0.94 + (1.48 - 0.94) * zT;
-    const clampedPitch = clamp(pitchOffset, -0.28, 0.34);
-    const basePitch = 0.085 * (1 - zT) + 0.02 * zT;
-    const pitch = clamp(basePitch + clampedPitch, -0.28, 0.44);
+    const desiredLocalLookY =
+      focusTarget === 'full'
+        ? INSPECT_FOCUS_LOOK_Y.full + (INSPECT_FOCUS_LOOK_Y.face - INSPECT_FOCUS_LOOK_Y.full) * zT
+        : INSPECT_FOCUS_LOOK_Y[focusTarget];
+    if (dt <= 0) {
+      this.inspectLookY = desiredLocalLookY;
+    } else {
+      this.inspectLookY = damp(this.inspectLookY, desiredLocalLookY, 11.5, Math.min(0.1, dt));
+    }
+    const lookY = heroPos.y + this.inspectLookY;
+
+    const clampedPitch = clamp(pitchOffset, -0.50, 0.88);
+    const basePitch = (focusTarget === 'face' ? 0.02 : 0.06) * (1 - zT * 0.65);
+    const pitch = clamp(basePitch + clampedPitch, -0.50, 0.92);
 
     const horizDist = dist * Math.cos(pitch);
-    const camY = Math.max(0.45, heroPos.y + 0.45, lookY + dist * Math.sin(pitch));
+    const camY = Math.max(heroPos.y + 0.18, lookY + dist * Math.sin(pitch));
     const actualDist = Math.hypot(horizDist, camY - lookY);
 
     const fovRad = THREE.MathUtils.degToRad(this.camera.fov || 40);
     const halfH = actualDist * Math.tan(fovRad * 0.5);
     const halfW = halfH * aspect;
 
-    // Desired NDC X for the center of the left pane: 2 * (panelRatio / 2) - 1 = panelRatio - 1 (e.g. -0.56 for 44%)
-    const targetNdcX = clamp(panelRatio - 1, -0.72, -0.35);
+    // Full-screen mode: panelRatio = 1.0 -> targetNdcX = 0 (hero dead-center!)
+    const targetNdcX = fullscreen ? 0 : clamp(panelRatio - 1, -0.72, -0.35);
     const rightShift = Math.abs(targetNdcX) * halfW;
 
     const orbitYaw = heroYaw + yawOffset;
@@ -192,6 +264,31 @@ export class CameraRig {
     this.currentLook.set(lookX, lookY, lookZ);
     this.camera.position.copy(this.currentPos);
     this.camera.lookAt(this.currentLook);
+  }
+
+  /** Convenience alias for Full-Screen 360° Hero Inspection. */
+  updateHeroInspect(
+    heroPos: THREE.Vector3,
+    heroYaw: number,
+    yawOffset: number,
+    isPortrait: boolean,
+    pitchOffset = 0,
+    zoomFactor = 0,
+    focusTarget: InspectFocusTarget = 'full',
+    dt = 0.016,
+  ): void {
+    this.updateShopPreview(
+      heroPos,
+      heroYaw,
+      yawOffset,
+      isPortrait,
+      1.0,
+      pitchOffset,
+      zoomFactor,
+      true,
+      focusTarget,
+      dt,
+    );
   }
 
   updateGameplay(

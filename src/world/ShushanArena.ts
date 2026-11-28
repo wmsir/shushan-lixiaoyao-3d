@@ -88,7 +88,16 @@ export class ShushanArena {
   private readonly fireflyData: Float32Array;
   private readonly mistPlanes: THREE.Mesh[] = [];
   private readonly mountainGroup = new THREE.Group();
+  private readonly skyBackdropGroup = new THREE.Group();
   private readonly floatingPeaks: THREE.Group[] = [];
+  private readonly floatingPeakCloudRings: Array<{ mesh: THREE.Mesh; speed: number; phase: number; baseY: number }> = [];
+  private readonly floatingPeakCrystalMats: THREE.MeshStandardMaterial[] = [];
+  private peakWaterfallMat?: THREE.ShaderMaterial;
+  private auroraRibbonMat?: THREE.ShaderMaterial;
+  private kongmingBodyInst?: THREE.InstancedMesh;
+  private kongmingGlowInst?: THREE.InstancedMesh;
+  private kongmingData = new Float32Array(0);
+  private readonly kongmingDummy = new THREE.Object3D();
   private readonly skySwordRing = new THREE.Group();
   private readonly moonbeams: THREE.Mesh[] = [];
   private readonly lanterns: LanternRef[] = [];
@@ -443,10 +452,11 @@ export class ShushanArena {
     // 10. Low Drifting Cliff Mist Planes
     this.buildDriftingMist();
 
-    // 11. Chinese 3D Donghua Immortal Shushan Scenery: Floating Sword-Peaks, Orbiting Celestial Sword Array & Volumetric Moonbeams!
+    // 11. Chinese 3D Donghua Immortal Shushan Scenery: Floating Sword-Peaks, Orbiting Celestial Sword Array, Aurora Ribbons & Kongming Lanterns!
     this.buildFloatingImmortalPeaks(carvedTex, lacquerTex);
     this.buildSkySwordArray();
     this.buildMoonbeamShafts();
+    this.buildSkyAuroraAndLanterns();
 
     // 12. 3-Zone Connected Expedition Corridor Map (hidden in 'arena' mode)
     this.corridorGroup.visible = false;
@@ -928,30 +938,38 @@ export class ShushanArena {
   }
 
   /**
-   * Sculpted multi-peak ink-wash Shushan mountain ridges (broad asymmetric silhouettes,
-   * never smooth triangular cones; leaves north archway vista open to painted sky dome).
+   * Multi-tier sculpted Chinese ink-wash Xianxia karst mountain ridges with luminous
+   * cyan-gold atmospheric depth haze (never raw black cones; leaves north archway vista
+   * open so the painted moonlit Shushan panorama shines cleanly).
    */
   private buildDistantMountains(): void {
-    const ridgeGeo = new THREE.PlaneGeometry(54, 34, 24, 6);
-    const pos = ridgeGeo.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const y = pos.getY(i);
-      const nx = x / 27; // -1..1
-      const ny = (y + 17) / 34; // 0..1
-      // Asymmetric multi-summit Chinese ink-painting ridge profile
-      const env = Math.max(0, 1 - nx * nx);
-      const ridge =
-        0.55 * Math.sin(nx * 3.1 + 0.5) +
-        0.35 * Math.cos(nx * 6.4 - 0.8) +
-        0.2 * Math.sin(nx * 12.2 + 1.1);
-      const profile = env * (0.65 + 0.35 * ridge);
-      const shapedY = -17 + ny * 34 * Math.max(0.08, profile);
-      const depthBend = (1 - env) * 4.5 + Math.sin(nx * 4.2) * 2.2;
-      pos.setY(i, shapedY);
-      pos.setZ(i, depthBend);
-    }
-    ridgeGeo.computeVertexNormals();
+    const buildKarstRidgeGeo = (w: number, h: number, seed: number, spireSharpness: number) => {
+      const geo = new THREE.PlaneGeometry(w, h, 30, 8);
+      const pos = geo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const nx = x / (w * 0.5); // -1..1
+        const ny = (y + h * 0.5) / h; // 0..1
+        const env = Math.pow(Math.max(0, 1 - nx * nx), 0.72);
+        // Multi-summit Chinese Guilin/Shushan karst peaks (sharp vertical needles + broad ink shoulders)
+        const baseRidge =
+          0.46 * Math.sin(nx * 3.4 + seed) +
+          0.32 * Math.cos(nx * 7.2 - seed * 1.4) +
+          0.22 * Math.pow(Math.abs(Math.sin(nx * 5.6 + seed * 0.7)), spireSharpness) +
+          0.14 * Math.sin(nx * 14.5 + seed * 2.1);
+        const profile = env * (0.58 + 0.44 * baseRidge);
+        const shapedY = -h * 0.5 + ny * h * Math.max(0.06, profile);
+        const depthBend = (1 - env) * 5.4 + Math.sin(nx * 4.5 + seed) * 2.6;
+        pos.setY(i, shapedY);
+        pos.setZ(i, depthBend);
+      }
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    const farRidgeGeo = buildKarstRidgeGeo(62, 40, 0.5, 1.35);
+    const midSpireGeo = buildKarstRidgeGeo(44, 28, 2.3, 2.1);
 
     const peakMat = new THREE.ShaderMaterial({
       transparent: true,
@@ -959,45 +977,82 @@ export class ShushanArena {
       side: THREE.DoubleSide,
       uniforms: {
         uFogColor: { value: new THREE.Color('#132334') },
+        uTime: { value: 0 },
       },
       vertexShader: /* glsl */ `
         varying float vH;
         varying float vWorldY;
+        varying float vEdge;
+        varying float vDist;
         void main() {
-          vH = clamp((position.y + 17.0) / 30.0, 0.0, 1.0);
+          vH = clamp((position.y + 18.0) / 34.0, 0.0, 1.0);
+          vEdge = clamp(abs(uv.x - 0.5) * 2.0, 0.0, 1.0);
           vec4 wp = modelMatrix * vec4(position, 1.0);
           vWorldY = wp.y;
+          vDist = length(wp.xz);
           gl_Position = projectionMatrix * viewMatrix * wp;
         }
       `,
       fragmentShader: /* glsl */ `
         uniform vec3 uFogColor;
+        uniform float uTime;
         varying float vH;
         varying float vWorldY;
+        varying float vEdge;
+        varying float vDist;
         void main() {
-          vec3 valley = uFogColor * 1.1;
-          vec3 crest = vec3(0.09, 0.16, 0.25);
-          vec3 col = mix(valley, crest, smoothstep(0.1, 0.85, vH));
-          // Silver moonlit mist edge along upper ridge
-          col += vec3(0.14, 0.22, 0.30) * smoothstep(0.78, 1.0, vH);
-          float alpha = smoothstep(-14.0, -3.0, vWorldY) * 0.78;
+          // Multi-band Chinese ink-wash gradation: misty teal-gold valley -> luminous ink-teal flank -> moonlit jade-gold crest
+          float farMix = smoothstep(66.0, 112.0, vDist);
+          vec3 inkCore = mix(vec3(0.14, 0.26, 0.36), vec3(0.20, 0.35, 0.45), farMix);
+          vec3 valleyMist = mix(uFogColor * 1.5 + vec3(0.12, 0.22, 0.28), vec3(0.36, 0.54, 0.60), 0.38);
+          vec3 warmHaze = vec3(0.80, 0.68, 0.48);
+
+          // Layered horizontal valley mist bands drifting across lower slopes
+          float mistBand = 0.5 + 0.5 * sin(vWorldY * 0.42 + uTime * 0.18 + vEdge * 3.0);
+          float lowerMist = (1.0 - smoothstep(0.06, 0.60, vH)) * (0.65 + 0.35 * mistBand);
+          vec3 col = mix(inkCore, valleyMist, clamp(lowerMist + farMix * 0.28, 0.0, 0.88));
+
+          // Luminous cyan-gold atmospheric horizon rim along upper karst silhouette
+          float crestRim = smoothstep(0.68, 0.98, vH);
+          vec3 rimCol = mix(vec3(0.42, 0.76, 0.84), warmHaze, 0.42 + 0.25 * farMix);
+          col += rimCol * crestRim * (0.30 + 0.14 * farMix);
+
+          float edgeFade = 1.0 - smoothstep(0.74, 1.0, vEdge);
+          float alpha = smoothstep(-15.0, -2.5, vWorldY) * edgeFade * mix(0.68, 0.50, farMix);
+          if (alpha < 0.01) discard;
           gl_FragColor = vec4(col, alpha);
         }
       `,
     });
     this.mountainMat = peakMat;
 
-    const count = 10;
-    for (let i = 0; i < count; i++) {
-      const ang = (i / count) * Math.PI * 2 + 0.32;
-      // Leave north-center corridor open so painted Shushan moonlit sky frames the archway cleanly
-      if (Math.sin(ang) < -0.78 && Math.abs(Math.cos(ang)) < 0.5) continue;
-      const dist = 84 + (i % 2) * 16;
-      const ridge = new THREE.Mesh(ridgeGeo, peakMat);
-      ridge.position.set(Math.cos(ang) * dist, 1.5 + (i % 3) * 2.5, Math.sin(ang) * dist);
-      ridge.lookAt(0, 1.5, 0);
+    // Outer Tier: 12 grand distant Shushan karst mountain ranges (r = 94..114m), keeping wide north sky corridor open
+    const farCount = 12;
+    for (let i = 0; i < farCount; i++) {
+      const ang = (i / farCount) * Math.PI * 2 + 0.24;
+      // Leave wide north vista open so painted Shushan moonlit sky, floating peaks & Kongming lanterns shine clearly
+      if (Math.sin(ang) < -0.62 && Math.abs(Math.cos(ang)) < 0.72) continue;
+      const dist = 94 + (i % 3) * 9.5;
+      const ridge = new THREE.Mesh(farRidgeGeo, peakMat);
+      ridge.position.set(Math.cos(ang) * dist, 1.8 + (i % 3) * 2.2, Math.sin(ang) * dist);
+      ridge.scale.set(1.0 + (i % 2) * 0.14, 0.82 + (i % 3) * 0.10, 1);
+      ridge.lookAt(0, 2.0, 0);
       this.mountainGroup.add(ridge);
     }
+
+    // Mid Tier: 10 slender misty Xianxia karst spires (r = 68..80m), keeping wide north sky vista open
+    const midCount = 10;
+    for (let i = 0; i < midCount; i++) {
+      const ang = (i / midCount) * Math.PI * 2 + 0.52;
+      if (Math.sin(ang) < -0.58 && Math.abs(Math.cos(ang)) < 0.76) continue;
+      const dist = 68 + (i % 2) * 11;
+      const spire = new THREE.Mesh(midSpireGeo, peakMat);
+      spire.position.set(Math.cos(ang) * dist, -1.2 + (i % 3) * 1.5, Math.sin(ang) * dist);
+      spire.scale.set(0.90 + (i % 3) * 0.10, 0.72 + (i % 2) * 0.14, 1);
+      spire.lookAt(0, 0.5, 0);
+      this.mountainGroup.add(spire);
+    }
+
     this.group.add(this.mountainGroup);
   }
 
@@ -1223,57 +1278,140 @@ export class ShushanArena {
   }
 
   private buildFloatingImmortalPeaks(carvedTex: THREE.CanvasTexture, lacquerTex: THREE.CanvasTexture): void {
-    // Natural moonlit slate-granite floating mountain crags (clustered jagged spires, zero cartoon green pancake caps!)
+    // Sculpted moonlit slate-granite floating immortal mountain crags with jade spirit-vein crystals,
+    // animated silver-cyan waterfall curtains + bottom mist plumes, warm golden-lit Daoist pavilions,
+    // and drifting cloud rings encircling each floating peak (all shared geometries/materials!).
     const rockMat = new THREE.MeshStandardMaterial({
       map: carvedTex,
-      color: '#2d3f52',
-      emissive: new THREE.Color('#0c1824'),
-      emissiveIntensity: 0.26,
-      roughness: 0.9,
-      metalness: 0.05,
+      color: '#344b60',
+      emissive: new THREE.Color('#0f2230'),
+      emissiveIntensity: 0.30,
+      roughness: 0.88,
+      metalness: 0.06,
     });
     const capMat = new THREE.MeshStandardMaterial({
       map: carvedTex,
-      color: '#25393d',
-      emissive: new THREE.Color('#0a191c'),
-      emissiveIntensity: 0.18,
-      roughness: 0.92,
+      color: '#2b4749',
+      emissive: new THREE.Color('#0e2324'),
+      emissiveIntensity: 0.24,
+      roughness: 0.9,
     });
     const roofMat = new THREE.MeshStandardMaterial({
       map: lacquerTex,
-      color: '#2a4d5c',
-      emissive: new THREE.Color('#102630'),
-      emissiveIntensity: 0.32,
-      roughness: 0.58,
-      metalness: 0.28,
+      color: '#2d5768',
+      emissive: new THREE.Color('#15333f'),
+      emissiveIntensity: 0.38,
+      roughness: 0.52,
+      metalness: 0.32,
     });
     const goldMat = new THREE.MeshStandardMaterial({
-      color: '#c9a962',
-      emissive: new THREE.Color('#5a3d12'),
-      emissiveIntensity: 0.45,
-      roughness: 0.34,
-      metalness: 0.82,
+      color: '#e0bc6c',
+      emissive: new THREE.Color('#7a5116'),
+      emissiveIntensity: 0.54,
+      roughness: 0.30,
+      metalness: 0.84,
     });
-    // Soft alpha-feathered mountain mist waterfall shader
-    const waterfallMat = new THREE.ShaderMaterial({
+    const warmWindowMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(1.75, 1.24, 0.52),
+    });
+    const spiritCrystalMat = new THREE.MeshStandardMaterial({
+      color: '#6af2e4',
+      emissive: new THREE.Color('#28cbbd'),
+      emissiveIntensity: 1.05,
+      roughness: 0.20,
+      metalness: 0.35,
+    });
+    this.floatingPeakCrystalMats.push(spiritCrystalMat);
+
+    // Animated cascading silver-cyan waterfall curtain shader
+    const peakWaterfallMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
+      uniforms: {
+        uTime: { value: 0 },
+      },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
         void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
       `,
       fragmentShader: /* glsl */ `
+        uniform float uTime;
         varying vec2 vUv;
         void main() {
           float edge = sin(vUv.x * 3.14159265);
-          float vert = smoothstep(0.0, 0.35, vUv.y) * smoothstep(1.0, 0.08, vUv.y);
-          float alpha = pow(edge, 2.0) * vert * 0.24;
-          vec3 col = mix(vec3(0.42, 0.68, 0.82), vec3(0.76, 0.88, 0.96), vUv.y);
+          float vert = smoothstep(0.0, 0.26, vUv.y) * smoothstep(1.0, 0.04, vUv.y);
+          float streak1 = 0.55 + 0.45 * sin(vUv.x * 26.0 + sin(vUv.y * 8.0 + uTime * 3.6) * 0.8);
+          float streak2 = 0.55 + 0.45 * cos(vUv.x * 42.0 - vUv.y * 12.0 - uTime * 4.8);
+          float flowFoam = smoothstep(0.25, 0.92, streak1 * 0.6 + streak2 * 0.4);
+          float topSpill = smoothstep(0.75, 0.98, vUv.y) * 0.42;
+          float alpha = pow(edge, 1.65) * vert * (0.24 + flowFoam * 0.28 + topSpill);
+          vec3 col = mix(vec3(0.36, 0.78, 0.90), vec3(0.88, 0.97, 1.0), flowFoam * 0.65 + vUv.y * 0.25);
           gl_FragColor = vec4(col, alpha);
         }
       `,
+    });
+    this.peakWaterfallMat = peakWaterfallMat;
+
+    // Soft feathered mist plume texture shared by waterfall bottom plumes & peak cloud rings
+    const plumeCanvas = document.createElement('canvas');
+    plumeCanvas.width = 128;
+    plumeCanvas.height = 128;
+    const pctx = plumeCanvas.getContext('2d')!;
+    const pg = pctx.createRadialGradient(64, 64, 6, 64, 64, 62);
+    pg.addColorStop(0, 'rgba(205, 244, 252, 0.72)');
+    pg.addColorStop(0.45, 'rgba(136, 212, 228, 0.34)');
+    pg.addColorStop(0.78, 'rgba(244, 214, 172, 0.12)');
+    pg.addColorStop(1, 'rgba(80, 130, 160, 0)');
+    pctx.fillStyle = pg;
+    pctx.fillRect(0, 0, 128, 128);
+    const plumeTex = new THREE.CanvasTexture(plumeCanvas);
+    plumeTex.colorSpace = THREE.SRGBColorSpace;
+
+    const mistPlumeMat = new THREE.MeshBasicMaterial({
+      map: plumeTex,
+      transparent: true,
+      opacity: 0.62,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    // Ring cloud halo texture encircling each floating peak
+    const ringCanvas = document.createElement('canvas');
+    ringCanvas.width = 256;
+    ringCanvas.height = 256;
+    const rctx = ringCanvas.getContext('2d')!;
+    for (let k = 0; k < 18; k++) {
+      const a = (k / 18) * Math.PI * 2;
+      const rad = 82 + (k % 3) * 10;
+      const cx = 128 + Math.cos(a) * rad;
+      const cy = 128 + Math.sin(a) * rad;
+      const pr = 30 + (k % 4) * 7;
+      const g = rctx.createRadialGradient(cx, cy, 4, cx, cy, pr);
+      if (k % 3 === 0) {
+        g.addColorStop(0, 'rgba(255, 232, 198, 0.42)');
+        g.addColorStop(0.55, 'rgba(200, 224, 234, 0.18)');
+        g.addColorStop(1, 'rgba(120, 170, 200, 0)');
+      } else {
+        g.addColorStop(0, 'rgba(196, 238, 248, 0.46)');
+        g.addColorStop(0.55, 'rgba(124, 194, 214, 0.18)');
+        g.addColorStop(1, 'rgba(80, 140, 175, 0)');
+      }
+      rctx.fillStyle = g;
+      rctx.beginPath();
+      rctx.arc(cx, cy, pr, 0, Math.PI * 2);
+      rctx.fill();
+    }
+    const peakCloudRingTex = new THREE.CanvasTexture(ringCanvas);
+    peakCloudRingTex.colorSpace = THREE.SRGBColorSpace;
+    const peakCloudRingMat = new THREE.MeshBasicMaterial({
+      map: peakCloudRingTex,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+      side: THREE.DoubleSide,
     });
 
     const specs: Array<[number, number, number, number, boolean]> = [
@@ -1282,7 +1420,7 @@ export class ShushanArena {
       [-42, 4.2, -18, 1.0, false],
       [43, 5.4, -16, 1.08, true],
       [-27, 9.0, -48, 1.32, true],
-      [27, 9.4, -50, 1.26, false],
+      [27, 9.4, -50, 1.26, true],
     ];
 
     const makeCragGeo = (rad: number, h: number, seed: number) => {
@@ -1308,6 +1446,20 @@ export class ShushanArena {
     const mainCragGeo = makeCragGeo(4.2, 15.5, 0.4);
     const subCragGeo = makeCragGeo(2.6, 11.2, 2.1);
     const crestGeo = makeCragGeo(4.1, 3.4, 1.2);
+    const wfGeo = new THREE.PlaneGeometry(2.1, 14.5);
+    const mistPlumeGeo = new THREE.PlaneGeometry(5.6, 5.6);
+    const cloudRingGeo = new THREE.PlaneGeometry(15.5, 15.5);
+    const crystalGeo = new THREE.OctahedronGeometry(0.62, 0);
+
+    // Shared Daoist pavilion geometries
+    const pavPlinthGeo = new THREE.CylinderGeometry(1.75, 2.05, 0.55, 6);
+    const pavCoreGeo = new THREE.CylinderGeometry(1.32, 1.48, 1.35, 6);
+    const pavRoof1Geo = new THREE.ConeGeometry(2.85, 1.32, 6);
+    const pavEaveTipGeo = new THREE.ConeGeometry(0.28, 0.85, 4);
+    const pavUpperCoreGeo = new THREE.CylinderGeometry(0.92, 1.02, 0.85, 6);
+    const pavRoof2Geo = new THREE.ConeGeometry(2.05, 1.18, 6);
+    const pavSpireGeo = new THREE.CylinderGeometry(0.06, 0.16, 1.35, 6);
+    const pavOrbGeo = new THREE.SphereGeometry(0.32, 8, 8);
 
     for (let i = 0; i < specs.length; i++) {
       const [px, py, pz, sc, hasPavilion] = specs[i];
@@ -1335,26 +1487,68 @@ export class ShushanArena {
       summit.position.y = 1.1;
       peak.add(summit);
 
-      const wf = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 14), waterfallMat);
-      wf.position.set(1.5, -7.2, 2.0);
-      wf.lookAt(0, -7.2, 0);
+      // Glowing jade spirit-vein crystals embedded along the floating crag flanks & root
+      const crystalSpots: Array<[number, number, number, number, number]> = [
+        [-2.2, -2.6, 2.0, 0.85, 0.4],
+        [2.4, -3.4, 1.6, 0.72, -0.5],
+        [0.2, -9.8, 0.6, 1.15, 0.15],
+      ];
+      for (const [cx, cy, cz, cs, tilt] of crystalSpots) {
+        const crys = new THREE.Mesh(crystalGeo, spiritCrystalMat);
+        crys.position.set(cx, cy, cz);
+        crys.scale.set(cs * 0.65, cs * 1.65, cs * 0.65);
+        crys.rotation.set(tilt, i * 1.1, tilt * 0.7);
+        peak.add(crys);
+      }
+
+      // Cascading animated silver-cyan waterfall curtain + bottom mist plume
+      const wf = new THREE.Mesh(wfGeo, peakWaterfallMat);
+      wf.position.set(1.5, -7.0, 2.05);
+      wf.lookAt(0, -7.0, 0);
       peak.add(wf);
 
+      const plume = new THREE.Mesh(mistPlumeGeo, mistPlumeMat);
+      plume.rotation.x = -Math.PI / 2;
+      plume.position.set(1.5, -13.6, 2.05);
+      peak.add(plume);
+
+      // Drifting layered cloud ring encircling the floating peak waist
+      const cRing = new THREE.Mesh(cloudRingGeo, peakCloudRingMat);
+      cRing.rotation.x = -Math.PI / 2;
+      cRing.position.y = -3.8 - (i % 2) * 1.4;
+      peak.add(cRing);
+      this.floatingPeakCloudRings.push({
+        mesh: cRing,
+        speed: (i % 2 === 0 ? 1 : -1) * (0.09 + (i % 3) * 0.025),
+        phase: i * 1.3,
+        baseY: cRing.position.y,
+      });
+
       if (hasPavilion) {
-        const base = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.8, 1.4, 6), goldMat);
-        base.position.y = 1.7;
-        const roof1 = new THREE.Mesh(new THREE.ConeGeometry(2.6, 1.35, 6), roofMat);
-        roof1.position.y = 3.0;
-        const roof2 = new THREE.Mesh(new THREE.ConeGeometry(1.85, 1.1, 6), roofMat);
-        roof2.position.y = 4.1;
-        const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.14, 1.2, 6), goldMat);
-        spire.position.y = 5.0;
-        const lamp = new THREE.Mesh(
-          new THREE.SphereGeometry(0.32, 8, 8),
-          new THREE.MeshBasicMaterial({ color: new THREE.Color(1.45, 1.18, 0.55) }),
-        );
-        lamp.position.y = 2.1;
-        peak.add(base, roof1, roof2, spire, lamp);
+        const plinth = new THREE.Mesh(pavPlinthGeo, goldMat);
+        plinth.position.y = 1.25;
+        const core1 = new THREE.Mesh(pavCoreGeo, warmWindowMat);
+        core1.position.y = 2.05;
+        const roof1 = new THREE.Mesh(pavRoof1Geo, roofMat);
+        roof1.position.y = 3.12;
+        const core2 = new THREE.Mesh(pavUpperCoreGeo, warmWindowMat);
+        core2.position.y = 3.92;
+        const roof2 = new THREE.Mesh(pavRoof2Geo, roofMat);
+        roof2.position.y = 4.72;
+        const spire = new THREE.Mesh(pavSpireGeo, goldMat);
+        spire.position.y = 5.72;
+        const orb = new THREE.Mesh(pavOrbGeo, warmWindowMat);
+        orb.position.y = 6.32;
+        peak.add(plinth, core1, roof1, core2, roof2, spire, orb);
+
+        // 6 curved upturned pagoda eave tips ringing tier-1 roof
+        for (let e = 0; e < 6; e++) {
+          const ea = (e / 6) * Math.PI * 2;
+          const tip = new THREE.Mesh(pavEaveTipGeo, goldMat);
+          tip.position.set(Math.cos(ea) * 2.55, 2.74, Math.sin(ea) * 2.55);
+          tip.rotation.set(0, -ea, -0.92);
+          peak.add(tip);
+        }
       }
 
       this.group.add(peak);
@@ -1454,6 +1648,112 @@ export class ShushanArena {
       this.group.add(m);
       this.moonbeams.push(m);
     }
+  }
+
+  /**
+   * Drifting high-altitude golden-cyan aurora / cloud ribbons and instanced warm floating
+   * Kongming sky lanterns (孔明灯) scattered gracefully at r = 36..82m (zero HUD or floor obstruction,
+   * ultra-lean 2 draw calls for all 36 lanterns).
+   */
+  private buildSkyAuroraAndLanterns(): void {
+    // 1. High-altitude golden-cyan aurora & cloud ribbons
+    this.auroraRibbonMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uTime: { value: 0 },
+      },
+      vertexShader: /* glsl */ `
+        uniform float uTime;
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          vec3 p = position;
+          p.y += sin(uv.x * 9.4247 + uTime * 0.45) * 1.4;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        varying vec2 vUv;
+        void main() {
+          float endFade = sin(vUv.x * 3.14159265);
+          float vertFade = sin(vUv.y * 3.14159265);
+          float wave1 = 0.5 + 0.5 * sin(vUv.x * 16.0 - uTime * 0.55 + vUv.y * 3.5);
+          float wave2 = 0.5 + 0.5 * cos(vUv.x * 9.0 + uTime * 0.35 - vUv.y * 2.2);
+          float curtain = pow(wave1 * 0.65 + wave2 * 0.35, 1.8);
+          vec3 col = mix(vec3(0.28, 0.86, 0.80), vec3(0.98, 0.80, 0.46), 0.35 + 0.55 * wave2);
+          float alpha = pow(endFade, 1.6) * pow(vertFade, 1.7) * curtain * 0.24;
+          if (alpha < 0.008) discard;
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+
+    const ribbonSpecs: Array<{ radius: number; y: number; startAng: number; arcLen: number; height: number; tilt: number }> = [
+      { radius: 74, y: 27, startAng: -2.45, arcLen: 1.55, height: 9.5, tilt: 0.08 },
+      { radius: 80, y: 31, startAng: 0.55, arcLen: 1.75, height: 10.5, tilt: -0.06 },
+      { radius: 70, y: 24, startAng: 2.35, arcLen: 1.50, height: 8.5, tilt: 0.05 },
+      { radius: 86, y: 34, startAng: -0.85, arcLen: 1.35, height: 11.0, tilt: -0.07 },
+    ];
+    for (const rs of ribbonSpecs) {
+      const geo = new THREE.CylinderGeometry(rs.radius, rs.radius, rs.height, 28, 2, true, rs.startAng, rs.arcLen);
+      const ribbon = new THREE.Mesh(geo, this.auroraRibbonMat);
+      ribbon.position.y = rs.y;
+      ribbon.rotation.z = rs.tilt;
+      this.skyBackdropGroup.add(ribbon);
+    }
+
+    // 2. 36 Warm Floating Kongming Sky Lanterns (孔明灯) via 2 InstancedMeshes (2 draw calls total!)
+    const lanternCount = 36;
+    const bodyGeo = new THREE.CylinderGeometry(0.46, 0.28, 0.92, 6);
+    const bodyMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(1.45, 0.86, 0.38),
+      transparent: true,
+      opacity: 0.88,
+    });
+    const glowGeo = new THREE.SphereGeometry(0.68, 8, 6);
+    const glowMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(1.25, 0.68, 0.26),
+      transparent: true,
+      opacity: 0.30,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    this.kongmingBodyInst = new THREE.InstancedMesh(bodyGeo, bodyMat, lanternCount);
+    this.kongmingGlowInst = new THREE.InstancedMesh(glowGeo, glowMat, lanternCount);
+    this.kongmingBodyInst.frustumCulled = false;
+    this.kongmingGlowInst.frustumCulled = false;
+
+    // [angle, radius, baseY, speed, scale, phase] per lantern
+    this.kongmingData = new Float32Array(lanternCount * 6);
+    let placed = 0;
+    let guard = 0;
+    while (placed < lanternCount && guard < 200) {
+      guard++;
+      const ang = (placed / lanternCount) * Math.PI * 2 + (this.rng() - 0.5) * 0.28;
+      // Keep direct top-center north HUD sightline clear
+      if (Math.sin(ang) < -0.92 && Math.abs(Math.cos(ang)) < 0.22) continue;
+      const rad = 36 + this.rng() * 46;
+      const baseY = 8.5 + this.rng() * 24.5;
+      const speed = 0.26 + this.rng() * 0.38;
+      const sc = 0.72 + this.rng() * 0.68;
+      const phase = this.rng() * Math.PI * 2;
+      const o = placed * 6;
+      this.kongmingData[o] = ang;
+      this.kongmingData[o + 1] = rad;
+      this.kongmingData[o + 2] = baseY;
+      this.kongmingData[o + 3] = speed;
+      this.kongmingData[o + 4] = sc;
+      this.kongmingData[o + 5] = phase;
+      placed++;
+    }
+
+    this.skyBackdropGroup.add(this.kongmingBodyInst, this.kongmingGlowInst);
+    this.group.add(this.skyBackdropGroup);
   }
 
   setBossMode(active: boolean): void {
@@ -3824,33 +4124,49 @@ export class ShushanArena {
     ow.add(ground);
 
     // 1b. Outer Mountain Crag & Drifting Cloud Boundary Ring framing WORLD_BOUND = 78
+    // Luminous misty ink-teal stone sheen (never pitch-black!) and wide-open north vista so the
+    // painted Shushan sky dome, floating immortal peaks, waterfalls & Kongming lanterns shine clearly!
     const rimPeakMat = new THREE.MeshStandardMaterial({
       map: carvedTex,
-      color: '#253543',
-      emissive: new THREE.Color('#091420'),
-      emissiveIntensity: 0.35,
-      roughness: 0.94,
-      metalness: 0.03,
+      color: '#4f7386',
+      emissive: new THREE.Color('#234658'),
+      emissiveIntensity: 0.68,
+      roughness: 0.86,
+      metalness: 0.04,
       flatShading: true,
+    });
+    const outerRimPeakMat = new THREE.MeshStandardMaterial({
+      map: carvedTex,
+      color: '#3f6478',
+      emissive: new THREE.Color('#1f4052'),
+      emissiveIntensity: 0.62,
+      roughness: 0.88,
+      metalness: 0.04,
+      flatShading: true,
+      fog: false,
+      transparent: true,
+      opacity: 0.82,
     });
     const rimPeakGeo = new THREE.DodecahedronGeometry(1.0, 1);
     const rimCount = 36;
-    const rimInst = new THREE.InstancedMesh(rimPeakGeo, rimPeakMat, rimCount);
+    const rimInst = new THREE.InstancedMesh(rimPeakGeo, outerRimPeakMat, rimCount);
     const rimDummy = new THREE.Object3D();
     for (let i = 0; i < rimCount; i++) {
       const ang = (i / rimCount) * Math.PI * 2;
       const cosA = Math.cos(ang);
       const sinA = Math.sin(ang);
-      // Superellipse hugging just outside the +/-78 square border
+      // Superellipse hugging outside the +/-78 square border
       const maxAxis = Math.max(Math.abs(cosA), Math.abs(sinA));
-      const baseDist = (WORLD_BOUND + 11.5) / Math.max(0.68, maxAxis);
-      const dist = Math.min(104, baseDist + (i % 3) * 3.2);
+      const baseDist = (WORLD_BOUND + 15.5) / Math.max(0.68, maxAxis);
+      const dist = Math.min(108, baseDist + (i % 3) * 3.0);
       const px = cosA * dist;
       const pz = sinA * dist;
-      const sx = 9.5 + (i % 4) * 3.4;
-      const sy = 12.0 + ((i * 5) % 7) * 2.8;
-      const sz = 8.5 + ((i * 3) % 4) * 2.6;
-      rimDummy.position.set(px, sy * 0.36 - 1.4, pz);
+      // Open the north-facing corridor (-Z) into low scenic misty foothills so the upper Shushan sky dome shines cleanly
+      const isNorthVista = sinA < -0.46 && Math.abs(cosA) < 0.82;
+      const sx = isNorthVista ? 6.5 + (i % 3) * 1.8 : 8.5 + (i % 4) * 2.8;
+      const sy = isNorthVista ? 2.8 + (i % 3) * 1.1 : 6.2 + ((i * 5) % 6) * 1.45;
+      const sz = isNorthVista ? 6.0 + (i % 3) * 1.5 : 7.8 + ((i * 3) % 4) * 2.1;
+      rimDummy.position.set(px, sy * 0.30 - 1.5, pz);
       rimDummy.rotation.set(0.08 * ((i % 3) - 1), ang + 0.4, 0.06 * ((i % 2) - 0.5));
       rimDummy.scale.set(sx, sy, sz);
       rimDummy.updateMatrix();
@@ -3859,21 +4175,35 @@ export class ShushanArena {
     rimInst.instanceMatrix.needsUpdate = true;
     ow.add(rimInst);
 
+    const rimCloudCanvas = document.createElement('canvas');
+    rimCloudCanvas.width = 128;
+    rimCloudCanvas.height = 128;
+    const rcCtx = rimCloudCanvas.getContext('2d')!;
+    const rcGrad = rcCtx.createRadialGradient(64, 64, 6, 64, 64, 62);
+    rcGrad.addColorStop(0, 'rgba(182, 226, 240, 0.46)');
+    rcGrad.addColorStop(0.5, 'rgba(130, 192, 214, 0.22)');
+    rcGrad.addColorStop(1, 'rgba(90, 140, 170, 0.0)');
+    rcCtx.fillStyle = rcGrad;
+    rcCtx.fillRect(0, 0, 128, 128);
+    const rimCloudTex = new THREE.CanvasTexture(rimCloudCanvas);
+    rimCloudTex.colorSpace = THREE.SRGBColorSpace;
+
     const rimCloudMat = new THREE.MeshBasicMaterial({
-      color: '#7da8be',
+      map: rimCloudTex,
+      color: '#bfe4f2',
       transparent: true,
-      opacity: 0.16,
+      opacity: 0.48,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const rimCloudGeo = new THREE.CircleGeometry(18, 16);
+    const rimCloudGeo = new THREE.PlaneGeometry(36, 36);
     for (let i = 0; i < 16; i++) {
       const ang = (i / 16) * Math.PI * 2 + 0.18;
       const maxAxis = Math.max(Math.abs(Math.cos(ang)), Math.abs(Math.sin(ang)));
       const r = Math.min(98, (WORLD_BOUND + 7.5) / Math.max(0.7, maxAxis));
       const cloud = new THREE.Mesh(rimCloudGeo, rimCloudMat);
       cloud.rotation.x = -Math.PI / 2;
-      cloud.position.set(Math.cos(ang) * r, 0.25 + (i % 3) * 0.55, Math.sin(ang) * r);
+      cloud.position.set(Math.cos(ang) * r, 0.35 + (i % 3) * 0.55, Math.sin(ang) * r);
       cloud.scale.set(1.25 + (i % 2) * 0.35, 0.9, 1);
       ow.add(cloud);
     }
@@ -6310,6 +6640,10 @@ export class ShushanArena {
     }
     this.skyDome.position.set(this.backdropAnchorX, 0, this.backdropAnchorZ);
     this.mountainGroup.position.set(this.backdropAnchorX, 0, this.backdropAnchorZ);
+    this.skyBackdropGroup.position.set(this.backdropAnchorX, 0, this.backdropAnchorZ);
+    if (this.mountainMat?.uniforms.uTime) {
+      this.mountainMat.uniforms.uTime.value = elapsed;
+    }
 
     if (this.layout === 'islands') {
       for (const c of this.islandCrystals) {
@@ -6505,6 +6839,51 @@ export class ShushanArena {
       const baseY = pk.userData.baseY as number;
       const ph = pk.userData.phase as number;
       pk.position.y = baseY + Math.sin(elapsed * 0.55 + ph) * 0.65;
+    }
+    if (this.peakWaterfallMat) {
+      this.peakWaterfallMat.uniforms.uTime.value = elapsed;
+    }
+    for (const cr of this.floatingPeakCloudRings) {
+      cr.mesh.rotation.z = elapsed * cr.speed;
+      cr.mesh.position.y = cr.baseY + Math.sin(elapsed * 0.65 + cr.phase) * 0.22;
+    }
+    for (let i = 0; i < this.floatingPeakCrystalMats.length; i++) {
+      this.floatingPeakCrystalMats[i].emissiveIntensity = 0.92 + 0.28 * Math.sin(elapsed * 2.0 + i * 1.1);
+    }
+    if (this.auroraRibbonMat) {
+      this.auroraRibbonMat.uniforms.uTime.value = elapsed;
+    }
+    if (this.kongmingBodyInst && this.kongmingGlowInst && this.kongmingData.length > 0) {
+      const count = this.kongmingData.length / 6;
+      const dummy = this.kongmingDummy;
+      for (let i = 0; i < count; i++) {
+        const o = i * 6;
+        const ang = this.kongmingData[o] + elapsed * 0.011;
+        const rad = this.kongmingData[o + 1];
+        const baseY = this.kongmingData[o + 2];
+        const speed = this.kongmingData[o + 3];
+        const sc = this.kongmingData[o + 4];
+        const ph = this.kongmingData[o + 5];
+        const y = 7.5 + ((baseY - 7.5 + elapsed * speed) % 27.5);
+        const swayX = Math.sin(elapsed * 0.85 + ph) * 0.9;
+        const swayZ = Math.cos(elapsed * 0.72 + ph) * 0.9;
+        const lx = Math.cos(ang) * rad + swayX;
+        const lz = Math.sin(ang) * rad + swayZ;
+        const flick = sc * (0.94 + 0.08 * Math.sin(elapsed * 4.2 + ph));
+
+        dummy.position.set(lx, y, lz);
+        dummy.rotation.set(Math.sin(elapsed * 0.9 + ph) * 0.06, elapsed * 0.2 + ph, Math.cos(elapsed * 0.8 + ph) * 0.06);
+        dummy.scale.setScalar(flick);
+        dummy.updateMatrix();
+        this.kongmingBodyInst.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(lx, y - 0.12 * sc, lz);
+        dummy.scale.setScalar(flick * (1.06 + 0.12 * Math.sin(elapsed * 5.4 + ph)));
+        dummy.updateMatrix();
+        this.kongmingGlowInst.setMatrixAt(i, dummy.matrix);
+      }
+      this.kongmingBodyInst.instanceMatrix.needsUpdate = true;
+      this.kongmingGlowInst.instanceMatrix.needsUpdate = true;
     }
     this.skySwordRing.rotation.y = elapsed * 0.14;
     if (this.moonbeams.length > 0) {

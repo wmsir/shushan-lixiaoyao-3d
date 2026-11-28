@@ -199,6 +199,11 @@ export interface HudCallbacks {
   onShopPreviewToggleSpin?: () => boolean;
   onShopPreviewZoom?: (deltaOrVal: number, absolute?: boolean) => boolean;
   onShopPreviewToggleZoom?: () => boolean;
+  onShopPreviewFullscreen?: (fullscreen: boolean) => void;
+  onShopPreviewPreset?: (preset: string) => void;
+  onTitleOrbitRotate?: (deltaYaw: number, deltaPitch?: number, yawVelocity?: number) => void;
+  onTitleOrbitZoom?: (deltaOrVal: number, absolute?: boolean) => void;
+  onTitleOrbitToggleZoom?: () => void;
   onOpenAncientMap?: () => void;
   onOpenRoster?: (focusCharId?: string) => void;
   onOpenSettings?: () => void;
@@ -567,8 +572,24 @@ export class HudController {
   private readonly shopPreviewZoomBtn = this.q('#btn-preview-zoom');
   private readonly shopPreviewResetBtn = this.q('#btn-preview-reset');
   private readonly shopPreviewActionBtn = this.q('#btn-preview-action') as HTMLButtonElement;
+  private readonly previewFsBtn = this.q('#btn-preview-fullscreen');
+  private readonly previewFsCloseBtn = this.q('#btn-preview-fs-close');
+  private readonly previewFsHeroName = this.q('#preview-fs-hero-name');
+  private readonly previewAngleBadge = this.q('#preview-angle-badge');
+  private readonly previewDegreeReadout = this.q('#preview-degree-readout');
+  private readonly previewZoomSlider = this.q('#preview-zoom-slider') as HTMLInputElement;
+  private readonly previewBarSpinBtn = this.q('#btn-preview-bar-spin');
+  private readonly previewPresetBtns = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('#preview-angle-bar .preview-preset-btn[data-preview-preset]'),
+  );
+  private readonly title360Stage = this.q('#title-360-stage');
+  private readonly title360FsBtn = this.q('#btn-title-360-fullscreen');
   private shopPreviewSpinOn = false;
   private shopPreviewZoomed = false;
+  private shopPreviewFullscreenOn = false;
+  private shopPreviewActivePreset = 'front';
+  private lastTelemetryDeg = -1;
+  private lastTelemetryZoomPct = -1;
   private previewSkinId: string | null = null;
   private previewWeaponId: string | null = null;
   private previewArmorId: string | null = null;
@@ -583,6 +604,14 @@ export class HudController {
   private previewDragged = false;
   private previewPinchDist = 0;
   private previewLastTapTime = 0;
+  private titleDragPointerId: number | null = null;
+  private titlePointers = new Map<number, { x: number; y: number }>();
+  private titleDragLastX = 0;
+  private titleDragLastY = 0;
+  private titleDragLastTime = 0;
+  private titleDragged = false;
+  private titlePinchDist = 0;
+  private titleLastTapTime = 0;
 
   private readonly mapRealmPill = this.q('#map-realm-pill');
   private readonly mapRealmBuff = this.q('#map-realm-buff');
@@ -1018,8 +1047,146 @@ export class HudController {
       }
       this.renderShopModal();
     });
+    this.previewFsBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.setShopPreviewFullscreen(!this.shopPreviewFullscreenOn);
+    });
+    this.previewFsCloseBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.closeShop();
+    });
+    for (const btn of this.previewPresetBtns) {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const preset = btn.dataset.previewPreset;
+        if (!preset) return;
+        if (preset === 'exitFullscreen') {
+          this.setShopPreviewFullscreen(false);
+          return;
+        }
+        if (preset === 'spin') {
+          this.shopPreviewSpinOn = this.callbacks.onShopPreviewToggleSpin?.() ?? !this.shopPreviewSpinOn;
+          this.syncShopPreviewButtonLabels();
+          return;
+        }
+        this.shopPreviewSpinOn = false;
+        this.setActivePreviewPreset(preset);
+        this.callbacks.onShopPreviewPreset?.(preset);
+        this.syncShopPreviewButtonLabels();
+      });
+    }
+    this.previewZoomSlider.addEventListener('input', (e) => {
+      e.stopPropagation();
+      const val = clamp(Number(this.previewZoomSlider.value) / 100, 0, 1);
+      this.lastTelemetryZoomPct = Math.round(val * 100);
+      this.shopPreviewZoomed = this.callbacks.onShopPreviewZoom?.(val, true) ?? val > 0.45;
+      this.syncShopPreviewButtonLabels();
+    });
+    this.previewZoomSlider.addEventListener('pointerdown', (e) => e.stopPropagation());
+
+    // Lobby One-Tap Full-Screen 360° Showcase Button + Interactive 360° Orbit Stage
+    this.title360FsBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.openShop(undefined, true);
+    });
+    this.title360Stage.addEventListener('pointerdown', (e) => {
+      if ((e.target as HTMLElement).closest('button, input, label')) return;
+      this.titlePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.titlePointers.size === 1) {
+        this.titleDragPointerId = e.pointerId;
+        this.titleDragLastX = e.clientX;
+        this.titleDragLastY = e.clientY;
+        this.titleDragLastTime = performance.now();
+        this.titleDragged = false;
+      } else if (this.titlePointers.size === 2) {
+        this.titleDragPointerId = null;
+        this.titleDragged = true;
+        const pts = Array.from(this.titlePointers.values());
+        this.titlePinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      }
+      try {
+        this.title360Stage.setPointerCapture(e.pointerId);
+      } catch {
+        // Synthetic pointer events in tests may not support capture
+      }
+    });
+    this.title360Stage.addEventListener('pointermove', (e) => {
+      if (this.titlePointers.has(e.pointerId)) {
+        this.titlePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+      if (this.titlePointers.size === 2) {
+        const pts = Array.from(this.titlePointers.values());
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        const delta = (dist - this.titlePinchDist) * 0.005;
+        this.titlePinchDist = dist;
+        if (Math.abs(delta) > 0.003) {
+          this.callbacks.onTitleOrbitZoom?.(delta, false);
+        }
+        return;
+      }
+      if (this.titleDragPointerId !== e.pointerId) return;
+      const now = performance.now();
+      const dx = e.clientX - this.titleDragLastX;
+      const dy = e.clientY - this.titleDragLastY;
+      const dtSec = Math.max(0.006, (now - this.titleDragLastTime) / 1000);
+      this.titleDragLastX = e.clientX;
+      this.titleDragLastY = e.clientY;
+      this.titleDragLastTime = now;
+      if (Math.hypot(dx, dy) > 1.5) {
+        this.titleDragged = true;
+      }
+      if (Math.abs(dx) > 0.25 || Math.abs(dy) > 0.25) {
+        const dYaw = dx * 0.015;
+        const dPitch = dy * 0.0085;
+        const vel = clamp(dYaw / dtSec, -9.5, 9.5);
+        this.callbacks.onTitleOrbitRotate?.(dYaw, dPitch, vel);
+      }
+    });
+    const endTitleDrag = (e: PointerEvent) => {
+      const wasPrimary = this.titleDragPointerId === e.pointerId;
+      this.titlePointers.delete(e.pointerId);
+      if (wasPrimary) {
+        this.titleDragPointerId = null;
+        if (!this.titleDragged && this.titlePointers.size === 0) {
+          const now = performance.now();
+          if (now - this.titleLastTapTime < 320) {
+            this.titleLastTapTime = 0;
+            this.callbacks.onTitleOrbitToggleZoom?.();
+          } else {
+            this.titleLastTapTime = now;
+          }
+        }
+      }
+      if (this.titlePointers.size === 1) {
+        const [remId, remPt] = Array.from(this.titlePointers.entries())[0];
+        this.titleDragPointerId = remId;
+        this.titleDragLastX = remPt.x;
+        this.titleDragLastY = remPt.y;
+        this.titleDragLastTime = performance.now();
+      }
+      try {
+        if (this.title360Stage.hasPointerCapture(e.pointerId)) {
+          this.title360Stage.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore capture release errors
+      }
+    };
+    this.title360Stage.addEventListener('pointerup', endTitleDrag);
+    this.title360Stage.addEventListener('pointercancel', endTitleDrag);
+    this.title360Stage.addEventListener(
+      'wheel',
+      (e: WheelEvent) => {
+        if (this.currentScreenMode !== 'title') return;
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.2 : -0.2;
+        this.callbacks.onTitleOrbitZoom?.(delta, false);
+      },
+      { passive: false },
+    );
+
     this.shopPreviewStage.addEventListener('pointerdown', (e) => {
-      if ((e.target as HTMLElement).closest('button')) return;
+      if ((e.target as HTMLElement).closest('button, input, label, .preview-angle-bar')) return;
       this.previewPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (this.previewPointers.size === 1) {
         this.previewDragPointerId = e.pointerId;
@@ -1067,9 +1234,10 @@ export class HudController {
       }
       if (Math.abs(dx) > 0.25 || Math.abs(dy) > 0.25) {
         const dYaw = dx * 0.015;
-        const dPitch = dy * 0.0075;
+        const dPitch = dy * 0.0085;
         const vel = clamp(dYaw / dtSec, -9.5, 9.5);
         this.shopPreviewSpinOn = false;
+        this.setActivePreviewPreset('');
         this.syncShopPreviewButtonLabels();
         this.callbacks.onShopPreviewRotate?.(dYaw, dPitch, vel);
       }
@@ -1227,6 +1395,11 @@ export class HudController {
       if (e.code === 'Escape' && (this.isAnyHudDrawerOpen() || this.worldTpDrawer.classList.contains('visible'))) {
         e.preventDefault();
         this.closeAllHudDrawers();
+        return;
+      }
+      if (e.code === 'Escape' && this.shopPreviewFullscreenOn && this.shopOverlay.classList.contains('visible')) {
+        e.preventDefault();
+        this.setShopPreviewFullscreen(false);
         return;
       }
       if (e.code === 'Escape' && this.settingsOverlay.classList.contains('visible')) {
@@ -1808,7 +1981,7 @@ export class HudController {
       : '当前策略：自动迎战·清敌续行（点击切换）';
   }
 
-  openShop(cat?: EquipCategory | 'bag'): void {
+  openShop(cat?: EquipCategory | 'bag', fullscreen = false): void {
     this.closeAllHudDrawers();
     if (cat) this.activeShopCategory = cat;
     this.shopPreviewSpinOn = false;
@@ -1816,8 +1989,10 @@ export class HudController {
     this.pendingTryOnTrigger = null;
     this.shopOverlay.classList.add('visible');
     this.appRoot.classList.add('shop-preview-open');
+    this.setActivePreviewPreset('front');
     this.syncShopPreviewButtonLabels();
     this.renderShopModal();
+    this.setShopPreviewFullscreen(fullscreen);
   }
 
   closeShop(): void {
@@ -1829,14 +2004,59 @@ export class HudController {
     this.pendingTryOnTrigger = null;
     this.shopPreviewSpinOn = false;
     this.shopPreviewZoomed = false;
+    this.shopPreviewFullscreenOn = false;
     this.previewPointers.clear();
     this.previewDragPointerId = null;
     this.shopOverlay.classList.remove('visible');
     this.shopOverlay.classList.remove('preview-active');
+    this.shopOverlay.classList.remove('shop-preview-fullscreen');
     this.appRoot.classList.remove('shop-preview-open');
+    this.callbacks.onShopPreviewFullscreen?.(false);
     this.callbacks.onShopPreview?.(false);
     if (this.currentScreenMode === 'camp') {
       this.renderCampPanel();
+    }
+  }
+
+  setShopPreviewFullscreen(fullscreen: boolean, notifyCallback = true): void {
+    this.shopPreviewFullscreenOn = fullscreen;
+    this.shopOverlay.classList.toggle('shop-preview-fullscreen', fullscreen);
+    this.syncShopPreviewButtonLabels();
+    if (notifyCallback) {
+      this.callbacks.onShopPreviewFullscreen?.(fullscreen);
+    }
+  }
+
+  isShopPreviewFullscreen(): boolean {
+    return this.shopPreviewFullscreenOn;
+  }
+
+  getActivePreviewPreset(): string {
+    return this.shopPreviewActivePreset;
+  }
+
+  setActivePreviewPreset(preset: string): void {
+    this.shopPreviewActivePreset = preset;
+    for (const btn of this.previewPresetBtns) {
+      const p = btn.dataset.previewPreset ?? '';
+      if (p === 'spin' || p === 'exitFullscreen') continue;
+      btn.classList.toggle('active', Boolean(preset) && p === preset);
+    }
+  }
+
+  syncShopPreviewTelemetry(yawRad: number, zoom: number): void {
+    const rawDeg = Math.round(((yawRad * 180) / Math.PI) % 360);
+    const deg = ((rawDeg % 360) + 360) % 360;
+    if (deg !== this.lastTelemetryDeg) {
+      this.lastTelemetryDeg = deg;
+      const txt = `${deg}°`;
+      this.previewAngleBadge.textContent = txt;
+      this.previewDegreeReadout.textContent = txt;
+    }
+    const zoomPct = Math.round(clamp(zoom, 0, 1) * 100);
+    if (zoomPct !== this.lastTelemetryZoomPct) {
+      this.lastTelemetryZoomPct = zoomPct;
+      this.previewZoomSlider.value = String(zoomPct);
     }
   }
 
@@ -1882,6 +2102,9 @@ export class HudController {
         : '近景看脸';
     this.shopPreviewZoomBtn.classList.toggle('active', this.shopPreviewZoomed);
     this.shopPreviewResetBtn.textContent = mob ? '恢复' : '恢复已穿';
+    this.previewFsBtn.textContent = this.shopPreviewFullscreenOn ? '◧ 藏宝阁' : '⛶ 全屏360°';
+    this.previewBarSpinBtn.classList.toggle('active', this.shopPreviewSpinOn);
+    this.previewBarSpinBtn.textContent = this.shopPreviewSpinOn ? '自转:开' : '自转';
   }
 
   isMobileUi(): boolean {
@@ -2267,6 +2490,8 @@ export class HudController {
 
     if (isShopVisible) {
       const eff = resolveEffectivePreviewIds();
+      const skinTitle = SHOP_ITEM_MAP[eff.skinId]?.name ?? store.getEquippedItemName('skin');
+      this.previewFsHeroName.textContent = `李逍遥 · ${skinTitle}`;
       if (this.activeShopCategory === 'bag') {
         const sortedPreview = [...inventory].sort((a, b) => b.powerScore - a.powerScore);
         const activeBagItem =

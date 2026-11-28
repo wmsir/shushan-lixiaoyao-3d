@@ -31,13 +31,20 @@
 
       <!-- Title Overlay over Live 3D Moonlit Shushan Courtyard -->
       <section id="title-overlay" class="overlay visible">
+        <!-- Transparent 360° Interactive Lobby Orbit Stage (sits behind Lobby buttons so all CTAs stay 100% clickable) -->
+        <div id="title-360-stage" class="title-360-stage" aria-label="拖动360°旋转鉴赏李逍遥">
+          <div class="title-360-badge-wrap">
+            <span id="title-360-hint" class="title-360-hint">↔ 拖动360°旋转鉴赏</span>
+            <button id="btn-title-360-fullscreen" class="title-360-fs-btn" type="button" title="进入360°全屏纯享鉴赏">✦ 360°全屏鉴赏</button>
+          </div>
+        </div>
         <div class="title-card">
           <!-- Top Floating Calligraphy Brand Header -->
           <header class="title-top-header">
             <div class="title-top-bar">
               <div class="title-kicker">
                 <span class="title-kicker-en">SHUSHAN DEMON-LOCK COURT · 25 STAGES</span>
-                <span id="app-version-badge" class="version-pill">v1.67</span>
+                <span id="app-version-badge" class="version-pill">v1.68</span>
               </div>
               <div class="title-top-utils" aria-label="快捷入口">
                 <button id="btn-open-settings" class="title-util-pill settings-pill" type="button" title="美化与画质设置">⚙ 美化设置</button>
@@ -226,9 +233,41 @@
               <span class="eq-slot-name">青衫游侠</span>
             </button>
           </div>
+          <!-- Top Floating Full-Screen Header & Quick 360° Full-Screen Toggle -->
+          <div class="preview-top-bar">
+            <div class="preview-fs-title-chip">
+              <span class="preview-fs-kicker">蜀山剑仙 · 360° 全景鉴赏</span>
+              <strong id="preview-fs-hero-name" class="preview-fs-name">李逍遥 · 青衫游侠</strong>
+            </div>
+            <div class="preview-top-pills">
+              <span id="preview-angle-badge" class="preview-angle-badge" aria-label="当前观赏角度">0°</span>
+              <button id="btn-preview-fullscreen" class="preview-fs-btn" type="button" title="切换全屏360°纯享鉴赏">⛶ 全屏360°</button>
+              <button id="btn-preview-fs-close" class="preview-fs-close-btn" type="button" title="关闭鉴赏并返回">✕ 返回</button>
+            </div>
+          </div>
           <!-- Transparent Center 3D Live Character Window -->
           <div class="shop-preview-viewport" aria-hidden="true">
-            <span class="preview-drag-hint">⟲ 拖动 360° 观赏 · 近景看脸</span>
+            <span class="preview-drag-hint">⟲ 拖动360° · 双指缩放 · 双击看脸</span>
+          </div>
+          <!-- Honor-of-Kings Floating Glass Angle & Focus Preset Dock -->
+          <div id="preview-angle-bar" class="preview-angle-bar" role="toolbar" aria-label="360度多角度鉴赏预设">
+            <div class="preview-preset-row">
+              <button class="preview-preset-btn active" type="button" data-preview-preset="front">正面</button>
+              <button class="preview-preset-btn" type="button" data-preview-preset="right">右侧</button>
+              <button class="preview-preset-btn" type="button" data-preview-preset="back">背面</button>
+              <button class="preview-preset-btn" type="button" data-preview-preset="left">左侧</button>
+              <button class="preview-preset-btn" type="button" data-preview-preset="top">俯视</button>
+              <button class="preview-preset-btn" type="button" data-preview-preset="face">看脸</button>
+              <button id="btn-preview-bar-spin" class="preview-preset-btn spin-btn" type="button" data-preview-preset="spin">自转</button>
+              <button id="btn-preview-exit-fs" class="preview-preset-btn exit-fs-btn" type="button" data-preview-preset="exitFullscreen">退出全屏</button>
+            </div>
+            <div class="preview-slider-row">
+              <span id="preview-degree-readout" class="preview-degree-readout">0°</span>
+              <label class="preview-zoom-slider-wrap" for="preview-zoom-slider">
+                <span class="preview-zoom-lbl">远近</span>
+                <input id="preview-zoom-slider" class="preview-zoom-slider" type="range" min="0" max="100" value="0" aria-label="观赏缩放" />
+              </label>
+            </div>
           </div>
           <!-- Compact Bottom Preview Controls & Stat Diff HUD -->
           <div id="shop-preview-hud" class="shop-preview-hud">
@@ -662,7 +701,7 @@
         <div class="modal-card pause-modal-card">
           <div class="modal-head-row">
             <h2 class="modal-title">暂歇剑势</h2>
-            <span id="pause-version-badge" class="version-pill">v1.67</span>
+            <span id="pause-version-badge" class="version-pill">v1.68</span>
           </div>
           <div id="pause-combo-codex" class="combo-codex"></div>
           <p id="pause-desc" class="modal-desc">暂歇剑势，随时继续试剑。</p>

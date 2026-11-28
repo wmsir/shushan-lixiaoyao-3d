@@ -8,9 +8,10 @@ import {
 } from '../core/RenderPipeline';
 import { triggerHaptic } from '../core/NativeBridge';
 import { ShushanArena, type WorldBiome } from '../world/ShushanArena';
+import { ShowcaseStage } from '../world/ShowcaseStage';
 import { VfxSystem } from '../vfx/VfxSystem';
 import { AudioEngine, type HeroVoiceKind } from '../systems/AudioEngine';
-import { CameraRig } from '../systems/CameraRig';
+import { CameraRig, type InspectFocusTarget } from '../systems/CameraRig';
 import {
   HudController,
   type CombatThreatState,
@@ -251,12 +252,8 @@ export class Game {
   private lastBiomeApplied: WorldBiome = 'bamboo_canyon';
   private lastChapterApplied: ChapterDef | undefined;
 
-  // Honor-of-Kings 360° Shop Dressing-Room Stage & Studio Lighting
-  private shopStageGroup: THREE.Group | null = null;
-  private shopPedestalSpinGroup: THREE.Group | null = null;
-  private shopPedestalInnerMat: THREE.MeshBasicMaterial | null = null;
-  private shopPedestalOuterMat: THREE.MeshBasicMaterial | null = null;
-  private shopBackdropMesh: THREE.Mesh | null = null;
+  // Honor-of-Kings 360° Shushan Floating Sword-Peak Showcase Stage & Studio Lighting
+  private showcaseStage: ShowcaseStage | null = null;
   private shopKeyLight: THREE.DirectionalLight | null = null;
   private shopFillLight: THREE.DirectionalLight | null = null;
   private shopRimLight: THREE.DirectionalLight | null = null;
@@ -295,10 +292,20 @@ export class Game {
   private shopPreviewRelicId: string | null = null;
   private shopPreviewYaw = 0;
   private shopPreviewYawVel = 0;
-  private shopPreviewPitch = 0;
+  private shopPreviewYawTarget: number | null = null;
+  private shopPreviewPitch = 0.06;
+  private shopPreviewPitchTarget: number | null = null;
   private shopPreviewZoom = 0;
   private shopPreviewZoomTarget = 0;
   private shopPreviewAutoSpin = false;
+  private shopPreviewFullscreen = false;
+  private shopPreviewFocusTarget: InspectFocusTarget = 'full';
+  private titleOrbitYaw = 0;
+  private titleOrbitYawVel = 0;
+  private titleOrbitPitch = 0;
+  private titleOrbitZoom = 0;
+  private titleOrbitZoomTarget = 0;
+  private titleOrbitInteracted = false;
   private shopTryOnTimer = 0;
   private readonly shopTryOnDuration = 1.15;
   private shopTryOnCount = 0;
@@ -820,22 +827,55 @@ export class Game {
       },
       onShopPreviewRotate: (deltaYaw: number, deltaPitch = 0, yawVelocity = 0) => {
         this.shopPreviewAutoSpin = false;
+        this.shopPreviewYawTarget = null;
+        this.shopPreviewPitchTarget = null;
         this.shopPreviewYaw += deltaYaw;
-        this.shopPreviewPitch = clamp(this.shopPreviewPitch + deltaPitch, -0.28, 0.34);
+        this.shopPreviewPitch = clamp(this.shopPreviewPitch + deltaPitch, -0.50, 0.88);
         this.shopPreviewYawVel = clamp(yawVelocity, -9.5, 9.5);
       },
       onShopPreviewToggleSpin: () => {
         this.shopPreviewAutoSpin = !this.shopPreviewAutoSpin;
-        if (this.shopPreviewAutoSpin) this.shopPreviewYawVel = 0;
+        if (this.shopPreviewAutoSpin) {
+          this.shopPreviewYawVel = 0;
+          this.shopPreviewYawTarget = null;
+        }
         return this.shopPreviewAutoSpin;
       },
       onShopPreviewZoom: (deltaOrVal: number, absolute = false) => {
         this.shopPreviewZoomTarget = clamp(absolute ? deltaOrVal : this.shopPreviewZoomTarget + deltaOrVal, 0, 1);
+        if (this.shopPreviewZoomTarget < 0.25 && this.shopPreviewFocusTarget === 'face') {
+          this.shopPreviewFocusTarget = 'full';
+        }
         return this.shopPreviewZoomTarget > 0.45;
       },
       onShopPreviewToggleZoom: () => {
-        this.shopPreviewZoomTarget = this.shopPreviewZoomTarget > 0.45 ? 0 : 1;
-        return this.shopPreviewZoomTarget > 0.45;
+        const zoomingIn = this.shopPreviewZoomTarget <= 0.45;
+        this.shopPreviewZoomTarget = zoomingIn ? 1 : 0;
+        this.shopPreviewFocusTarget = zoomingIn ? 'face' : 'full';
+        if (zoomingIn) {
+          this.shopPreviewPitchTarget = 0.02;
+        }
+        return zoomingIn;
+      },
+      onShopPreviewFullscreen: (fullscreen: boolean) => {
+        this.shopPreviewFullscreen = fullscreen;
+      },
+      onShopPreviewPreset: (preset: string) => {
+        this.applyShopPreviewPreset(preset, false);
+      },
+      onTitleOrbitRotate: (deltaYaw: number, deltaPitch = 0, yawVelocity = 0) => {
+        this.titleOrbitInteracted = true;
+        this.titleOrbitYaw += deltaYaw;
+        this.titleOrbitPitch = clamp(this.titleOrbitPitch + deltaPitch, -0.45, 0.82);
+        this.titleOrbitYawVel = clamp(yawVelocity, -9.5, 9.5);
+      },
+      onTitleOrbitZoom: (deltaOrVal: number, absolute = false) => {
+        this.titleOrbitInteracted = true;
+        this.titleOrbitZoomTarget = clamp(absolute ? deltaOrVal : this.titleOrbitZoomTarget + deltaOrVal, 0, 1);
+      },
+      onTitleOrbitToggleZoom: () => {
+        this.titleOrbitInteracted = true;
+        this.titleOrbitZoomTarget = this.titleOrbitZoomTarget > 0.45 ? 0 : 1;
       },
       onOpenAncientMap: () => {
         this.openAncientMapOverlay();
@@ -970,142 +1010,25 @@ export class Game {
   }
 
   private setupShopStudioStage(): void {
-    const stage = new THREE.Group();
-    stage.name = 'shop_studio_stage';
-    stage.visible = false;
+    // 1. Honor-of-Kings Shushan Floating Sword-Peak Showcase Stage (NO opaque dark curtain cylinder!)
+    this.showcaseStage = new ShowcaseStage();
+    this.scene.add(this.showcaseStage.group);
 
-    // 1. Sculpted Xianxia Lotus & Bagua Turntable Pedestal beneath Hero's feet
-    const pedestalBase = new THREE.Group();
-    const stoneMat = new THREE.MeshStandardMaterial({
-      color: '#172334',
-      roughness: 0.42,
-      metalness: 0.35,
-    });
-    const trimGoldMat = new THREE.MeshStandardMaterial({
-      color: '#d8b46a',
-      roughness: 0.34,
-      metalness: 0.72,
-      emissive: '#38250a',
-      emissiveIntensity: 0.25,
-    });
-    const lowerPlinth = new THREE.Mesh(new THREE.CylinderGeometry(1.16, 1.32, 0.12, 24), stoneMat);
-    lowerPlinth.position.y = -0.06;
-    const upperPlinth = new THREE.Mesh(new THREE.CylinderGeometry(0.96, 1.10, 0.06, 24), stoneMat);
-    upperPlinth.position.y = -0.015;
-    const goldRim = new THREE.Mesh(new THREE.TorusGeometry(1.04, 0.022, 10, 40), trimGoldMat);
-    goldRim.rotation.x = Math.PI / 2;
-    goldRim.position.y = 0.012;
-    pedestalBase.add(lowerPlinth, upperPlinth, goldRim);
-
-    const spinGroup = new THREE.Group();
-    const innerMat = new THREE.MeshBasicMaterial({
-      color: '#4ce6c2',
-      transparent: true,
-      opacity: 0.82,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const outerMat = new THREE.MeshBasicMaterial({
-      color: '#7ef8e4',
-      transparent: true,
-      opacity: 0.64,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-
-    const innerRing = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.70, 48), innerMat);
-    innerRing.rotation.x = -Math.PI / 2;
-    innerRing.position.y = 0.022;
-    const outerRing = new THREE.Mesh(new THREE.RingGeometry(1.06, 1.15, 48), outerMat);
-    outerRing.rotation.x = -Math.PI / 2;
-    outerRing.position.y = 0.024;
-    spinGroup.add(innerRing, outerRing);
-
-    // 12 sculpted Xianxia lotus petals + 8 Bagua trigram rays around pedestal rim
-    const petalGeo = new THREE.ConeGeometry(0.16, 0.38, 4);
-    const petalMat = new THREE.MeshStandardMaterial({
-      color: '#25394f',
-      roughness: 0.36,
-      metalness: 0.45,
-      emissive: '#1e6e68',
-      emissiveIntensity: 0.32,
-      transparent: true,
-      opacity: 0.88,
-    });
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      const petal = new THREE.Mesh(petalGeo, petalMat);
-      petal.scale.set(1.0, 1.0, 0.28);
-      petal.position.set(Math.sin(a) * 1.04, 0.04, Math.cos(a) * 1.04);
-      petal.rotation.order = 'YXZ';
-      petal.rotation.y = a;
-      petal.rotation.x = 1.08;
-      spinGroup.add(petal);
-    }
-    const barGeo = new THREE.PlaneGeometry(0.06, 0.32);
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      const bar = new THREE.Mesh(barGeo, innerMat);
-      bar.rotation.x = -Math.PI / 2;
-      bar.rotation.z = -a;
-      bar.position.set(Math.sin(a) * 0.88, 0.025, Math.cos(a) * 0.88);
-      spinGroup.add(bar);
-    }
-    pedestalBase.add(spinGroup);
-    stage.add(pedestalBase);
-
-    // 2. Dark Translucent Backdrop Vignette Curtain (keeps courtyard pillars/lanterns from cluttering Hero's face)
-    const curtainCanvas = document.createElement('canvas');
-    curtainCanvas.width = 256;
-    curtainCanvas.height = 256;
-    const cctx = curtainCanvas.getContext('2d');
-    if (cctx) {
-      const grad = cctx.createRadialGradient(128, 128, 22, 128, 128, 128);
-      grad.addColorStop(0.0, 'rgba(8, 16, 28, 0.90)');
-      grad.addColorStop(0.55, 'rgba(9, 18, 30, 0.78)');
-      grad.addColorStop(0.85, 'rgba(8, 15, 26, 0.36)');
-      grad.addColorStop(1.0, 'rgba(8, 15, 26, 0.0)');
-      cctx.fillStyle = grad;
-      cctx.fillRect(0, 0, 256, 256);
-    }
-    const curtainTex = new THREE.CanvasTexture(curtainCanvas);
-    curtainTex.colorSpace = THREE.SRGBColorSpace;
-    const backdropGeo = new THREE.CylinderGeometry(3.25, 3.25, 5.4, 28, 1, true, Math.PI * 0.56, Math.PI * 0.88);
-    const backdropMat = new THREE.MeshBasicMaterial({
-      map: curtainTex,
-      transparent: true,
-      opacity: 0.92,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const backdropMesh = new THREE.Mesh(backdropGeo, backdropMat);
-    backdropMesh.position.y = 1.45;
-    stage.add(backdropMesh);
-
-    this.scene.add(stage);
-    this.shopStageGroup = stage;
-    this.shopPedestalSpinGroup = spinGroup;
-    this.shopPedestalInnerMat = innerMat;
-    this.shopPedestalOuterMat = outerMat;
-    this.shopBackdropMesh = backdropMesh;
-
-    // 3. 3-Point Portrait Studio Lights dynamically oriented to camera orbit basis at all 360°
-    // Moderated for stylized 3D Donghua/Anime porcelain skin (#f6dac7) & ivory silk collar so shading stays silky without highlight blowout
-    const keyLight = new THREE.DirectionalLight('#fff4e8', 2.08);
+    // 2. Balanced 3-Point Portrait Studio Lights dynamically orbiting with `orbitYaw` for PBR GLB textures
+    //    so front, side, back, low-angle, and bird's-eye views are ALL evenly lit without cyan bleed or glare.
+    const keyLight = new THREE.DirectionalLight('#fff5e8', 1.72);
     keyLight.visible = false;
     this.scene.add(keyLight);
     this.scene.add(keyLight.target);
     this.shopKeyLight = keyLight;
 
-    const fillLight = new THREE.DirectionalLight('#c4e0ff', 1.0);
+    const fillLight = new THREE.DirectionalLight('#d6e6fa', 0.94);
     fillLight.visible = false;
     this.scene.add(fillLight);
     this.scene.add(fillLight.target);
     this.shopFillLight = fillLight;
 
-    const rimLight = new THREE.DirectionalLight('#54f0e0', 1.95);
+    const rimLight = new THREE.DirectionalLight('#bce6ec', 0.84);
     rimLight.visible = false;
     this.scene.add(rimLight);
     this.scene.add(rimLight.target);
@@ -1113,46 +1036,38 @@ export class Game {
   }
 
   private setShopStudioLightsVisible(visible: boolean): void {
-    if (this.shopStageGroup) this.shopStageGroup.visible = visible;
+    this.showcaseStage?.setVisible(visible);
     if (this.shopKeyLight) this.shopKeyLight.visible = visible;
     if (this.shopFillLight) this.shopFillLight.visible = visible;
     if (this.shopRimLight) this.shopRimLight.visible = visible;
   }
 
-  private updateShopStudioStage(dt: number): void {
-    if (!this.shopStageGroup) return;
+  private updateShopStudioStage(dt: number, orbitYaw?: number, flourishActive = false): void {
     const hx = this.hero.pos.x;
     const hy = this.hero.pos.y;
     const hz = this.hero.pos.z;
-    const orbitYaw = this.hero.yaw + this.shopPreviewYaw;
+    const activeOrbitYaw = orbitYaw ?? (this.hero.yaw + this.shopPreviewYaw);
 
-    this.shopStageGroup.position.set(hx, hy, hz);
-    if (this.shopPedestalSpinGroup) {
-      this.shopPedestalSpinGroup.rotation.y += dt * (this.shopTryOnTimer > 0 ? 1.8 : 0.42);
-    }
-    if (this.shopBackdropMesh) {
-      // Cylinder arc centered around -Z (theta=PI) sits directly BEHIND the hero along camera view direction
-      this.shopBackdropMesh.rotation.y = orbitYaw;
-    }
+    this.showcaseStage?.update(dt, this.elapsed, this.hero.pos, activeOrbitYaw, flourishActive);
 
-    const fwdX = Math.sin(orbitYaw);
-    const fwdZ = Math.cos(orbitYaw);
-    const rightX = Math.cos(orbitYaw);
-    const rightZ = -Math.sin(orbitYaw);
-    const targetY = hy + 1.38;
+    const fwdX = Math.sin(activeOrbitYaw);
+    const fwdZ = Math.cos(activeOrbitYaw);
+    const rightX = Math.cos(activeOrbitYaw);
+    const rightZ = -Math.sin(activeOrbitYaw);
+    const targetY = hy + 1.36;
 
     if (this.shopKeyLight) {
-      this.shopKeyLight.position.set(hx + fwdX * 3.4 - rightX * 1.9, hy + 2.85, hz + fwdZ * 3.4 - rightZ * 1.9);
+      this.shopKeyLight.position.set(hx + fwdX * 3.5 - rightX * 1.85, hy + 2.95, hz + fwdZ * 3.5 - rightZ * 1.85);
       this.shopKeyLight.target.position.set(hx, targetY, hz);
       this.shopKeyLight.target.updateMatrixWorld();
     }
     if (this.shopFillLight) {
-      this.shopFillLight.position.set(hx + fwdX * 2.8 + rightX * 2.6, hy + 1.85, hz + fwdZ * 2.8 + rightZ * 2.6);
+      this.shopFillLight.position.set(hx + fwdX * 2.8 + rightX * 2.65, hy + 1.92, hz + fwdZ * 2.8 + rightZ * 2.65);
       this.shopFillLight.target.position.set(hx, targetY, hz);
       this.shopFillLight.target.updateMatrixWorld();
     }
     if (this.shopRimLight) {
-      this.shopRimLight.position.set(hx - fwdX * 3.2 + rightX * 1.1, hy + 2.65, hz - fwdZ * 3.2 + rightZ * 1.1);
+      this.shopRimLight.position.set(hx - fwdX * 3.25 + rightX * 1.15, hy + 2.7, hz - fwdZ * 3.25 + rightZ * 1.15);
       this.shopRimLight.target.position.set(hx, targetY + 0.1, hz);
       this.shopRimLight.target.updateMatrixWorld();
     }
@@ -1239,6 +1154,7 @@ export class Game {
     this.ancientMap.close();
     this.rosterOverlay.destroy();
     this.craftOverlay.close();
+    this.showcaseStage?.dispose();
     this.mp.dispose();
     this.input.dispose();
     this.audio.dispose();
@@ -1423,12 +1339,132 @@ export class Game {
   }
 
   private applyShopPedestalColors(accentHex: string): void {
-    if (this.shopPedestalInnerMat) this.shopPedestalInnerMat.color.set(accentHex);
-    if (this.shopPedestalOuterMat) {
-      const outer = new THREE.Color(accentHex).lerp(new THREE.Color('#ffffff'), 0.25);
-      this.shopPedestalOuterMat.color.copy(outer);
+    this.showcaseStage?.setTheme(accentHex);
+    if (this.shopRimLight) {
+      // Keep rim light soft warm jade-ivory (#bce6ec) with only subtle theme tint (no harsh cyan chin/hair bleed)
+      this.shopRimLight.color.set('#bce6ec').lerp(new THREE.Color(accentHex), 0.16);
     }
-    if (this.shopRimLight) this.shopRimLight.color.set(accentHex);
+  }
+
+  private getHeroGlbStats(): {
+    loaded: boolean;
+    failed: boolean;
+    triangles: number;
+    skinned: boolean;
+    boneCount: number;
+  } {
+    return this.hero.rig.getGlbStats();
+  }
+
+  private applyShopPreviewPreset(preset: string, immediate = false): boolean {
+    if (preset === 'fullscreen') {
+      if (!this.shopPreviewActive) {
+        this.hud.openShop(undefined, true);
+      } else {
+        this.hud.setShopPreviewFullscreen(true, false);
+      }
+      this.shopPreviewFullscreen = true;
+      return true;
+    }
+    if (preset === 'exitFullscreen') {
+      this.hud.setShopPreviewFullscreen(false, false);
+      this.shopPreviewFullscreen = false;
+      return true;
+    }
+    if (preset === 'spin') {
+      this.shopPreviewAutoSpin = !this.shopPreviewAutoSpin;
+      if (this.shopPreviewAutoSpin) {
+        this.shopPreviewYawVel = 0;
+        this.shopPreviewYawTarget = null;
+      }
+      this.hud.setShopPreviewSpinState(this.shopPreviewAutoSpin);
+      return true;
+    }
+
+    if (!this.shopPreviewActive) {
+      this.hud.openShop(undefined, false);
+    }
+
+    let nextYaw: number | null = null;
+    let nextPitch: number | null = null;
+    let nextZoom = 0;
+    let nextFocus: InspectFocusTarget = 'full';
+
+    switch (preset) {
+      case 'front':
+        nextYaw = 0;
+        nextPitch = 0.06;
+        nextZoom = 0;
+        nextFocus = 'full';
+        break;
+      case 'right':
+        nextYaw = Math.PI * 0.5;
+        nextPitch = 0.06;
+        nextZoom = 0;
+        nextFocus = 'full';
+        break;
+      case 'back':
+        nextYaw = Math.PI;
+        nextPitch = 0.06;
+        nextZoom = 0;
+        nextFocus = 'full';
+        break;
+      case 'left':
+        nextYaw = -Math.PI * 0.5;
+        nextPitch = 0.06;
+        nextZoom = 0;
+        nextFocus = 'full';
+        break;
+      case 'top':
+        nextPitch = 0.72;
+        nextZoom = 0;
+        nextFocus = 'full';
+        break;
+      case 'face':
+        nextYaw = 0;
+        nextPitch = 0.02;
+        nextZoom = 1;
+        nextFocus = 'face';
+        break;
+      case 'torso':
+        nextPitch = 0.04;
+        nextZoom = 0.65;
+        nextFocus = 'torso';
+        break;
+      case 'waist':
+        nextPitch = 0.02;
+        nextZoom = 0.68;
+        nextFocus = 'waist';
+        break;
+      case 'boots':
+        nextPitch = -0.34;
+        nextZoom = 0.62;
+        nextFocus = 'boots';
+        break;
+      default:
+        return false;
+    }
+
+    this.shopPreviewAutoSpin = false;
+    this.shopPreviewYawVel = 0;
+    this.shopPreviewFocusTarget = nextFocus;
+    this.shopPreviewZoomTarget = nextZoom;
+    this.hud.setShopPreviewSpinState(false);
+    this.hud.setShopPreviewZoomState(nextZoom > 0.45);
+    this.hud.setActivePreviewPreset(preset);
+
+    if (immediate) {
+      if (nextYaw !== null) this.shopPreviewYaw = nextYaw;
+      if (nextPitch !== null) this.shopPreviewPitch = clamp(nextPitch, -0.50, 0.88);
+      this.shopPreviewZoom = nextZoom;
+      this.shopPreviewYawTarget = null;
+      this.shopPreviewPitchTarget = null;
+      this.cameraRig.snapInspectFocus(nextFocus, nextZoom);
+    } else {
+      this.shopPreviewYawTarget = nextYaw;
+      this.shopPreviewPitchTarget = nextPitch !== null ? clamp(nextPitch, -0.50, 0.88) : null;
+    }
+    return true;
   }
 
   private triggerShopTryOnEffect(category: EquipCategory, itemId: string): void {
@@ -1553,20 +1589,37 @@ export class Game {
       this.shopPreviewArmorId = null;
       this.shopPreviewRelicId = null;
       this.shopPreviewYawVel = 0;
-      this.shopPreviewPitch = 0;
+      this.shopPreviewYawTarget = null;
+      this.shopPreviewPitch = 0.06;
+      this.shopPreviewPitchTarget = null;
       this.shopPreviewZoom = 0;
       this.shopPreviewZoomTarget = 0;
+      this.shopPreviewFullscreen = false;
+      this.shopPreviewFocusTarget = 'full';
       this.shopTryOnTimer = 0;
-      this.setShopStudioLightsVisible(false);
-      if (this.titlePortraitLight) this.titlePortraitLight.visible = this.mode === 'title';
       this.applyCurrentLoadoutVisuals();
       this.hero.rig.setWeaponDrawn(
         this.mode === 'playing' || this.mode === 'camp' || this.mode === 'showcase' || this.mountMode === 'horse',
       );
       if (this.mode === 'title') {
+        const skinMeta = this.getSkinThemeMeta(this.saveStore.getEquipped().skin);
+        this.applyShopPedestalColors(skinMeta.accentHex);
+        this.setShopStudioLightsVisible(true);
+        if (this.titlePortraitLight) this.titlePortraitLight.visible = false;
         const isPortrait = window.innerHeight > window.innerWidth;
-        this.cameraRig.updateTitleOrbit(this.hero.pos, this.elapsed, isPortrait);
+        this.cameraRig.updateTitleOrbit(
+          this.hero.pos,
+          this.elapsed,
+          isPortrait,
+          this.titleOrbitYaw,
+          this.titleOrbitPitch,
+          this.titleOrbitZoom,
+          this.titleOrbitInteracted,
+        );
+        this.updateShopStudioStage(0, this.hero.yaw + this.titleOrbitYaw, false);
       } else {
+        this.setShopStudioLightsVisible(false);
+        if (this.titlePortraitLight) this.titlePortraitLight.visible = false;
         this.cameraRig.snapTo(this.hero.pos);
       }
       return;
@@ -1583,11 +1636,15 @@ export class Game {
       this.shopPreviewActive = true;
       this.shopPreviewYaw = 0;
       this.shopPreviewYawVel = 0;
-      this.shopPreviewPitch = 0;
+      this.shopPreviewYawTarget = null;
+      this.shopPreviewPitch = 0.06;
+      this.shopPreviewPitchTarget = null;
       this.shopPreviewZoom = 0;
       this.shopPreviewZoomTarget = 0;
       this.shopPreviewAutoSpin = false;
+      this.shopPreviewFocusTarget = 'full';
       this.shopTryOnTimer = 0;
+      this.cameraRig.snapInspectFocus('full', 0);
       this.setShopStudioLightsVisible(true);
       if (this.titlePortraitLight) this.titlePortraitLight.visible = false;
     }
@@ -2208,17 +2265,24 @@ export class Game {
     this.applyBiomeAtmosphere('bamboo_canyon');
     this.mode = 'title';
     this.stagePhase = 'combat';
+    this.titleOrbitYaw = 0;
+    this.titleOrbitYawVel = 0;
+    this.titleOrbitPitch = 0;
+    this.titleOrbitZoom = 0;
+    this.titleOrbitZoomTarget = 0;
+    this.titleOrbitInteracted = false;
+    const equippedSkinMeta = this.getSkinThemeMeta(this.saveStore.getEquipped().skin);
+    this.applyShopPedestalColors(equippedSkinMeta.accentHex);
+    this.setShopStudioLightsVisible(true);
     if (this.titlePortraitLight) {
-      this.titlePortraitLight.visible = true;
-      this.titlePortraitLight.position.set(this.hero.pos.x + 1.5, 2.7, this.hero.pos.z + 4.4);
-      this.titlePortraitLight.target.position.set(this.hero.pos.x, 1.38, this.hero.pos.z);
-      this.titlePortraitLight.target.updateMatrixWorld();
+      this.titlePortraitLight.visible = false;
     }
     this.hud.syncCampaignProgress(this.saveStore, this.currentStageId);
     this.hud.setMode('title');
     this.audio.setMood('title');
     const isPortrait = window.innerHeight > window.innerWidth;
-    this.cameraRig.updateTitleOrbit(this.hero.pos, this.elapsed, isPortrait);
+    this.cameraRig.updateTitleOrbit(this.hero.pos, this.elapsed, isPortrait, 0, 0, 0, false);
+    this.updateShopStudioStage(0, this.hero.yaw, false);
   }
 
   private enterShowcaseMode(): void {
@@ -4123,7 +4187,15 @@ export class Game {
     this.elapsed += animDt;
 
     if (this.shopPreviewActive) {
-      if (this.shopPreviewAutoSpin) {
+      const safeDt = Math.max(0.001, rawDt);
+      if (this.shopPreviewYawTarget !== null) {
+        this.shopPreviewYaw = dampAngle(this.shopPreviewYaw, this.shopPreviewYawTarget, 10.5, safeDt);
+        if (Math.abs(angleDiff(this.shopPreviewYaw, this.shopPreviewYawTarget)) < 0.003) {
+          this.shopPreviewYaw = this.shopPreviewYawTarget;
+          this.shopPreviewYawTarget = null;
+        }
+        this.shopPreviewYawVel = 0;
+      } else if (this.shopPreviewAutoSpin) {
         this.shopPreviewYaw += animDt * 0.72;
         this.shopPreviewYawVel = 0;
       } else if (Math.abs(this.shopPreviewYawVel) > 0.002) {
@@ -4131,7 +4203,14 @@ export class Game {
         this.shopPreviewYawVel *= Math.exp(-5.5 * animDt);
         if (Math.abs(this.shopPreviewYawVel) < 0.002) this.shopPreviewYawVel = 0;
       }
-      this.shopPreviewZoom = damp(this.shopPreviewZoom, this.shopPreviewZoomTarget, 9.5, Math.max(0.001, rawDt));
+      if (this.shopPreviewPitchTarget !== null) {
+        this.shopPreviewPitch = damp(this.shopPreviewPitch, this.shopPreviewPitchTarget, 10.5, safeDt);
+        if (Math.abs(this.shopPreviewPitch - this.shopPreviewPitchTarget) < 0.003) {
+          this.shopPreviewPitch = this.shopPreviewPitchTarget;
+          this.shopPreviewPitchTarget = null;
+        }
+      }
+      this.shopPreviewZoom = damp(this.shopPreviewZoom, this.shopPreviewZoomTarget, 9.5, safeDt);
 
       if (this.shopTryOnTimer > 0) {
         this.shopTryOnTimer = Math.max(0, this.shopTryOnTimer - animDt);
@@ -4181,8 +4260,12 @@ export class Game {
         leftPanelRatio,
         this.shopPreviewPitch,
         this.shopPreviewZoom,
+        this.shopPreviewFullscreen,
+        this.shopPreviewFocusTarget,
+        rawDt,
       );
-      this.updateShopStudioStage(animDt);
+      this.updateShopStudioStage(animDt, this.hero.yaw + this.shopPreviewYaw, this.shopTryOnTimer > 0);
+      this.hud.syncShopPreviewTelemetry(this.shopPreviewYaw, this.shopPreviewZoom);
       this.syncMoonKeyLightToHero();
       if (doRender) this.pipeline.render();
       this.input.endFrame();
@@ -4195,12 +4278,32 @@ export class Game {
     }
 
     if (this.mode === 'title') {
+      if (Math.abs(this.titleOrbitYawVel) > 0.002) {
+        this.titleOrbitYaw += this.titleOrbitYawVel * animDt;
+        this.titleOrbitYawVel *= Math.exp(-5.5 * animDt);
+        if (Math.abs(this.titleOrbitYawVel) < 0.002) this.titleOrbitYawVel = 0;
+      }
+      this.titleOrbitZoom = damp(this.titleOrbitZoom, this.titleOrbitZoomTarget, 9.5, Math.max(0.001, rawDt));
       this.hero.rig.applyPose('idle', 0, this.elapsed, animDt, 0);
       this.arena.update(animDt, this.elapsed, this.hero.pos);
       const isPortrait = window.innerHeight > window.innerWidth;
-      this.cameraRig.updateTitleOrbit(this.hero.pos, this.elapsed, isPortrait);
-      if (this.titlePortraitLight) {
-        this.titlePortraitLight.visible = true;
+      this.cameraRig.updateTitleOrbit(
+        this.hero.pos,
+        this.elapsed,
+        isPortrait,
+        this.titleOrbitYaw,
+        this.titleOrbitPitch,
+        this.titleOrbitZoom,
+        this.titleOrbitInteracted,
+      );
+      if (!this.showcaseStage?.group.visible) {
+        this.setShopStudioLightsVisible(true);
+      }
+      const lobbyOrbitYaw =
+        this.hero.yaw + this.titleOrbitYaw + (this.titleOrbitInteracted ? 0 : Math.sin(this.elapsed * 0.28) * 0.14);
+      this.updateShopStudioStage(animDt, lobbyOrbitYaw, false);
+      if (this.titlePortraitLight?.visible) {
+        this.titlePortraitLight.visible = false;
       }
       this.audio.updateMusic(rawDt);
       if (doRender) this.pipeline.render();
@@ -4209,6 +4312,9 @@ export class Game {
       return;
     }
 
+    if (this.showcaseStage?.group.visible) {
+      this.setShopStudioLightsVisible(false);
+    }
     if (this.titlePortraitLight?.visible) {
       this.titlePortraitLight.visible = false;
     }
@@ -8765,6 +8871,21 @@ export class Game {
         ancientMapOpen: this.ancientMap.isOpen(),
         rosterOpen: this.rosterOverlay.isOpen(),
         rosterFocusCharId: this.rosterOverlay.isOpen() ? this.rosterOverlay.getFocusedCharId() : '',
+        heroGlb: this.getHeroGlbStats(),
+        shopPreview: {
+          yaw: Number(this.shopPreviewYaw.toFixed(4)),
+          pitch: Number(this.shopPreviewPitch.toFixed(4)),
+          zoom: Number(this.shopPreviewZoom.toFixed(4)),
+          fullscreen: this.shopPreviewFullscreen,
+          focusTarget: this.shopPreviewFocusTarget,
+          autoSpin: this.shopPreviewAutoSpin,
+        },
+        titleOrbit: {
+          yaw: Number(this.titleOrbitYaw.toFixed(4)),
+          pitch: Number(this.titleOrbitPitch.toFixed(4)),
+          zoom: Number(this.titleOrbitZoom.toFixed(4)),
+          interacted: this.titleOrbitInteracted,
+        },
         shopPreviewActive: this.shopPreviewActive,
         shopPreviewCategory: this.hud.getActiveShopCategory(),
         shopEquippedSlotsCount: this.hud.getShopEquippedSlotsCount(),
@@ -8922,6 +9043,9 @@ export class Game {
         }
         if (action.startsWith('previewSkin:')) {
           const skinId = action.slice('previewSkin:'.length);
+          if (!this.shopPreviewActive) {
+            this.hud.openShop('skin', false);
+          }
           this.setShopPreview(true, skinId, null, null, null, { category: 'skin', itemId: skinId });
           this.stepFrame(0.05, true);
           return true;
@@ -8937,15 +9061,42 @@ export class Game {
           this.stepFrame(0.05, true);
           return true;
         }
+        if (action.startsWith('previewPreset:')) {
+          const preset = action.slice('previewPreset:'.length);
+          const ok = this.applyShopPreviewPreset(preset, true);
+          if (ok) {
+            this.stepFrame(0.05, true);
+          }
+          return ok;
+        }
+        if (action.startsWith('rotateTitleOrbit:')) {
+          const parts = action.slice('rotateTitleOrbit:'.length).split(',');
+          const dYaw = Number(parts[0] ?? 0);
+          const dPitch = Number(parts[1] ?? 0);
+          const zoomVal = parts[2] !== undefined ? Number(parts[2]) : undefined;
+          if (!Number.isFinite(dYaw) || !Number.isFinite(dPitch)) return false;
+          this.titleOrbitInteracted = true;
+          this.titleOrbitYaw += dYaw;
+          this.titleOrbitPitch = clamp(this.titleOrbitPitch + dPitch, -0.45, 0.82);
+          if (zoomVal !== undefined && Number.isFinite(zoomVal)) {
+            this.titleOrbitZoom = clamp(zoomVal, 0, 1);
+            this.titleOrbitZoomTarget = this.titleOrbitZoom;
+          }
+          this.titleOrbitYawVel = 0;
+          this.stepFrame(0.05, true);
+          return true;
+        }
         if (action.startsWith('rotateShopPreview:')) {
           const parts = action.slice('rotateShopPreview:'.length).split(',');
           const dYaw = Number(parts[0] ?? 0);
           const dPitch = Number(parts[1] ?? 0);
           if (!Number.isFinite(dYaw) || !Number.isFinite(dPitch)) return false;
           this.shopPreviewAutoSpin = false;
+          this.shopPreviewYawTarget = null;
+          this.shopPreviewPitchTarget = null;
           this.hud.setShopPreviewSpinState(false);
           this.shopPreviewYaw += dYaw;
-          this.shopPreviewPitch = clamp(this.shopPreviewPitch + dPitch, -0.28, 0.34);
+          this.shopPreviewPitch = clamp(this.shopPreviewPitch + dPitch, -0.50, 0.88);
           this.shopPreviewYawVel = 0;
           this.stepFrame(0.05, true);
           return true;

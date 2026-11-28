@@ -39,6 +39,7 @@ import {
   createSeamlessTorsoSkinnedMesh,
   solveContinuousLimbBones,
 } from './SkinnedHumanBody';
+import { HeroGlbRig, type HeroGlbStats } from './HeroGlbRig';
 
 import shanwenUrl from '../assets/shanwen-armor.jpg';
 import shanwenNrmUrl from '../assets/shanwen-armor-nrm.jpg';
@@ -515,6 +516,11 @@ export class CharacterRig {
   private readonly flashMatBase: Array<{ mat: THREE.MeshStandardMaterial; emissive: THREE.Color; intensity: number }> = [];
   private readonly gourdMesh?: THREE.Group;
   private readonly gourdHipMount?: THREE.Group;
+  private heroGlbRig?: HeroGlbRig;
+  private heroCrownMount?: THREE.Group;
+  private lastSkinVisual?: HeroSkinVisual;
+  private lastPoseArgs?: { pose: PoseName; t: number; elapsed: number; moveSpeed: number };
+  private currentOpacity = 1;
 
   private weaponDrawn = true;
   private hitFlash = 0;
@@ -1145,6 +1151,122 @@ export class CharacterRig {
     this.weaponHandMount.add(this.weaponMesh);
     this.setWeaponDrawn(true);
     this.applyPose('combatIdle', 0, 0, 0.016);
+
+    if (archetype === 'xiaoyao') {
+      this.heroGlbRig = new HeroGlbRig(() => this.onHeroGlbReady());
+      this.heroGlbRig.root.scale.setScalar(1 / this.scale);
+    }
+  }
+
+  private onHeroGlbReady(): void {
+    const glb = this.heroGlbRig;
+    if (!glb || !glb.isReady()) return;
+
+    // Add sculpted & 19-bone-skinned GLB hero into bodyGroup
+    this.bodyGroup.add(glb.root);
+
+    // Hide legacy procedural body, head, arms, legs, hands & boots (keep contact shadow!)
+    this.pelvis.visible = false;
+    this.rArmRig.mesh.visible = false;
+    this.lArmRig.mesh.visible = false;
+    this.rLegRig.mesh.visible = false;
+    this.lLegRig.mesh.visible = false;
+    this.rHandGroup.visible = false;
+    this.lHandGroup.visible = false;
+    this.rFootMesh.visible = false;
+    this.lFootMesh.visible = false;
+
+    // Mount 3D per-skin crowns onto GLB Head bone socket (hide classic xiaoyao procedural crown to avoid double-crown)
+    if (this.heroCrownMount) {
+      this.heroCrownMount.position.set(0, 0, 0);
+      this.heroCrownMount.scale.setScalar(1.06);
+      glb.headSocket.add(this.heroCrownMount);
+      if (this.heroCrownVariants.skin_xiaoyao) {
+        this.heroCrownVariants.skin_xiaoyao.visible = false;
+      }
+    }
+
+    // Bridge torso-local coordinates cleanly onto GLB Chest backSocket so all 3D skin halos/plumes/relics align 1:1
+    const backBridge = new THREE.Group();
+    backBridge.name = 'glbBackVfxBridge';
+    backBridge.position.set(0, -0.27, 0.180);
+    glb.backSocket.add(backBridge);
+
+    for (const ornGrp of Object.values(this.heroSkinOrnaments)) {
+      if (ornGrp) backBridge.add(ornGrp);
+    }
+    if (this.heroRelicGroup) {
+      backBridge.add(this.heroRelicGroup);
+    }
+    // Tuck diagonal back scabbard snugly flush against the GLB upper-back spine robe (zero floating gap or elbow overhang)
+    this.weaponBackMount.position.set(0.02, 0.36, -0.112);
+    this.weaponBackMount.rotation.set(0.06, 0.04, -2.74);
+    this.weaponBackMount.scale.setScalar(0.86);
+    backBridge.add(this.weaponBackMount);
+
+    // Re-attach weapon onto GLB rightHandSocket (drawn) or backSocket (sheathed)
+    this.attachHeroWeaponToActiveMount();
+
+    // Forward current skin visual, opacity & latest pose immediately (ZERO A-pose flash!)
+    if (this.lastSkinVisual) {
+      glb.applySkinTheme(this.lastSkinVisual, this.activeHeroSkinId);
+    }
+    if (this.currentOpacity < 0.999) {
+      glb.setOpacity(this.currentOpacity);
+    }
+    const lp = this.lastPoseArgs;
+    glb.applyGlbPose(lp?.pose ?? 'idle', lp?.t ?? 0, lp?.elapsed ?? 0, 0, lp?.moveSpeed ?? 0);
+    this.bodyGroup.updateMatrixWorld(true);
+  }
+
+  private attachHeroWeaponToActiveMount(): void {
+    const glb = this.heroGlbRig;
+    if (glb && glb.isReady()) {
+      if (this.weaponDrawn) {
+        glb.rightHandSocket.add(this.weaponMesh);
+        this.weaponMesh.position.set(0, 0, 0);
+        this.weaponMesh.rotation.set(0, 0, 0);
+      } else {
+        this.weaponBackMount.add(this.weaponMesh);
+        this.weaponMesh.position.set(0, -0.05, 0.02);
+        this.weaponMesh.rotation.set(0, 0, 0);
+      }
+      return;
+    }
+    if (this.weaponDrawn) {
+      this.weaponHandMount.add(this.weaponMesh);
+      this.weaponMesh.position.set(0, 0, 0);
+      this.weaponMesh.rotation.set(0, 0, 0);
+    } else {
+      this.weaponBackMount.add(this.weaponMesh);
+      this.weaponMesh.position.set(0, -0.05, 0.02);
+      this.weaponMesh.rotation.set(0, 0, 0);
+    }
+  }
+
+  getGlbStats(): HeroGlbStats {
+    if (this.heroGlbRig) {
+      return this.heroGlbRig.getStats();
+    }
+    return {
+      loaded: false,
+      failed: false,
+      triangles: 0,
+      skinned: false,
+      boneCount: 0,
+    };
+  }
+
+  setOpacity(opacity: number): void {
+    this.currentOpacity = clamp(opacity, 0, 1);
+    const isTransparent = this.currentOpacity < 0.995;
+    for (const m of this.flashMats) {
+      m.transparent = isTransparent;
+      m.opacity = this.currentOpacity;
+    }
+    if (this.heroGlbRig) {
+      this.heroGlbRig.setOpacity(this.currentOpacity);
+    }
   }
 
   private buildPalette(
@@ -1899,6 +2021,7 @@ export class CharacterRig {
       crownMount.scale.setScalar(headScale);
       this.head.add(crownMount);
       if (archetype === 'xiaoyao') {
+        this.heroCrownMount = crownMount;
         this.buildHeroCrownVariants(crownMount, palette.bronze);
       } else {
         const allyClasp = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.034, 0.038, 14), palette.bronze);
@@ -2887,15 +3010,7 @@ export class CharacterRig {
   setWeaponDrawn(drawn: boolean): void {
     if (this.weaponDrawn === drawn) return;
     this.weaponDrawn = drawn;
-    if (drawn) {
-      this.weaponHandMount.add(this.weaponMesh);
-      this.weaponMesh.position.set(0, 0, 0);
-      this.weaponMesh.rotation.set(0, 0, 0);
-    } else {
-      this.weaponBackMount.add(this.weaponMesh);
-      this.weaponMesh.position.set(0, -0.05, 0.02);
-      this.weaponMesh.rotation.set(0, 0, 0);
-    }
+    this.attachHeroWeaponToActiveMount();
   }
 
   setPhase2(active: boolean): void {
@@ -3082,13 +3197,7 @@ export class CharacterRig {
     }
   }
 
-  applyHeroAppearance(
-    skin: HeroSkinVisual,
-    weapon: WeaponVisual,
-    armorVisual?: HeroArmorVisual,
-    relicVisual?: HeroRelicVisual,
-    skinId?: string,
-  ): void {
+  applySkinVisual(skin: HeroSkinVisual, skinId?: string): string {
     const resolvedSkinId =
       skinId ??
       (skin.secondaryHex.toLowerCase() === '#8ec2ec'
@@ -3101,7 +3210,13 @@ export class CharacterRig {
               ? 'skin_jinwu'
               : 'skin_xiaoyao');
     this.activeHeroSkinId = resolvedSkinId;
+    this.lastSkinVisual = skin;
     const assets = getSharedAssets();
+
+    // Forward non-destructive PBR albedo tinting & rim glow to GLB hero rig
+    if (this.heroGlbRig) {
+      this.heroGlbRig.applySkinTheme(skin, resolvedSkinId);
+    }
 
     // Clean vibrant Donghua silk coloring: default skin_xiaoyao uses warm ivory-celadon + Shu-Mountain celadon-indigo
     const isDefaultXiaoyaoHex =
@@ -3209,12 +3324,64 @@ export class CharacterRig {
     if (this.heroBrowMat) {
       this.heroBrowMat.color.set(hp.brow);
     }
+    const glbReady = this.heroGlbRig?.isReady() ?? false;
     for (const [id, crownGrp] of Object.entries(this.heroCrownVariants)) {
-      if (crownGrp) crownGrp.visible = id === resolvedSkinId;
+      if (crownGrp) {
+        crownGrp.visible = id === resolvedSkinId && !(glbReady && id === 'skin_xiaoyao');
+      }
     }
     for (const [id, ornGrp] of Object.entries(this.heroSkinOrnaments)) {
       if (ornGrp) ornGrp.visible = id === resolvedSkinId;
     }
+    return resolvedSkinId;
+  }
+
+  setWeaponVisual(weapon: WeaponVisual): void {
+    const emCol = new THREE.Color(weapon.emissiveHex);
+    const glowCol = new THREE.Color(weapon.glowHex);
+    const emMax = Math.max(emCol.r, emCol.g, emCol.b);
+    const emSat = emMax - Math.min(emCol.r, emCol.g, emCol.b);
+    const edgeSum = weapon.trailEdge[0] + weapon.trailEdge[1] + weapon.trailEdge[2];
+    const chromaScore = clamp((emSat - 0.36) / 0.44, 0, 1);
+    const lumaScore = clamp((emMax - 0.48) / 0.42, 0, 1);
+    const trailScore = clamp((edgeSum - 2.6) / 0.95, 0, 1);
+    const amberEpicBonus = emCol.r > 0.8 && emCol.b < 0.2 ? 0.12 : 0;
+    const goldLegendBonus = glowCol.r > 0.9 && glowCol.g > 0.85 && glowCol.b < 0.75 ? 0.25 : 0;
+    const tier = clamp(chromaScore * 0.4 + lumaScore * 0.35 + trailScore * 0.25 + amberEpicBonus + goldLegendBonus, 0, 1);
+
+    this.weaponTierFactor = tier;
+    this.weaponTierBoost = 0.58 + tier * 1.07;
+
+    if (this.bladeSteelMat) {
+      this.bladeSteelMat.color.set(weapon.steelHex);
+      this.bladeSteelMat.emissive.set(weapon.emissiveHex);
+      this.bladeSteelMat.roughness = 0.24 - tier * 0.09;
+      this.bladeSteelMat.metalness = 0.88 + tier * 0.06;
+      this.bladeSteelMat.clearcoat = 0.35 + tier * 0.55;
+      this.bladeSteelMat.sheen = tier * 0.45;
+      this.bladeSteelMat.sheenColor.set(weapon.glowHex);
+    }
+    this.weaponGlowMat.color.set(weapon.glowHex);
+    this.weaponGlowMat.emissive.set(weapon.emissiveHex);
+    if (this.weaponEdgeMat) {
+      this.weaponEdgeMat.color.set(weapon.glowHex);
+      this.weaponEdgeMat.emissive.set(weapon.emissiveHex);
+    }
+    if (this.guardCrystalMat) {
+      this.guardCrystalMat.color.set(weapon.glowHex);
+      this.guardCrystalMat.emissive.set(weapon.emissiveHex);
+    }
+    this.updateWeaponShimmer(0);
+  }
+
+  applyHeroAppearance(
+    skin: HeroSkinVisual,
+    weapon: WeaponVisual,
+    armorVisual?: HeroArmorVisual,
+    relicVisual?: HeroRelicVisual,
+    skinId?: string,
+  ): void {
+    this.applySkinVisual(skin, skinId);
 
     // Apply Armor Visual (玄甲衣袍: sleek refined metallic shoulder plates without white blowout)
     const armorRarity: EquipRarity = armorVisual?.rarity ?? 'common';
@@ -3308,41 +3475,7 @@ export class CharacterRig {
       }
     }
 
-    const emCol = new THREE.Color(weapon.emissiveHex);
-    const glowCol = new THREE.Color(weapon.glowHex);
-    const emMax = Math.max(emCol.r, emCol.g, emCol.b);
-    const emSat = emMax - Math.min(emCol.r, emCol.g, emCol.b);
-    const edgeSum = weapon.trailEdge[0] + weapon.trailEdge[1] + weapon.trailEdge[2];
-    const chromaScore = clamp((emSat - 0.36) / 0.44, 0, 1);
-    const lumaScore = clamp((emMax - 0.48) / 0.42, 0, 1);
-    const trailScore = clamp((edgeSum - 2.6) / 0.95, 0, 1);
-    const amberEpicBonus = emCol.r > 0.8 && emCol.b < 0.2 ? 0.12 : 0;
-    const goldLegendBonus = glowCol.r > 0.9 && glowCol.g > 0.85 && glowCol.b < 0.75 ? 0.25 : 0;
-    const tier = clamp(chromaScore * 0.4 + lumaScore * 0.35 + trailScore * 0.25 + amberEpicBonus + goldLegendBonus, 0, 1);
-
-    this.weaponTierFactor = tier;
-    this.weaponTierBoost = 0.58 + tier * 1.07;
-
-    if (this.bladeSteelMat) {
-      this.bladeSteelMat.color.set(weapon.steelHex);
-      this.bladeSteelMat.emissive.set(weapon.emissiveHex);
-      this.bladeSteelMat.roughness = 0.24 - tier * 0.09;
-      this.bladeSteelMat.metalness = 0.88 + tier * 0.06;
-      this.bladeSteelMat.clearcoat = 0.35 + tier * 0.55;
-      this.bladeSteelMat.sheen = tier * 0.45;
-      this.bladeSteelMat.sheenColor.set(weapon.glowHex);
-    }
-    this.weaponGlowMat.color.set(weapon.glowHex);
-    this.weaponGlowMat.emissive.set(weapon.emissiveHex);
-    if (this.weaponEdgeMat) {
-      this.weaponEdgeMat.color.set(weapon.glowHex);
-      this.weaponEdgeMat.emissive.set(weapon.emissiveHex);
-    }
-    if (this.guardCrystalMat) {
-      this.guardCrystalMat.color.set(weapon.glowHex);
-      this.guardCrystalMat.emissive.set(weapon.emissiveHex);
-    }
-    this.updateWeaponShimmer(0);
+    this.setWeaponVisual(weapon);
   }
 
   getWeaponTipWorld(out: THREE.Vector3): THREE.Vector3 {
@@ -3350,7 +3483,80 @@ export class CharacterRig {
     return this.weaponMesh.localToWorld(out);
   }
 
+  private updateHeroOrnamentsAnimation(elapsed: number): void {
+    if (this.heroArmorGroup?.visible && this.heroArmorTrimMat) {
+      const baseTrim =
+        this.heroArmorRarity === 'legendary' ? 0.22 : this.heroArmorRarity === 'epic' ? 0.16 : 0.12;
+      this.heroArmorTrimMat.emissiveIntensity = baseTrim * (0.88 + Math.sin(elapsed * 3.0) * 0.14);
+    }
+    // Animate Per-Skin Signature Floating Back/Shoulder Ornaments
+    if (this.activeHeroSkinId === 'skin_shuangxue' && this.heroSkinOrnaments.skin_shuangxue?.visible) {
+      for (let i = 0; i < this.heroFrostCrystals.length; i++) {
+        const cry = this.heroFrostCrystals[i];
+        const ph = ((cry.userData.phase as number) ?? 0) + elapsed * 1.15;
+        cry.position.set(
+          Math.cos(ph) * 0.44,
+          0.47 + Math.sin(ph * 1.5 + i) * 0.085,
+          -0.16 + Math.sin(ph) * 0.20,
+        );
+        cry.rotation.y = -ph * 1.4;
+        cry.rotation.z = Math.sin(elapsed * 2.2 + i) * 0.16;
+      }
+    } else if (this.activeHeroSkinId === 'skin_chiyan' && this.heroSkinOrnaments.skin_chiyan?.visible) {
+      for (const plume of this.heroFlamePlumes) {
+        const baseY = (plume.userData.baseY as number) ?? 0.48;
+        const baseX = (plume.userData.baseX as number) ?? 0.32;
+        const ph = (plume.userData.phase as number) ?? 0;
+        const pulse = Math.sin(elapsed * 3.6 + ph);
+        plume.position.y = baseY + pulse * 0.028;
+        plume.position.x = baseX + Math.sign(baseX) * (0.012 * Math.cos(elapsed * 2.8 + ph));
+        plume.scale.setScalar(0.96 + pulse * 0.06);
+      }
+    } else if (this.activeHeroSkinId === 'skin_zixiao' && this.heroStarWheel && this.heroSkinOrnaments.skin_zixiao?.visible) {
+      this.heroStarWheel.rotation.z = elapsed * 0.72;
+      this.heroStarWheel.position.y = 0.49 + Math.sin(elapsed * 2.1) * 0.018;
+    } else if (this.activeHeroSkinId === 'skin_jinwu' && this.heroSunHalo && this.heroSkinOrnaments.skin_jinwu?.visible) {
+      this.heroSunHalo.rotation.z = -elapsed * 0.52;
+      this.heroSunHalo.position.y = 0.51 + Math.sin(elapsed * 2.0) * 0.018;
+      for (let i = 0; i < this.heroSunFeathers.length; i++) {
+        const f = this.heroSunFeathers[i];
+        const s = 0.94 + Math.sin(elapsed * 3.8 + i * 0.8) * 0.08;
+        f.scale.set(s, s, 0.24);
+      }
+    }
+    if (this.heroRelicGroup?.visible) {
+      const activeCount =
+        this.heroRelicRarity === 'legendary'
+          ? 4
+          : this.heroRelicRarity === 'epic'
+            ? 3
+            : this.heroRelicRarity === 'rare'
+              ? 2
+              : 1;
+      const radius = this.heroRelicRarity === 'common' ? 0.39 : this.heroRelicRarity === 'legendary' ? 0.55 : 0.49;
+      const speed = this.heroRelicRarity === 'legendary' ? 1.55 : 1.2;
+      const baseY = this.heroRelicRarity === 'common' ? 0.14 : 0.34;
+      for (let i = 0; i < this.heroRelicOrbitals.length; i++) {
+        const sat = this.heroRelicOrbitals[i];
+        if (!sat.visible) continue;
+        const ph = (i / Math.max(1, activeCount)) * Math.PI * 2 + elapsed * speed;
+        sat.position.set(
+          Math.cos(ph) * radius,
+          baseY + Math.sin(ph * 1.8 + i) * 0.08,
+          Math.sin(ph) * radius,
+        );
+        sat.rotation.y = -ph + Math.PI * 0.5;
+        sat.rotation.z = Math.sin(elapsed * 2.4 + i) * 0.12;
+      }
+      if (this.heroRelicHalo?.visible) {
+        this.heroRelicHalo.rotation.z = elapsed * 0.85;
+      }
+    }
+  }
+
   applyPose(pose: PoseName, t: number, elapsed: number, dt: number, moveSpeed = 0): void {
+    this.lastPoseArgs = { pose, t, elapsed, moveSpeed };
+
     if (this.hitFlash > 0) {
       this.hitFlash = Math.max(0, this.hitFlash - dt * 7.5);
       if (this.hitFlash > 0.01) {
@@ -3368,6 +3574,31 @@ export class CharacterRig {
     }
     if (this.archetype === 'xiaoyao' && this.weaponTierFactor > 0.12) {
       this.updateWeaponShimmer(Math.sin(elapsed * 4.2));
+    }
+
+    // Fast path when real 19-bone skinned GLB hero model is active!
+    if (this.heroGlbRig && this.heroGlbRig.isReady()) {
+      this.heroGlbRig.setHitFlash(this.hitFlash);
+      this.heroGlbRig.applyGlbPose(pose, t, elapsed, dt, moveSpeed);
+      if (this.gourdMesh && this.gourdHipMount) {
+        if (pose === 'drink') {
+          if (this.gourdMesh.parent !== this.heroGlbRig.leftHandSocket) {
+            this.heroGlbRig.leftHandSocket.add(this.gourdMesh);
+          }
+          this.gourdMesh.visible = true;
+          this.gourdMesh.position.set(-0.02, 0.03, 0.04);
+          this.gourdMesh.rotation.set(-0.85, 0, -0.45);
+        } else {
+          if (this.gourdMesh.parent !== this.gourdHipMount) {
+            this.gourdHipMount.add(this.gourdMesh);
+            this.gourdMesh.position.set(0, 0, 0);
+            this.gourdMesh.rotation.set(0, 0, 0);
+          }
+        }
+      }
+      this.updateHeroOrnamentsAnimation(elapsed);
+      this.bodyGroup.updateMatrixWorld(true);
+      return;
     }
 
     let pelX = 0;
@@ -3756,74 +3987,7 @@ export class CharacterRig {
     }
 
     if (this.archetype === 'xiaoyao') {
-      if (this.heroArmorGroup?.visible && this.heroArmorTrimMat) {
-        const baseTrim =
-          this.heroArmorRarity === 'legendary' ? 0.22 : this.heroArmorRarity === 'epic' ? 0.16 : 0.12;
-        this.heroArmorTrimMat.emissiveIntensity = baseTrim * (0.88 + Math.sin(elapsed * 3.0) * 0.14);
-      }
-      // Animate Per-Skin Signature Floating Back/Shoulder Ornaments
-      if (this.activeHeroSkinId === 'skin_shuangxue' && this.heroSkinOrnaments.skin_shuangxue?.visible) {
-        for (let i = 0; i < this.heroFrostCrystals.length; i++) {
-          const cry = this.heroFrostCrystals[i];
-          const ph = ((cry.userData.phase as number) ?? 0) + elapsed * 1.15;
-          cry.position.set(
-            Math.cos(ph) * 0.44,
-            0.47 + Math.sin(ph * 1.5 + i) * 0.085,
-            -0.16 + Math.sin(ph) * 0.20,
-          );
-          cry.rotation.y = -ph * 1.4;
-          cry.rotation.z = Math.sin(elapsed * 2.2 + i) * 0.16;
-        }
-      } else if (this.activeHeroSkinId === 'skin_chiyan' && this.heroSkinOrnaments.skin_chiyan?.visible) {
-        for (const plume of this.heroFlamePlumes) {
-          const baseY = (plume.userData.baseY as number) ?? 0.48;
-          const baseX = (plume.userData.baseX as number) ?? 0.32;
-          const ph = (plume.userData.phase as number) ?? 0;
-          const pulse = Math.sin(elapsed * 3.6 + ph);
-          plume.position.y = baseY + pulse * 0.028;
-          plume.position.x = baseX + Math.sign(baseX) * (0.012 * Math.cos(elapsed * 2.8 + ph));
-          plume.scale.setScalar(0.96 + pulse * 0.06);
-        }
-      } else if (this.activeHeroSkinId === 'skin_zixiao' && this.heroStarWheel && this.heroSkinOrnaments.skin_zixiao?.visible) {
-        this.heroStarWheel.rotation.z = elapsed * 0.72;
-        this.heroStarWheel.position.y = 0.49 + Math.sin(elapsed * 2.1) * 0.018;
-      } else if (this.activeHeroSkinId === 'skin_jinwu' && this.heroSunHalo && this.heroSkinOrnaments.skin_jinwu?.visible) {
-        this.heroSunHalo.rotation.z = -elapsed * 0.52;
-        this.heroSunHalo.position.y = 0.51 + Math.sin(elapsed * 2.0) * 0.018;
-        for (let i = 0; i < this.heroSunFeathers.length; i++) {
-          const f = this.heroSunFeathers[i];
-          const s = 0.94 + Math.sin(elapsed * 3.8 + i * 0.8) * 0.08;
-          f.scale.set(s, s, 0.24);
-        }
-      }
-      if (this.heroRelicGroup?.visible) {
-        const activeCount =
-          this.heroRelicRarity === 'legendary'
-            ? 4
-            : this.heroRelicRarity === 'epic'
-              ? 3
-              : this.heroRelicRarity === 'rare'
-                ? 2
-                : 1;
-        const radius = this.heroRelicRarity === 'common' ? 0.39 : this.heroRelicRarity === 'legendary' ? 0.55 : 0.49;
-        const speed = this.heroRelicRarity === 'legendary' ? 1.55 : 1.2;
-        const baseY = this.heroRelicRarity === 'common' ? 0.14 : 0.34;
-        for (let i = 0; i < this.heroRelicOrbitals.length; i++) {
-          const sat = this.heroRelicOrbitals[i];
-          if (!sat.visible) continue;
-          const ph = (i / Math.max(1, activeCount)) * Math.PI * 2 + elapsed * speed;
-          sat.position.set(
-            Math.cos(ph) * radius,
-            baseY + Math.sin(ph * 1.8 + i) * 0.08,
-            Math.sin(ph) * radius,
-          );
-          sat.rotation.y = -ph + Math.PI * 0.5;
-          sat.rotation.z = Math.sin(elapsed * 2.4 + i) * 0.12;
-        }
-        if (this.heroRelicHalo?.visible) {
-          this.heroRelicHalo.rotation.z = elapsed * 0.85;
-        }
-      }
+      this.updateHeroOrnamentsAnimation(elapsed);
     } else if (this.archetype === 'caster') {
       for (const orb of this.floatingOrbitals) {
         const ph = (orb.userData.orbitPhase as number) + elapsed * 1.65;
