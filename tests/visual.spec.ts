@@ -94,3 +94,28 @@ test('renders a nonblank interactive game canvas', async ({ page }, testInfo) =>
   expect(consoleErrors).toEqual([]);
   expect(pageErrors).toEqual([]);
 });
+
+test('sightline occluders fade out and the canvas never blacks out', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForFunction(() => (window.__THREE_GAME_DIAGNOSTICS__?.frame ?? 0) > 10);
+
+  type SightlineDebug = {
+    teleport(x: number, z: number, yaw?: number): unknown;
+    getSightline(): { fadingNow: number; heroOccluded: boolean; occluders: string[]; fadeUnits: number };
+  };
+  // 第一关西侧竹丛：旧版会把主角整个挡住
+  const stats = await page.evaluate(() => {
+    const dbg = (window as unknown as { __gameDebug: SightlineDebug }).__gameDebug;
+    window.G?.toStage(1);
+    window.G?.god(true);
+    dbg.teleport(-14, 4, Math.PI);
+    window.G?.step(30);
+    return dbg.getSightline();
+  });
+  expect(stats.fadeUnits).toBeGreaterThan(100);
+  expect(stats.heroOccluded).toBe(true);
+  expect(stats.fadingNow).toBeGreaterThan(0);
+
+  const sample = await sampleCanvas(page);
+  expect(sample, JSON.stringify(sample)).toMatchObject({ ok: true });
+});

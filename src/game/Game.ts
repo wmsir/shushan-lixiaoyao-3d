@@ -12,6 +12,7 @@ import { ShowcaseStage } from '../world/ShowcaseStage';
 import { VfxSystem } from '../vfx/VfxSystem';
 import { AudioEngine, type HeroVoiceKind } from '../systems/AudioEngine';
 import { CameraRig, type InspectFocusTarget } from '../systems/CameraRig';
+import { HeroSilhouette, type OcclusionBlocker } from '../systems/OcclusionFader';
 import {
   HudController,
   type CombatThreatState,
@@ -206,6 +207,11 @@ export class Game {
   private rng = createSeededRandom(42);
   private hero: HeroState;
   private peer: PeerHeroState | null = null;
+  /** 主角被挡时透出的玉青色 X 光剪影 */
+  private readonly heroSilhouette = new HeroSilhouette('#62f0ff');
+  private silhouetteAttachTimer = 0;
+  private readonly sightEnemyPts: THREE.Vector3[] = [];
+  private readonly sightBlockers: OcclusionBlocker[] = [];
   private enemies: EnemyEntity[] = [];
   private projectiles: ProjectileEntity[] = [];
   private hazards: ActiveHazardStrike[] = [];
@@ -4265,6 +4271,7 @@ export class Game {
         rawDt,
       );
       this.updateShopStudioStage(animDt, this.hero.yaw + this.shopPreviewYaw, this.shopTryOnTimer > 0);
+      this.clearSightlineOcclusion();
       this.hud.syncShopPreviewTelemetry(this.shopPreviewYaw, this.shopPreviewZoom);
       this.syncMoonKeyLightToHero();
       if (doRender) this.pipeline.render();
@@ -4302,6 +4309,7 @@ export class Game {
       const lobbyOrbitYaw =
         this.hero.yaw + this.titleOrbitYaw + (this.titleOrbitInteracted ? 0 : Math.sin(this.elapsed * 0.28) * 0.14);
       this.updateShopStudioStage(animDt, lobbyOrbitYaw, false);
+      this.clearSightlineOcclusion();
       if (this.titlePortraitLight?.visible) {
         this.titlePortraitLight.visible = false;
       }
@@ -4324,6 +4332,7 @@ export class Game {
       for (const e of this.enemies) e.rig.applyPose('combatIdle', 0, this.elapsed, animDt, 0);
       this.arena.update(animDt, this.elapsed, this.hero.pos);
       this.cameraRig.updateShowcase(new THREE.Vector3(0.1, 0, 0.25), this.elapsed);
+      this.clearSightlineOcclusion();
       if (doRender) this.pipeline.render();
       this.input.endFrame();
       this.publishDiagnostics();
@@ -4342,6 +4351,7 @@ export class Game {
         this.targetRingMesh.visible = false;
         this.arena.update(animDt, this.elapsed, this.hero.pos);
         this.cameraRig.updateGameplay(rawDt, this.elapsed, this.hero.pos, focus, { x: 0, y: 0 });
+        this.updateSightlineOcclusion(rawDt, focus ?? null);
         this.audio.updateMusic(rawDt);
         if (doRender) this.pipeline.render();
         this.input.endFrame();
@@ -4367,6 +4377,7 @@ export class Game {
       this.targetRingMesh.visible = false;
       this.arena.update(animDt, this.elapsed, this.hero.pos);
       this.cameraRig.updateGameplay(rawDt, this.elapsed, this.hero.pos, lead?.pos ?? null, { x: 0, y: 0 });
+      this.updateSightlineOcclusion(rawDt, lead?.pos ?? null);
       this.audio.updateMusic(rawDt);
       if (doRender) this.pipeline.render();
       this.input.endFrame();
@@ -4402,6 +4413,7 @@ export class Game {
       this.arena.update(dt, this.elapsed, this.hero.pos);
       this.vfx.update(dt, this.elapsed, this.hero.pos, undefined, undefined, this.camera.position);
       this.cameraRig.updateGameplay(rawDt, this.elapsed, this.hero.pos, boss?.pos ?? null, this.input.mouseNdc);
+      this.updateSightlineOcclusion(rawDt, boss?.pos ?? null);
 
       if (!this.cameraRig.isCutsceneActive()) {
         if (boss) {
@@ -4498,7 +4510,7 @@ export class Game {
             : null;
       this.cameraRig.updateGameplay(rawDt, this.elapsed, this.hero.pos, focusPos, this.input.mouseNdc);
       this.syncMoonKeyLightToHero();
-      this.arena.updateOcclusion(this.camera.position, this.hero.pos, rawDt);
+      this.updateSightlineOcclusion(rawDt, focusPos);
       const threat = this.updateTargetRingAndThreat(rawDt);
       this.hud.update(this.hero, this.getObjectiveLabel(), boss, this.peer, threat, this.buildTacticalState());
     } else if (this.mode === 'world') {
@@ -4524,7 +4536,7 @@ export class Game {
       const boss = this.findNearestBossInRange(22);
       this.cameraRig.updateGameplay(rawDt, this.elapsed, this.hero.pos, boss?.pos ?? null, this.input.mouseNdc);
       this.syncMoonKeyLightToHero();
-      this.arena.updateOcclusion(this.camera.position, this.hero.pos, rawDt);
+      this.updateSightlineOcclusion(rawDt, boss?.pos ?? null);
       const threat = this.updateTargetRingAndThreat(rawDt);
       this.hud.update(this.hero, this.getObjectiveLabel(), boss, null, threat, this.buildTacticalState());
     } else if (this.mode === 'camp') {
@@ -4538,7 +4550,7 @@ export class Game {
       this.arena.update(dt, this.elapsed, this.hero.pos);
       this.cameraRig.updateGameplay(rawDt, this.elapsed, this.hero.pos, null, this.input.mouseNdc);
       this.syncMoonKeyLightToHero();
-      this.arena.updateOcclusion(this.camera.position, this.hero.pos, rawDt);
+      this.updateSightlineOcclusion(rawDt, null);
       const threat = this.updateTargetRingAndThreat(rawDt);
       this.hud.update(this.hero, '云来剑庐 · 自由演武', null, null, threat, this.buildTacticalState());
     } else {
@@ -4559,6 +4571,53 @@ export class Game {
     if (doRender) this.pipeline.render();
     this.input.endFrame();
     this.publishDiagnostics();
+  }
+
+  private sightlineCleared = true;
+
+  private clearSightlineOcclusion(): void {
+    if (this.sightlineCleared) return;
+    this.sightlineCleared = true;
+    this.arena.resetOcclusion();
+    this.heroSilhouette.update(1, false);
+    this.cameraRig.setOcclusionLift(false);
+  }
+
+  /**
+   * 视线遮挡总控：道具淡化 + 主角 X 光剪影。
+   * 主角/锁定目标/同伴/近身敌人与相机之间的模型会自动半透明；
+   * 若被 Boss 身体、山体等无法淡化的模型挡住，则透出主角剪影。
+   */
+  private updateSightlineOcclusion(rawDt: number, focus: THREE.Vector3 | null): void {
+    this.sightlineCleared = false;
+    const pts = this.sightEnemyPts;
+    const blockers = this.sightBlockers;
+    pts.length = 0;
+    blockers.length = 0;
+    for (const e of this.enemies) {
+      if (e.aiState === 'dead') continue;
+      pts.push(e.pos);
+      const big = e.kind === 'boss';
+      blockers.push({ pos: e.pos, radius: e.radius * (big ? 1.25 : 1.0), height: big ? 3.9 : 2.0 });
+    }
+    const peerPos = this.peer && !this.peer.dead ? this.peer.pos : null;
+    this.arena.updateOcclusion(this.camera, this.hero.pos, rawDt, {
+      focus,
+      peer: peerPos,
+      enemies: pts,
+      blockers,
+      heroYaw: this.hero.yaw,
+      baseCameraPos: this.cameraRig.getBaseCameraPos(),
+    });
+
+    this.silhouetteAttachTimer -= rawDt;
+    if (this.silhouetteAttachTimer <= 0) {
+      this.silhouetteAttachTimer = 0.5;
+      this.heroSilhouette.attach(this.hero.rig.root);
+    }
+    const heroVisible = this.hero.rig.root.visible && this.hero.state !== 'dead';
+    this.heroSilhouette.update(rawDt, heroVisible && this.arena.isHeroOccluded(), this.hero.rig.root.position.y);
+    this.cameraRig.setOcclusionLift(heroVisible && this.arena.isHeroHardBlocked());
   }
 
   stepLogicOnly(frames = 30, dt = 1 / 60): void {
@@ -8726,6 +8785,27 @@ export class Game {
 
     (window as unknown as Record<string, unknown>).__gameDebug = {
       startDungeon: (dungeonId: string, skipDialogue = true) => this.startDungeon(dungeonId, skipDialogue),
+      enterOpenWorld: () => this.enterOpenWorldMode(),
+      setBloom: (on: boolean) => this.pipeline.setBloomEnabled(on),
+      enterCamp: () => this.enterCampMode(),
+      /** Teleport hero (keeps camera continuity via snap) — used by sightline/occlusion visual tests. */
+      teleport: (x: number, z: number, yaw?: number) => {
+        this.hero.pos.set(x, this.hero.pos.y, z);
+        this.hero.rig.root.position.copy(this.hero.pos);
+        if (typeof yaw === 'number') {
+          this.hero.yaw = yaw;
+          this.hero.rig.root.rotation.y = yaw;
+        }
+        this.cameraRig.snapTo(this.hero.pos);
+        return { x: this.hero.pos.x, z: this.hero.pos.z };
+      },
+      getSightline: () => ({
+        camera: this.camera.position.toArray().map((v) => Number(v.toFixed(2))),
+        hero: this.hero.pos.toArray().map((v) => Number(v.toFixed(2))),
+        fov: this.camera.fov,
+        layout: this.arena.getLayout(),
+        ...this.arena.getOcclusionStats(),
+      }),
       spawnTestGearDrop: (rarity: EquipRarity = 'legendary', tier: 1 | 2 | 3 = 3) => {
         const item = rollEquipmentDrop({
           tier,

@@ -10090,3 +10090,18 @@ body,
     font-size: 11px;
   }
 }
+
+/* 视野/操作区防遮挡：矮横屏且非触屏轮盘布局时，技能栏居中在底部，
+   骑马/御剑快捷栏改到左下角竖排，避免与技能按钮重叠、挡住主角脚下区域 */
+@media (max-height: 520px) and (orientation: landscape) {
+  #app:not(.mobile-mode):not(.force-wheel) .mount-bar {
+    left: max(8px, env(safe-area-inset-left));
+    right: auto;
+    top: auto;
+    bottom: max(8px, env(safe-area-inset-bottom));
+    transform: none;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+  }
+}

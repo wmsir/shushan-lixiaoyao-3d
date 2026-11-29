@@ -1,4 +1,11 @@
 import * as THREE from 'three';
+import {
+  getArmorDetailParts,
+  getKitGlowMaterial,
+  getKitSteelMaterial,
+  type KitAttach,
+  type KitRole,
+} from './ArmorDetailKit';
 import { clamp, easeOutQuart, lerp, solveTwoBoneIK } from '../utils/math';
 import type { EquipRarity, HeroSkinVisual, WeaponVisual } from '../game/EquipmentData';
 import {
@@ -882,10 +889,7 @@ export class CharacterRig {
       const strap = new THREE.Mesh(assets.strapVanguard, palette.leather);
       strap.position.y = -0.09;
       this.torso.add(strap);
-      const mirror = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.088, 0.018, 22), palette.bronze);
-      mirror.rotation.x = Math.PI / 2;
-      mirror.position.set(0, 0.34, 0.165);
-      this.torso.add(mirror);
+      // 护心镜、披膊叠片、兽首腰带、腿裙甲、护臂护胫由 ArmorDetailKit 统一构建（见 attachArmorDetailKit）
     } else if (archetype === 'elite') {
       const cape = new THREE.Mesh(assets.capePanel, palette.accent);
       cape.rotation.y = Math.PI;
@@ -894,24 +898,7 @@ export class CharacterRig {
       this.torso.add(cape);
       this.capeMesh = cape;
 
-      const mirrorBezel = new THREE.Mesh(new THREE.TorusGeometry(0.102, 0.014, 12, 28), palette.bronze);
-      mirrorBezel.position.set(0, 0.345, 0.174);
-      this.torso.add(mirrorBezel);
-      const mirrorDome = new THREE.Mesh(
-        new THREE.SphereGeometry(0.096, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.44),
-        new THREE.MeshStandardMaterial({
-          map: assets.steelPbr.map,
-          bumpMap: assets.steelPbr.bumpMap,
-          bumpScale: 0.018,
-          color: '#885658',
-          roughness: 0.24,
-          metalness: 0.9,
-        }),
-      );
-      mirrorDome.rotation.x = Math.PI / 2;
-      mirrorDome.scale.set(1, 0.32, 1);
-      mirrorDome.position.set(0, 0.345, 0.168);
-      this.torso.add(mirrorDome);
+      // 明光铠双圆护由 ArmorDetailKit 构建
     } else if (archetype === 'caster') {
       const talMat = new THREE.MeshStandardMaterial({
         map: assets.talismanTex,
@@ -936,29 +923,7 @@ export class CharacterRig {
       this.torso.add(cape);
       this.capeMesh = cape;
 
-      // Convex Hammered Forged-Steel & Bronze Sovereign Chest Mirror (护心镜 — specular metallic dome, zero black hole!)
-      const mirrorBezel = new THREE.Mesh(new THREE.TorusGeometry(0.112, 0.016, 12, 32), palette.bronze);
-      mirrorBezel.position.set(0, 0.345, 0.182);
-      this.torso.add(mirrorBezel);
-
-      const mirrorDome = new THREE.Mesh(
-        new THREE.SphereGeometry(0.106, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.44),
-        new THREE.MeshStandardMaterial({
-          map: assets.steelPbr.map,
-          bumpMap: assets.steelPbr.bumpMap,
-          bumpScale: 0.02,
-          color: '#8e847e',
-          roughness: 0.22,
-          metalness: 0.92,
-        }),
-      );
-      mirrorDome.rotation.x = Math.PI / 2;
-      mirrorDome.scale.set(1, 0.34, 1);
-      mirrorDome.position.set(0, 0.345, 0.174);
-      const mirrorBossStud = new THREE.Mesh(new THREE.SphereGeometry(0.024, 14, 10), palette.bronze);
-      mirrorBossStud.scale.set(1, 1, 0.55);
-      mirrorBossStud.position.set(0, 0.345, 0.205);
-      this.torso.add(mirrorDome, mirrorBossStud);
+      // 首领护心镜（含两侧小护镜）由 ArmorDetailKit 构建
 
       // Restrained forged dark-iron & oxidized-bronze floating war-relic swords (NO cartoon neon torus rings!)
       const relicSteelMat = new THREE.MeshStandardMaterial({
@@ -1127,6 +1092,11 @@ export class CharacterRig {
       }
     }
 
+    // 敌方精细甲胄 / 道袍细节（合并几何，每原型缓存）
+    if (!isHeroLike) {
+      this.attachArmorDetailKit(archetype, palette);
+    }
+
     // Properly Proportioned Sculpted Anime Hands (with gold-rimmed martial bracer cuffs) & Detailed Martial Boots
     const handMat = isHeroLike || archetype === 'caster' ? palette.skin : isBossOrElite ? palette.armor : palette.leather;
     this.rHandGroup = createRealisticHandGroup(
@@ -1266,6 +1236,37 @@ export class CharacterRig {
     }
     if (this.heroGlbRig) {
       this.heroGlbRig.setOpacity(this.currentOpacity);
+    }
+  }
+
+  private attachArmorDetailKit(
+    archetype: CharacterArchetype,
+    palette: ReturnType<CharacterRig['buildPalette']>,
+  ): void {
+    const parts = getArmorDetailParts(archetype);
+    if (parts.length === 0) return;
+    const attachMap: Record<KitAttach, THREE.Object3D> = {
+      torso: this.torso,
+      pelvis: this.pelvis,
+      rForearm: this.rArmRig.midBone,
+      lForearm: this.lArmRig.midBone,
+      rShin: this.rLegRig.midBone,
+      lShin: this.lLegRig.midBone,
+    };
+    const roleMat: Record<KitRole, THREE.Material> = {
+      armor: palette.armor,
+      bronze: palette.bronze,
+      leather: palette.leather,
+      accent: palette.accent,
+      robe: palette.robeOuter,
+      steel: getKitSteelMaterial(archetype),
+      glow: getKitGlowMaterial(archetype),
+    };
+    for (const p of parts) {
+      const mesh = new THREE.Mesh(p.geometry, roleMat[p.role]);
+      mesh.castShadow = p.castShadow;
+      mesh.userData.armorKit = true;
+      attachMap[p.attach].add(mesh);
     }
   }
 

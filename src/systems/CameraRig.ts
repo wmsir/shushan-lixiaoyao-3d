@@ -29,9 +29,11 @@ interface CutsceneState {
  * - Clamps camera Y above terrain height
  */
 export class CameraRig {
-  // Balanced heroic oblique action camera (~18.6 deg pitch): crisp floor combat clarity + top 18-25% open moonlit Xianxia sky & mountains
-  private readonly baseOffset = new THREE.Vector3(0, 5.1, 15.1);
-  private readonly currentPos = new THREE.Vector3(0, 7.1, 15.1);
+  // 防遮挡斜俯视动作镜头（~22° 俯角，原 18.6°）：更高的机位让主角身后的柱、树、石灯不再横在视线中间，
+  // 观察点由 +2.0m 降到 +1.7m，主角在画面中更靠上，脚下与前方战斗区域更完整，同时仍保留顶部约 15% 的仙山天空。
+  private readonly baseOffset = new THREE.Vector3(0, 6.0, 14.7);
+  private readonly lookHeight = 1.7;
+  private readonly currentPos = new THREE.Vector3(0, 7.7, 14.7);
   private readonly currentLook = new THREE.Vector3(0, 2.0, 0);
   private readonly targetLook = new THREE.Vector3();
   private readonly targetPos = new THREE.Vector3();
@@ -42,6 +44,9 @@ export class CameraRig {
   private prevHeroZ: number | null = null;
   private forwardZBias = -0.85;
   private inspectLookY = 0.94;
+  /** 被不可淡化的模型挡住时的升镜量（0..1），平滑过渡 */
+  private occlusionLift = 0;
+  private occlusionLiftTarget = 0;
 
   private readonly cutscene: CutsceneState = {
     active: false,
@@ -59,6 +64,18 @@ export class CameraRig {
     this.shakeTrauma = clamp(this.shakeTrauma + amount, 0, 1.0);
   }
 
+  private readonly basePos = new THREE.Vector3();
+
+  /** 不含防遮挡升镜偏移的基准机位（遮挡探测用） */
+  getBaseCameraPos(): THREE.Vector3 {
+    return this.basePos;
+  }
+
+  /** 主角被山体、实例化竹林等无法淡化的物体挡住时，镜头自动抬高并稍微推近，越过遮挡物 */
+  setOcclusionLift(blocked: boolean): void {
+    this.occlusionLiftTarget = blocked ? 1 : 0;
+  }
+
   setZoom(factor: number): void {
     this.zoomFactor = clamp(factor, 0.92, 1.32);
   }
@@ -66,7 +83,9 @@ export class CameraRig {
   snapTo(heroPos: THREE.Vector3): void {
     this.prevHeroZ = heroPos.z;
     this.forwardZBias = -0.85;
-    this.currentLook.set(heroPos.x, heroPos.y + 2.0, heroPos.z + this.forwardZBias);
+    this.occlusionLift = 0;
+    this.occlusionLiftTarget = 0;
+    this.currentLook.set(heroPos.x, heroPos.y + this.lookHeight, heroPos.z + this.forwardZBias);
     this.currentPos.copy(this.currentLook).addScaledVector(this.baseOffset, this.zoomFactor);
     this.camera.position.copy(this.currentPos);
     this.camera.lookAt(this.currentLook);
@@ -79,7 +98,7 @@ export class CameraRig {
     this.cutscene.duration = duration;
     this.cutscene.startPos.copy(this.currentPos);
     this.cutscene.startLook.copy(this.currentLook);
-    this.cutscene.focusLook.set(bossPos.x, 2.0, bossPos.z);
+    this.cutscene.focusLook.set(bossPos.x, this.lookHeight, bossPos.z);
     this.cutscene.focusPos.set(bossPos.x + 2.4, 4.6, bossPos.z + 7.2);
   }
 
@@ -308,8 +327,8 @@ export class CameraRig {
     this.prevHeroZ = heroPos.z;
     this.forwardZBias = damp(this.forwardZBias, desiredForwardBias, 5.0, dt);
 
-    // Compute exact desired gameplay look & position (elevated targetLook.y = 2.0 reveals upper Xianxia sky & horizon)
-    this.targetLook.set(heroPos.x, heroPos.y + 2.0, heroPos.z);
+    // Compute exact desired gameplay look & position
+    this.targetLook.set(heroPos.x, heroPos.y + this.lookHeight, heroPos.z);
     if (bossPos) {
       // Leash focus at most 3.0m toward Boss so Li Xiaoyao always stays near center
       const dx = bossPos.x - heroPos.x;
@@ -329,6 +348,19 @@ export class CameraRig {
 
     const desiredZoom = bossPos ? 1.12 : this.zoomFactor;
     this.targetPos.copy(this.targetLook).addScaledVector(this.baseOffset, desiredZoom);
+    this.basePos.copy(this.targetPos);
+    // 防遮挡升镜：遮挡出现时快速抬升（~0.25s），消失后缓慢回落（~0.8s），避免镜头来回抽动
+    this.occlusionLift = damp(
+      this.occlusionLift,
+      this.occlusionLiftTarget,
+      this.occlusionLiftTarget > this.occlusionLift ? 4.2 : 1.4,
+      dt,
+    );
+    if (this.occlusionLift > 0.001) {
+      const lift = easeInOutCubic(clamp(this.occlusionLift, 0, 1));
+      this.targetPos.y += lift * 3.4;
+      this.targetPos.z -= lift * 2.6 * desiredZoom;
+    }
 
     if (this.cutscene.active) {
       this.cutscene.elapsed += dt;

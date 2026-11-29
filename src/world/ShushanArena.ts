@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   type CapsuleObstacle,
   type CircleObstacle,
@@ -21,6 +22,7 @@ import {
   createStreamStoneMaps,
 } from './Materials';
 import skyUrl from '../assets/shushan-sky.jpg';
+import { OcclusionFader, type OcclusionBlocker, type OcclusionSample } from '../systems/OcclusionFader';
 import {
   WORLD_BOUND,
   WORLD_CHESTS,
@@ -70,6 +72,188 @@ const BRIDGE_SPANS = [
   { zMax: -56.0, zMin: -70.0, barrierZ: -57.2, halfWidth: 4.8 },
 ] as const;
 
+/** 精细竹丛几何：竹竿 / 竹节 / 竹叶三组合并几何（确定性生成，所有竹丛共享） */
+function buildBambooClumpGeometries(): {
+  stalks: THREE.BufferGeometry;
+  nodes: THREE.BufferGeometry;
+  leaves: THREE.BufferGeometry;
+} {
+  const stalkParts: THREE.BufferGeometry[] = [];
+  const nodeParts: THREE.BufferGeometry[] = [];
+  const leafParts: THREE.BufferGeometry[] = [];
+  const o = new THREE.Object3D();
+  const push = (list: THREE.BufferGeometry[], base: THREE.BufferGeometry, parent?: THREE.Matrix4) => {
+    o.updateMatrix();
+    const g = base.clone();
+    const m = o.matrix.clone();
+    if (parent) m.premultiply(parent);
+    g.applyMatrix4(m);
+    for (const name of Object.keys(g.attributes)) {
+      if (name !== 'position' && name !== 'normal' && name !== 'uv') g.deleteAttribute(name);
+    }
+    g.clearGroups();
+    list.push(g);
+  };
+  const culmGeo = new THREE.CylinderGeometry(0.075, 0.1, 1, 8, 1);
+  const nodeGeo = new THREE.TorusGeometry(0.1, 0.018, 5, 12);
+  const twigGeo = new THREE.CylinderGeometry(0.012, 0.02, 1, 5, 1);
+  const leafGeo = new THREE.ConeGeometry(0.075, 0.62, 4, 1);
+  leafGeo.translate(0, 0.31, 0);
+  leafGeo.scale(1, 1, 0.22);
+
+  const culms: Array<{ x: number; z: number; h: number; lean: number; dir: number }> = [
+    { x: 0.0, z: 0.0, h: 7.6, lean: 0.05, dir: 0.4 },
+    { x: 0.42, z: 0.18, h: 6.4, lean: 0.12, dir: 1.1 },
+    { x: -0.36, z: 0.3, h: 6.9, lean: 0.1, dir: 2.6 },
+    { x: 0.1, z: -0.44, h: 5.6, lean: 0.16, dir: 4.4 },
+  ];
+  let seed = 7;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  const up = new THREE.Vector3(0, 1, 0);
+  for (const c of culms) {
+    const axis = new THREE.Vector3(Math.sin(c.dir) * c.lean, 1, Math.cos(c.dir) * c.lean).normalize();
+    const q = new THREE.Quaternion().setFromUnitVectors(up, axis);
+    const segs = Math.round(c.h / 0.72);
+    const segLen = c.h / segs;
+    for (let i = 0; i < segs; i++) {
+      const taper = 1 - (i / segs) * 0.45;
+      const center = axis.clone().multiplyScalar(segLen * (i + 0.5));
+      o.position.set(c.x + center.x, center.y, c.z + center.z);
+      o.quaternion.copy(q);
+      o.scale.set(taper, segLen * 0.98, taper);
+      push(stalkParts, culmGeo);
+      const nodeAt = axis.clone().multiplyScalar(segLen * (i + 1));
+      o.position.set(c.x + nodeAt.x, nodeAt.y, c.z + nodeAt.z);
+      o.quaternion.copy(q).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2));
+      o.scale.set(taper, taper, taper);
+      push(nodeParts, nodeGeo);
+
+      // 上半段每节一根侧枝 + 叶簇
+      if (i >= segs * 0.45 && i < segs - 1) {
+        const yaw = c.dir + i * 2.4 + rand() * 0.6;
+        const twigLen = 0.7 + rand() * 0.4;
+        const twigDir = new THREE.Vector3(Math.sin(yaw), 0.55, Math.cos(yaw)).normalize();
+        const twigQ = new THREE.Quaternion().setFromUnitVectors(up, twigDir);
+        const base = new THREE.Vector3(c.x + nodeAt.x, nodeAt.y, c.z + nodeAt.z);
+        const mid = base.clone().addScaledVector(twigDir, twigLen * 0.5);
+        o.position.copy(mid);
+        o.quaternion.copy(twigQ);
+        o.scale.set(1, twigLen, 1);
+        push(stalkParts, twigGeo);
+        const tip = base.clone().addScaledVector(twigDir, twigLen);
+        // 叶簇：7 片下垂扇形披针叶
+        const sprayM = new THREE.Matrix4().compose(
+          tip,
+          new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)),
+          new THREE.Vector3(1, 1, 1),
+        );
+        for (let l = 0; l < 7; l++) {
+          const fan = (l - 3) * 0.36 + (rand() - 0.5) * 0.15;
+          const droop = 1.75 + rand() * 0.45;
+          o.position.set(0, 0, 0);
+          o.quaternion.setFromEuler(new THREE.Euler(droop, fan, (rand() - 0.5) * 0.5, 'YXZ'));
+          const sc = 0.85 + rand() * 0.35;
+          o.scale.set(sc, sc, sc);
+          push(leafParts, leafGeo, sprayM);
+        }
+      }
+    }
+    // 竹梢叶簇
+    const top = axis.clone().multiplyScalar(c.h);
+    const topM = new THREE.Matrix4().makeTranslation(c.x + top.x, top.y, c.z + top.z);
+    for (let l = 0; l < 9; l++) {
+      const yaw = (l / 9) * Math.PI * 2 + rand() * 0.3;
+      o.position.set(0, 0, 0);
+      o.quaternion.setFromEuler(new THREE.Euler(1.2 + rand() * 0.5, yaw, 0, 'YXZ'));
+      const sc = 0.9 + rand() * 0.3;
+      o.scale.set(sc, sc, sc);
+      push(leafParts, leafGeo, topM);
+    }
+  }
+  const merge = (parts: THREE.BufferGeometry[]): THREE.BufferGeometry => {
+    const g = mergeGeometries(parts, false) ?? new THREE.BufferGeometry();
+    for (const p of parts) p.dispose();
+    g.computeBoundingSphere();
+    return g;
+  };
+  culmGeo.dispose();
+  nodeGeo.dispose();
+  twigGeo.dispose();
+  leafGeo.dispose();
+  return { stalks: merge(stalkParts), nodes: merge(nodeParts), leaves: merge(leafParts) };
+}
+
+/** 分节竹竿：圆柱 + 等距竹节环（以中心为原点，高 height） */
+function buildBambooCulmGeometry(height: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const culm = new THREE.CylinderGeometry(0.08, 0.12, height, 7, 1);
+  parts.push(culm);
+  const nodes = Math.round(height / 0.78);
+  for (let i = 1; i < nodes; i++) {
+    const t = i / nodes;
+    const r = 0.12 - (0.12 - 0.08) * t + 0.012;
+    const ring = new THREE.TorusGeometry(r, 0.014, 4, 10);
+    ring.rotateX(Math.PI / 2);
+    ring.translate(0, -height / 2 + height * t, 0);
+    parts.push(ring);
+  }
+  for (const g of parts) {
+    for (const name of Object.keys(g.attributes)) {
+      if (name !== 'position' && name !== 'normal' && name !== 'uv') g.deleteAttribute(name);
+    }
+    g.clearGroups();
+  }
+  const merged = mergeGeometries(parts, false) ?? culm;
+  for (const g of parts) if (g !== merged) g.dispose();
+  merged.computeBoundingBox();
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+/** 竹叶冠：三层放射状下垂披针叶（以冠心为原点，半径约 1.2m） */
+function buildBambooCrownGeometry(): THREE.BufferGeometry {
+  const leaf = new THREE.ConeGeometry(0.085, 0.78, 4, 1);
+  leaf.translate(0, 0.39, 0);
+  leaf.scale(1, 1, 0.2);
+  const parts: THREE.BufferGeometry[] = [];
+  const o = new THREE.Object3D();
+  let seed = 11;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  const tiers: Array<{ y: number; n: number; droop: number; r: number }> = [
+    { y: 0.45, n: 7, droop: 0.75, r: 0.12 },
+    { y: 0.05, n: 11, droop: 1.25, r: 0.35 },
+    { y: -0.4, n: 13, droop: 1.75, r: 0.55 },
+  ];
+  for (const t of tiers) {
+    for (let i = 0; i < t.n; i++) {
+      const yaw = (i / t.n) * Math.PI * 2 + rand() * 0.4;
+      o.position.set(Math.sin(yaw) * t.r, t.y, Math.cos(yaw) * t.r);
+      o.rotation.set(t.droop + (rand() - 0.5) * 0.3, yaw, (rand() - 0.5) * 0.4, 'YXZ');
+      const sc = 0.85 + rand() * 0.35;
+      o.scale.set(sc, sc, sc);
+      o.updateMatrix();
+      const g = leaf.clone().applyMatrix4(o.matrix);
+      for (const name of Object.keys(g.attributes)) {
+        if (name !== 'position' && name !== 'normal' && name !== 'uv') g.deleteAttribute(name);
+      }
+      g.clearGroups();
+      parts.push(g);
+    }
+  }
+  const merged = mergeGeometries(parts, false) ?? leaf;
+  for (const g of parts) g.dispose();
+  leaf.dispose();
+  merged.computeBoundingBox();
+  merged.computeBoundingSphere();
+  return merged;
+}
+
 export class ShushanArena {
   readonly group = new THREE.Group();
   readonly circleObstacles: CircleObstacle[] = [];
@@ -103,6 +287,10 @@ export class ShushanArena {
   private readonly lanterns: LanternRef[] = [];
   private readonly occludables: OccludableProp[] = [];
   private readonly rng: () => number;
+  private readonly occlusionFader: OcclusionFader;
+  private readonly heroSightSamples: OcclusionSample[] = [];
+  private readonly extraSightSamples: OcclusionSample[] = [];
+  private readonly sightPointPool: THREE.Vector3[] = [];
 
   private readonly archwayGroup = new THREE.Group();
   private archwayOccludable!: OccludableProp;
@@ -479,6 +667,22 @@ export class ShushanArena {
 
     this.applyBiomeVisuals();
     this.syncLayoutObstacles();
+
+    // 15. 通用视线遮挡淡化：天穹、远山、天空装饰、雾片、水面、月光柱与地面法阵永不参与
+    this.occlusionFader = new OcclusionFader(this.group);
+    this.occlusionFader.exclude(
+      this.skyDome,
+      this.mountainGroup,
+      this.skyBackdropGroup,
+      this.skySwordRing,
+      this.baguaPlane,
+      this.bossRingPlane,
+      this.terraceMesh,
+      this.cliffMesh,
+      ...this.mistPlanes,
+      ...this.moonbeams,
+      ...this.waterMeshes,
+    );
   }
 
   private buildShushanArchway(
@@ -3109,12 +3313,20 @@ export class ShushanArena {
     this.astralVoidGroup.add(this.astralCorridorSubGroup);
 
     // --- 1. Bamboo Canyon Arena Rim Clusters (8 outer clusters outside curb r >= 19.8m) ---
-    const bStalkMat = new THREE.MeshStandardMaterial({ color: '#276846', roughness: 0.72 });
-    const bLeafMat = new THREE.MeshStandardMaterial({ color: '#2d7a4f', roughness: 0.82 });
+    // 精细竹丛：每丛 4 根分节竹竿（竹节环 + 侧枝）+ 7 簇下垂竹叶（每簇 7 片披针形叶），
+    // 同材质部件合并为单个几何体，8 丛共享，每丛只有 4 个绘制调用（旧版 7 个且只有 3 个圆锥“叶子”）。
+    const bStalkMat = new THREE.MeshStandardMaterial({ color: '#3d7d52', roughness: 0.62, metalness: 0.02 });
+    const bNodeMat = new THREE.MeshStandardMaterial({ color: '#a8b97a', roughness: 0.7 });
+    const bLeafMat = new THREE.MeshStandardMaterial({
+      color: '#3f8f57',
+      emissive: new THREE.Color('#0d2a18'),
+      emissiveIntensity: 0.35,
+      roughness: 0.74,
+      side: THREE.DoubleSide,
+    });
     const bRockMat = new THREE.MeshStandardMaterial({ map: carvedTex, color: '#3b4e52', roughness: 0.9, flatShading: true });
-    const bStalkGeo = new THREE.CylinderGeometry(0.08, 0.12, 6.2, 6);
-    const bLeafGeo = new THREE.ConeGeometry(0.95, 2.0, 5);
     const bMoundGeo = new THREE.DodecahedronGeometry(1.1, 1);
+    const bambooClumpGeos = buildBambooClumpGeometries();
 
     const bambooRimSpots: Array<[number, number]> = [
       [-13.8, -14.8], [13.8, -14.8],
@@ -3124,22 +3336,17 @@ export class ShushanArena {
     ];
     for (const [bx, bz] of bambooRimSpots) {
       const clump = new THREE.Group();
+      clump.name = 'bamboo-clump';
       clump.position.set(bx, -0.2, bz);
+      clump.rotation.y = bx * 0.37 + bz * 0.11;
       const mound = new THREE.Mesh(bMoundGeo, bRockMat);
       mound.scale.set(1.25, 0.55, 1.15);
-      clump.add(mound);
-      for (let s = 0; s < 3; s++) {
-        const ang = s * 2.1 + bx * 0.1;
-        const ox = Math.cos(ang) * 0.38;
-        const oz = Math.sin(ang) * 0.38;
-        const stalk = new THREE.Mesh(bStalkGeo, bStalkMat);
-        stalk.position.set(ox, 3.0, oz);
-        stalk.rotation.z = (s - 1) * 0.08;
-        clump.add(stalk);
-        const leaf = new THREE.Mesh(bLeafGeo, bLeafMat);
-        leaf.position.set(ox, 5.8, oz);
-        clump.add(leaf);
-      }
+      const stalks = new THREE.Mesh(bambooClumpGeos.stalks, bStalkMat);
+      const nodes = new THREE.Mesh(bambooClumpGeos.nodes, bNodeMat);
+      const leaves = new THREE.Mesh(bambooClumpGeos.leaves, bLeafMat);
+      stalks.castShadow = true;
+      leaves.castShadow = true;
+      clump.add(mound, stalks, nodes, leaves);
       this.bambooArenaGroup.add(clump);
     }
 
@@ -4694,16 +4901,12 @@ export class ShushanArena {
     ];
     const stalksPerCluster = 9;
     const totalStalks = bambooClusters.length * stalksPerCluster;
-    const stalkInst = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.08, 0.12, 6.2, 6),
-      bambooStalkMat,
-      totalStalks,
-    );
-    const leafInst = new THREE.InstancedMesh(
-      new THREE.DodecahedronGeometry(0.95, 0),
-      bambooCanopyMat,
-      totalStalks,
-    );
+    // 分节竹竿（竹节环）+ 披针叶冠（替换旧版单个十二面体“绿球”）
+    bambooCanopyMat.side = THREE.DoubleSide;
+    const stalkInst = new THREE.InstancedMesh(buildBambooCulmGeometry(6.2), bambooStalkMat, totalStalks);
+    const leafInst = new THREE.InstancedMesh(buildBambooCrownGeometry(), bambooCanopyMat, totalStalks);
+    stalkInst.name = 'world-bamboo-culm';
+    leafInst.name = 'world-bamboo-crown';
     const bDummy = new THREE.Object3D();
     let bIdx = 0;
     for (let ci = 0; ci < bambooClusters.length; ci++) {
@@ -4721,7 +4924,7 @@ export class ShushanArena {
         stalkInst.setMatrixAt(bIdx, bDummy.matrix);
 
         bDummy.position.set(sx, 5.7 * hScale - 0.1, sz);
-        bDummy.scale.set(1.25, 0.52, 1.15);
+        bDummy.scale.set(1.05, 0.95 + hScale * 0.1, 1.05);
         bDummy.updateMatrix();
         leafInst.setMatrixAt(bIdx, bDummy.matrix);
         bIdx++;
@@ -6009,6 +6212,7 @@ export class ShushanArena {
     this.currentBiome = biome;
     this.applyBiomeVisuals();
     this.syncLayoutObstacles();
+    this.occlusionFader?.markDirty();
   }
 
   getHealingShrinePos(): THREE.Vector3 {
@@ -6362,6 +6566,7 @@ export class ShushanArena {
 
     this.applyBiomeVisuals();
     this.syncLayoutObstacles();
+    this.occlusionFader?.markDirty();
   }
 
   setUnlockedZone(zoneIdx: 0 | 1 | 2): void {
@@ -6585,44 +6790,111 @@ export class ShushanArena {
     }
   }
 
-  updateOcclusion(cameraPos: THREE.Vector3, heroPos: THREE.Vector3, dt: number): void {
-    const abLenSqHero =
-      (heroPos.x - cameraPos.x) * (heroPos.x - cameraPos.x) +
-      (heroPos.z - cameraPos.z) * (heroPos.z - cameraPos.z);
-    if (abLenSqHero < 1e-4) return;
+  getOcclusionStats(): {
+    occludables: number;
+    fadeUnits: number;
+    hardOccluders: number;
+    fadingNow: number;
+    heroOccluded: boolean;
+    heroHardBlocked: boolean;
+    occluders: string[];
+  } {
+    return { occludables: this.occludables.length, ...this.occlusionFader.getStats() };
+  }
 
-    const fwdX = heroPos.x;
-    const fwdZ = heroPos.z - 14;
+  /** 主角被任何模型挡住（含已淡化道具）→ 外部驱动 X 光剪影 */
+  isHeroOccluded(): boolean {
+    return this.occlusionFader.isHeroOccluded();
+  }
 
-    const hitsRay = (bx: number, bz: number, px: number, pz: number, threshold: number): boolean => {
-      const abx = bx - cameraPos.x;
-      const abz = bz - cameraPos.z;
-      const abLenSq = abx * abx + abz * abz;
-      if (abLenSq < 1e-4) return false;
-      const apx = px - cameraPos.x;
-      const apz = pz - cameraPos.z;
-      const t = clamp((apx * abx + apz * abz) / abLenSq, 0, 1);
-      if (t <= 0.04 || t >= 0.98) return false;
-      const cx = cameraPos.x + abx * t;
-      const cz = cameraPos.z + abz * t;
-      return Math.hypot(px - cx, pz - cz) < threshold;
+  /** 旧版登记的道具材质曾被永久设为半透明，这里用于在切换布局时重建遮挡单元 */
+  /** 主角被无法淡化的物体（着色器山体、实例化竹林、Boss/敌人身体）挡住 */
+  isHeroHardBlocked(): boolean {
+    return this.occlusionFader.isHeroBlockedByUnfadeable();
+  }
+
+  resetOcclusion(): void {
+    this.occlusionFader.reset();
+  }
+
+  markOcclusionDirty(): void {
+    this.occlusionFader.markDirty();
+  }
+
+  private sightPoint(i: number): THREE.Vector3 {
+    let v = this.sightPointPool[i];
+    if (!v) {
+      v = new THREE.Vector3();
+      this.sightPointPool[i] = v;
+    }
+    return v;
+  }
+
+  /**
+   * 视线遮挡淡化（每帧调用）：
+   * - 主角头/胸/膝/双肩 5 个采样点 → 命中道具淡化到 0.2；
+   * - 锁定目标（Boss/对手）、同伴、近身敌人、主角前方 3m 扇区 → 命中道具淡化到 0.42；
+   * - blockers（敌人/Boss 根节点）只参与主角剪影判断，不会被淡化。
+   */
+  updateOcclusion(
+    camera: THREE.Camera,
+    heroPos: THREE.Vector3,
+    dt: number,
+    extras?: {
+      focus?: THREE.Vector3 | null;
+      peer?: THREE.Vector3 | null;
+      enemies?: THREE.Vector3[];
+      blockers?: OcclusionBlocker[];
+      heroYaw?: number;
+      /** 未升镜的基准机位（用于判断是否需要升镜） */
+      baseCameraPos?: THREE.Vector3;
+    },
+  ): void {
+    const cameraPos = camera.position;
+    const hero = this.heroSightSamples;
+    const extra = this.extraSightSamples;
+    hero.length = 0;
+    extra.length = 0;
+    let pi = 0;
+    const push = (list: OcclusionSample[], x: number, y: number, z: number, alpha: number) => {
+      const p = this.sightPoint(pi++).set(x, y, z);
+      list.push({ point: p, alpha });
     };
 
-    for (const prop of this.occludables) {
-      const threshold = prop.radius + 1.4;
-      const occluded =
-        hitsRay(heroPos.x, heroPos.z, prop.position.x, prop.position.z, threshold) ||
-        hitsRay(fwdX, fwdZ, prop.position.x, prop.position.z, threshold);
-      const targetOpacity = occluded ? 0.16 : 1;
-      prop.currentOpacity += (targetOpacity - prop.currentOpacity) * Math.min(1, dt * 10);
-      const writeDepth = prop.currentOpacity > 0.92;
-      for (const mat of prop.materials) {
-        mat.opacity = prop.currentOpacity;
-        if (mat instanceof THREE.MeshStandardMaterial) {
-          mat.depthWrite = writeDepth;
-        }
+    // 相机右方向（用于肩部左右采样）
+    const rx = cameraPos.z - heroPos.z;
+    const rz = heroPos.x - cameraPos.x;
+    const rl = Math.hypot(rx, rz) || 1;
+    const sx = (rx / rl) * 0.42;
+    const sz = (rz / rl) * 0.42;
+    const hy = heroPos.y;
+    push(hero, heroPos.x, hy + 1.68, heroPos.z, 0.2);
+    push(hero, heroPos.x, hy + 1.08, heroPos.z, 0.2);
+    push(hero, heroPos.x, hy + 0.42, heroPos.z, 0.2);
+    push(hero, heroPos.x + sx, hy + 1.3, heroPos.z + sz, 0.2);
+    push(hero, heroPos.x - sx, hy + 1.3, heroPos.z - sz, 0.2);
+
+    // 主角前方战斗区（朝向前 3m，左右各 2.4m），保持走位与落点清晰
+    const yaw = extras?.heroYaw ?? Math.PI;
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    push(extra, heroPos.x + fx * 3.0, hy + 0.9, heroPos.z + fz * 3.0, 0.42);
+    push(extra, heroPos.x + fz * 2.4, hy + 0.9, heroPos.z - fx * 2.4, 0.5);
+    push(extra, heroPos.x - fz * 2.4, hy + 0.9, heroPos.z + fx * 2.4, 0.5);
+
+    if (extras?.focus) push(extra, extras.focus.x, extras.focus.y + 1.4, extras.focus.z, 0.38);
+    if (extras?.peer) push(extra, extras.peer.x, extras.peer.y + 1.2, extras.peer.z, 0.32);
+    if (extras?.enemies) {
+      let n = 0;
+      for (const e of extras.enemies) {
+        if (n >= 6) break;
+        if (Math.hypot(e.x - heroPos.x, e.z - heroPos.z) > 11) continue;
+        push(extra, e.x, e.y + 1.1, e.z, 0.45);
+        n++;
       }
     }
+
+    this.occlusionFader.update(dt, camera, hero, extra, extras?.blockers ?? [], extras?.baseCameraPos);
   }
 
   update(dt: number, elapsed: number, focusPos: THREE.Vector3): void {
