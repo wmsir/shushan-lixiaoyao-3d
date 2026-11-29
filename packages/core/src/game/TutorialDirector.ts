@@ -1,3 +1,5 @@
+import { getActivePlatformProfile } from '../platform/PlatformProfile';
+
 export interface TutorialStepDef {
   id: string;
   stageId: number;
@@ -87,9 +89,13 @@ export class TutorialDirector {
 
   getCurrentStep(): TutorialStepDef | null {
     if (this.activeStageId < 1 || this.activeStageId > 3) return null;
+    const profile = getActivePlatformProfile();
     for (const s of CONTEXTUAL_TUTORIAL_STEPS) {
       if (s.stageId === this.activeStageId && !this.completed.has(s.id)) {
-        return s;
+        return {
+          ...s,
+          prompt: profile.tutorialPrompts[s.id] ?? s.prompt,
+        };
       }
     }
     return null;

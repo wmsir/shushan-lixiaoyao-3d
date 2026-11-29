@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { clamp } from '../utils/math';
 
-export type BodyBuildStyle = 'hero' | 'armored' | 'boss' | 'robe';
+export type BodyBuildStyle = 'hero' | 'female' | 'armored' | 'boss' | 'robe';
 
 export interface ContinuousLimbRig {
   mesh: THREE.SkinnedMesh;
@@ -19,6 +19,20 @@ export interface ContinuousTorsoRig {
 }
 
 function getTorsoProfile(style: BodyBuildStyle): Array<[number, number, number]> {
+  if (style === 'female') {
+    // Graceful slender Donghua heroine proportions (narrow sloping shoulders, sculpted bust, cinched waist, curved hips!)
+    return [
+      [-0.032, 0.156, 0.114], // smooth feminine hip line
+      [0.055, 0.116, 0.088],  // slender cinched hourglass waist
+      [0.145, 0.118, 0.090],  // slim upper waist
+      [0.265, 0.146, 0.112],  // lower ribcage
+      [0.365, 0.166, 0.128],  // graceful feminine bodice fullness
+      [0.465, 0.162, 0.108],  // slender sloping shoulders
+      [0.530, 0.106, 0.084],  // delicate collarbone / trapezius
+      [0.572, 0.058, 0.058],  // slim feminine neck collar base
+      [0.594, 0.044, 0.044],  // sealed upper neck rim
+    ];
+  }
   if (style === 'hero' || style === 'robe') {
     // Sleek athletic Donghua protagonist V-taper:
     // - Starts at y = -0.028 (tucked INSIDE the waist sash so ZERO white pelvis triangles poke out below the belt!)
@@ -99,13 +113,13 @@ export function createSeamlessTorsoSkinnedMesh(
   style: BodyBuildStyle,
   material: THREE.Material,
 ): ContinuousTorsoRig {
-  const broadness = style === 'boss' ? 1.14 : style === 'armored' ? 1.06 : 0.98;
+  const broadness = style === 'boss' ? 1.14 : style === 'armored' ? 1.06 : style === 'female' ? 0.94 : 0.98;
   const radialSegs = 40;
   const heightSegs = 34;
   const profile = getTorsoProfile(style);
   const yMin = profile[0][0];
   const yMax = profile[profile.length - 1][0];
-  const isCloth = style === 'hero' || style === 'robe';
+  const isCloth = style === 'hero' || style === 'robe' || style === 'female';
 
   const positions: number[] = [];
   const uvs: number[] = [];
@@ -134,11 +148,17 @@ export function createSeamlessTorsoSkinnedMesh(
       let z = cosT * rz;
 
       if (cosT > 0 && y > 0.22 && y < 0.51) {
-        const pecVert = Math.exp(-Math.pow((y - 0.39) / 0.085, 2));
-        const pecSide = Math.exp(-Math.pow((Math.abs(sinT) - 0.42) / 0.34, 2));
-        const sternum = Math.exp(-Math.pow(sinT / 0.14, 2));
-        const pecAmp = isCloth ? 0.010 : 0.017;
-        z += (pecVert * pecSide * pecAmp - pecVert * sternum * (isCloth ? 0.0025 : 0.006)) * cosT;
+        if (style === 'female') {
+          const bustVert = Math.exp(-Math.pow((y - 0.355) / 0.072, 2));
+          const bustSide = Math.exp(-Math.pow((Math.abs(sinT) - 0.36) / 0.28, 2));
+          z += bustVert * bustSide * 0.024 * cosT;
+        } else {
+          const pecVert = Math.exp(-Math.pow((y - 0.39) / 0.085, 2));
+          const pecSide = Math.exp(-Math.pow((Math.abs(sinT) - 0.42) / 0.34, 2));
+          const sternum = Math.exp(-Math.pow(sinT / 0.14, 2));
+          const pecAmp = isCloth ? 0.010 : 0.017;
+          z += (pecVert * pecSide * pecAmp - pecVert * sternum * (isCloth ? 0.0025 : 0.006)) * cosT;
+        }
       }
 
       if (cosT < 0 && y > 0.08 && y < 0.50) {

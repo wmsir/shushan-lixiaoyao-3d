@@ -1,4 +1,5 @@
 import './ancient-map.css';
+import { getActivePlatformProfile } from '../platform/PlatformProfile';
 import { clamp } from '../utils/math';
 import {
   REGION_EXPLORATION_MILESTONES,
@@ -567,7 +568,7 @@ export class AncientMapOverlay {
     shrineSec.innerHTML = `
       <div class="amap-exp-head">
         <h3 class="amap-exp-title">剑庭灵珠供奉 · Lv.${orbBonus.level} / ${orbBonus.maxLevel}</h3>
-        <span style="font-size:11.5px;color:#1d6a5c;font-weight:700;">可献灵珠：${availOrbs} 颗（亦可在传送锚点旁按 G 供奉）</span>
+        <span style="font-size:11.5px;color:#1d6a5c;font-weight:700;">${getActivePlatformProfile().orbOfferHint(availOrbs)}</span>
       </div>
       <div class="amap-shrine-box">
         <div style="font-size:12px;line-height:1.5;">

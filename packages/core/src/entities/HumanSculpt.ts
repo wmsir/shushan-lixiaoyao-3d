@@ -1,10 +1,19 @@
 import * as THREE from 'three';
 import { clamp } from '../utils/math';
 
-export type AnimeFaceStyle = 'hero' | 'ally' | 'elder' | 'vanguard' | 'elite' | 'boss';
+export type AnimeFaceStyle =
+  | 'hero'
+  | 'ally'
+  | 'female_linger'
+  | 'female_yueru'
+  | 'elder_warm'
+  | 'elder'
+  | 'vanguard'
+  | 'elite'
+  | 'boss';
 
 export interface AnimeHeadOptions {
-  variant?: 'hero' | 'boss';
+  variant?: 'hero' | 'female' | 'boss';
   jawStrength?: number;
   browDepth?: number;
 }
@@ -23,13 +32,14 @@ export function evalAnimeHeadSurface(
   options?: AnimeHeadOptions,
 ): THREE.Vector3 {
   const isBoss = options?.variant === 'boss';
-  const jawStrength = options?.jawStrength ?? (isBoss ? 1.18 : 1.0);
-  const browDepth = options?.browDepth ?? (isBoss ? 1.24 : 0.90);
+  const isFemale = options?.variant === 'female';
+  const jawStrength = options?.jawStrength ?? (isBoss ? 1.18 : isFemale ? 0.72 : 1.0);
+  const browDepth = options?.browDepth ?? (isBoss ? 1.24 : isFemale ? 0.56 : 0.90);
 
-  // 1. Balanced compact 3D anime cranium proportions (eliminates elongated egg face!)
-  let x = vx * (isBoss ? 0.095 : 0.093);
-  let y = vy * (isBoss ? 0.110 : 0.106);
-  let z = vz * (isBoss ? 0.100 : 0.098);
+  // 1. Balanced compact 3D anime cranium proportions (petite delicate oval for female heroines!)
+  let x = vx * (isBoss ? 0.095 : isFemale ? 0.088 : 0.093);
+  let y = vy * (isBoss ? 0.110 : isFemale ? 0.101 : 0.106);
+  let z = vz * (isBoss ? 0.100 : isFemale ? 0.094 : 0.098);
 
   // Full smooth upper cranium dome for lush anime hair volume
   if (vy > 0.18) {
@@ -183,7 +193,7 @@ export function createAnimeHeadGeometry(options?: AnimeHeadOptions): THREE.Buffe
  * - Clean natural forehead hairline at vy = +0.30 seamlessly joined into lush layered bangs!
  */
 export function createAnimeHairCapGeometry(options?: {
-  variant?: 'hero' | 'boss';
+  variant?: 'hero' | 'female' | 'boss';
   volumeLift?: number;
 }): THREE.BufferGeometry {
   const headOpts: AnimeHeadOptions = { variant: options?.variant ?? 'hero' };
@@ -294,11 +304,12 @@ export interface AnimeEyeRigGeometries {
 export function createAnimeEyeGeometrySet(
   side: -1 | 1,
   options?: {
-    variant?: 'hero' | 'boss';
+    variant?: 'hero' | 'female' | 'boss';
     fierce?: boolean;
   },
 ): AnimeEyeRigGeometries {
   const headOpts: AnimeHeadOptions = { variant: options?.variant ?? 'hero' };
+  const isFemale = options?.variant === 'female';
   const fierce = options?.fierce ?? options?.variant === 'boss';
 
   // Classic anime midpoint placement (~47% up from chin to crown — charismatic Genshin Xiao / Li Bai proportion!)
@@ -321,10 +332,10 @@ export function createAnimeEyeGeometrySet(
     return p;
   };
 
-  // Wider sleek heroic almond (丹凤剑目): confident slightly narrowed upper lid, graceful outer lift
-  const halfW = fierce ? 0.186 : 0.196;
-  const halfH = fierce ? 0.078 : 0.092;
-  const tilt = fierce ? 0.026 : 0.018;
+  // Wider sleek heroic almond (丹凤剑目) for males, sparkling expressive larger anime eyes for female heroines!
+  const halfW = fierce ? 0.186 : isFemale ? 0.214 : 0.196;
+  const halfH = fierce ? 0.078 : isFemale ? 0.114 : 0.092;
+  const tilt = fierce ? 0.026 : isFemale ? 0.014 : 0.018;
 
   const sampleUpperEdge = (u: number): [number, number] => {
     const s = (u - 0.5) * 2.0;
@@ -393,8 +404,8 @@ export function createAnimeEyeGeometrySet(
   const buildIrisPatch = (liftBase: number, domeLift: number, radiusScale = 1.0): THREE.BufferGeometry => {
     const segU = 14;
     const segV = 14;
-    const irisRx = (fierce ? 0.098 : 0.108) * radiusScale;
-    const irisRy = (fierce ? 0.092 : 0.104) * radiusScale;
+    const irisRx = (fierce ? 0.098 : isFemale ? 0.122 : 0.108) * radiusScale;
+    const irisRy = (fierce ? 0.092 : isFemale ? 0.120 : 0.104) * radiusScale;
     // Slight inward focus + raised vertical center so top of iris tucks under bold upper lash (confident heroic gaze!)
     const irisCx = eyeVx0 - side * 0.008;
     const irisCy = eyeVy0 + (fierce ? 0.010 : 0.014);
@@ -557,10 +568,14 @@ export function createAnimeEyeGeometrySet(
       : THREE.MathUtils.lerp(0.078, 0.158, Math.pow(t, 0.84)) - (t > 0.78 ? (t - 0.78) * 0.11 : 0);
     const halfThick =
       t < 0.12
-        ? THREE.MathUtils.lerp(0.015, fierce ? 0.026 : 0.022, t / 0.12)
+        ? THREE.MathUtils.lerp(isFemale ? 0.009 : 0.015, fierce ? 0.026 : isFemale ? 0.014 : 0.022, t / 0.12)
         : t < 0.72
-          ? THREE.MathUtils.lerp(fierce ? 0.026 : 0.022, fierce ? 0.023 : 0.018, (t - 0.12) / 0.60)
-          : THREE.MathUtils.lerp(fierce ? 0.023 : 0.018, 0.004, (t - 0.72) / 0.28);
+          ? THREE.MathUtils.lerp(
+              fierce ? 0.026 : isFemale ? 0.014 : 0.022,
+              fierce ? 0.023 : isFemale ? 0.011 : 0.018,
+              (t - 0.12) / 0.60,
+            )
+          : THREE.MathUtils.lerp(fierce ? 0.023 : isFemale ? 0.011 : 0.018, 0.003, (t - 0.72) / 0.28);
     browPts.push({
       vx,
       vy: archVy,
@@ -628,6 +643,36 @@ export function createAnimeFaceTexture(style: AnimeFaceStyle): THREE.CanvasTextu
       mouthColor: '#a25850',
       lipTint: '#d08478',
       jawShade: '#c8967c',
+    },
+    female_linger: {
+      base: '#f9d8c8',
+      foreheadLit: '#fff0e8',
+      cheekBlush: '#f28ca0',
+      cheekAlpha: 0.32,
+      noseShade: '#cf9e90',
+      mouthColor: '#cc6074',
+      lipTint: '#f28ca0',
+      jawShade: '#d8ada0',
+    },
+    female_yueru: {
+      base: '#f6d0ba',
+      foreheadLit: '#ffeae0',
+      cheekBlush: '#f07c86',
+      cheekAlpha: 0.30,
+      noseShade: '#cc9482',
+      mouthColor: '#c85060',
+      lipTint: '#ee7484',
+      jawShade: '#d4a08e',
+    },
+    elder_warm: {
+      base: '#e4b896',
+      foreheadLit: '#f6d2b4',
+      cheekBlush: '#cc7a58',
+      cheekAlpha: 0.22,
+      noseShade: '#b27a58',
+      mouthColor: '#8e4e42',
+      lipTint: '#bc7260',
+      jawShade: '#b88262',
     },
     elder: {
       base: '#e2c5ae',
@@ -784,7 +829,20 @@ export function createAnimeFaceTexture(style: AnimeFaceStyle): THREE.CanvasTextu
   ctx.restore();
 
   // 7. Archetype-Specific Crisp Donghua Markings (aligned cleanly with lowered eye/brow positions)
-  if (style === 'elder') {
+  if (style === 'female_linger') {
+    // 女娲后人 · 眉心圣灵青莲印
+    ctx.save();
+    ctx.fillStyle = '#5ce8ff';
+    ctx.strokeStyle = '#2498cc';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(size * 0.5, size * 0.375);
+    ctx.quadraticCurveTo(size * 0.514, size * 0.405, size * 0.5, size * 0.432);
+    ctx.quadraticCurveTo(size * 0.486, size * 0.405, size * 0.5, size * 0.375);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  } else if (style === 'elder') {
     ctx.save();
     ctx.strokeStyle = '#7e48d8';
     ctx.fillStyle = '#c89eff';

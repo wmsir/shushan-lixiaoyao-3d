@@ -46,7 +46,12 @@ import {
   createSeamlessTorsoSkinnedMesh,
   solveContinuousLimbBones,
 } from './SkinnedHumanBody';
-import { HeroGlbRig, type GlbBodyBuild, type HeroGlbStats } from './HeroGlbRig';
+import { HeroGlbRig, type HeroGlbStats } from './HeroGlbRig';
+import {
+  buildDistinctHeroPrototype,
+  type DistinctHeroId,
+  type DistinctPrototypeVisuals,
+} from './DistinctHeroPrototypes';
 
 import shanwenUrl from '../assets/shanwen-armor.jpg';
 import shanwenNrmUrl from '../assets/shanwen-armor-nrm.jpg';
@@ -524,6 +529,17 @@ export class CharacterRig {
   private readonly gourdMesh?: THREE.Group;
   private readonly gourdHipMount?: THREE.Group;
   private heroGlbRig?: HeroGlbRig;
+  private distinctPrototypes: Partial<Record<DistinctHeroId, DistinctPrototypeVisuals>> = {};
+  private activeDistinctHeroId: DistinctHeroId | null = null;
+  private activeDistinctWeapon: THREE.Group | null = null;
+  private defaultHeadChildren: THREE.Object3D[] = [];
+  private defaultTorsoChildren: THREE.Object3D[] = [];
+  private defaultPelvisChildren: THREE.Object3D[] = [];
+  private limbUpperMat?: THREE.MeshStandardMaterial;
+  private limbForeMat?: THREE.MeshStandardMaterial;
+  private limbPantsMat?: THREE.MeshStandardMaterial;
+  private limbBootMat?: THREE.MeshStandardMaterial;
+  private limbSkinMat?: THREE.MeshStandardMaterial;
   private glbBackBridge?: THREE.Group;
   private glbFaceAccessories: Record<string, THREE.Group> = {};
   private glbHeadAccessories: Record<string, THREE.Group> = {};
@@ -562,6 +578,7 @@ export class CharacterRig {
   // True 7.7-head live-action athletic adult human proportions
   private readonly hipY = 0.98;
   private readonly shoulderX: number;
+  private readonly defaultShoulderY: number;
   private readonly hipX = 0.122;
   private readonly upperArmLen = 0.32;
   private readonly foreArmLen = 0.30;
@@ -586,9 +603,9 @@ export class CharacterRig {
     const isBossOrElite = archetype === 'boss' || archetype === 'elite';
     // Natural sloping Donghua shoulder sockets nested cleanly inside the trapezius-deltoid mantle (ZERO protruding marshmallow tops!)
     this.shoulderX = archetype === 'boss' ? 0.270 : archetype === 'elite' ? 0.248 : isHeroLike ? 0.194 : 0.236;
-    const shoulderY = isHeroLike ? 0.398 : 0.452;
-    this._shoulderLocalR.set(-this.shoulderX, shoulderY, 0.0);
-    this._shoulderLocalL.set(this.shoulderX, shoulderY, 0.0);
+    this.defaultShoulderY = isHeroLike ? 0.398 : 0.452;
+    this._shoulderLocalR.set(-this.shoulderX, this.defaultShoulderY, 0.0);
+    this._shoulderLocalL.set(this.shoulderX, this.defaultShoulderY, 0.0);
 
     this.root.add(this.bodyGroup);
     this.bodyGroup.scale.setScalar(this.scale);
@@ -1061,6 +1078,11 @@ export class CharacterRig {
     this.lArmRig = createSeamlessLimbSkinnedMesh(armSpec, upperArmMat, foreArmMat);
     this.rLegRig = createSeamlessLimbSkinnedMesh(legSpec, palette.pants, lowerLegMat);
     this.lLegRig = createSeamlessLimbSkinnedMesh(legSpec, palette.pants, lowerLegMat);
+    this.limbUpperMat = upperArmMat as THREE.MeshStandardMaterial;
+    this.limbForeMat = foreArmMat as THREE.MeshStandardMaterial;
+    this.limbPantsMat = palette.pants as THREE.MeshStandardMaterial;
+    this.limbBootMat = lowerLegMat as THREE.MeshStandardMaterial;
+    this.limbSkinMat = palette.skin as THREE.MeshStandardMaterial;
     this.bodyGroup.add(this.rArmRig.mesh, this.lArmRig.mesh, this.rLegRig.mesh, this.lLegRig.mesh);
 
     // Mount Gold-Trimmed Xianxia Arm Bracer Cuffs & Knee-High Martial Boot Guards directly to elbow/knee bones!
@@ -1126,40 +1148,25 @@ export class CharacterRig {
     this.weaponMesh = this.buildWeapon(archetype, palette, assets);
     this.weaponHandMount.add(this.weaponMesh);
     this.setWeaponDrawn(true);
+
+    // Snapshot default procedural sub-trees so bespoke hero/NPC prototypes (赵灵儿/林月如/玄影/酒剑仙) swap cleanly without duplicating Li Xiaoyao!
+    this.defaultHeadChildren = [...this.head.children];
+    this.defaultTorsoChildren = this.torso.children.filter((c) => c !== this.head && c !== this.weaponBackMount);
+    this.defaultPelvisChildren = this.pelvis.children.filter((c) => c !== this.torso);
+
     this.applyPose('combatIdle', 0, 0, 0.016);
 
-    // Unified Li-Xiaoyao-grade 37K-triangle sculpted 3D GLB pipeline for EVERY character, NPC, enemy & Boss!
-    const initialBodyBuild: GlbBodyBuild =
-      archetype === 'boss'
-        ? 'sovereign_boss'
-        : archetype === 'elite'
-          ? 'heavy_general'
-          : archetype === 'bladesman'
-            ? 'armored_vanguard'
-            : archetype === 'caster'
-              ? 'elder_master'
-              : 'hero_male';
-    const initialGlbSkinId = archetype === 'xiaoyao' ? 'skin_xiaoyao' : archetype;
-    const glbWorldScale =
-      archetype === 'boss'
-        ? 1.48
-        : archetype === 'elite'
-          ? 1.22
-          : archetype === 'bladesman'
-            ? 1.08
-            : archetype === 'caster'
-              ? 1.06
-              : archetype === 'ally'
-                ? 1.01
-                : 1.0;
-
-    this.heroGlbRig = new HeroGlbRig(
-      () => this.onHeroGlbReady(),
-      undefined,
-      initialBodyBuild,
-      initialGlbSkinId,
-    );
-    this.heroGlbRig.setBaseRootScale(glbWorldScale / this.scale);
+    // ONLY Li Xiaoyao ('xiaoyao') loads public/models/lixiaoyao.glb (his unique face & outfit).
+    // Every other hero, NPC, enemy & Boss renders its OWN genuinely distinct sculpted PBR 3D prototype!
+    if (archetype === 'xiaoyao') {
+      this.heroGlbRig = new HeroGlbRig(
+        () => this.onHeroGlbReady(),
+        undefined,
+        'hero_male',
+        'skin_xiaoyao',
+      );
+      this.heroGlbRig.setBaseRootScale(1.0 / this.scale);
+    }
   }
 
   private buildGlbSignatureAccessories(glb: HeroGlbRig, backBridge: THREE.Group): void {
@@ -1531,45 +1538,183 @@ export class CharacterRig {
       glb.setOpacity(this.currentOpacity);
     }
     const lp = this.lastPoseArgs;
-    glb.applyGlbPose(lp?.pose ?? 'idle', lp?.t ?? 0, lp?.elapsed ?? 0, 0, lp?.moveSpeed ?? 0);
+    if (this.activeDistinctHeroId) {
+      // Keep bespoke non-Xiaoyao prototype visible if user switched hero before GLB finished loading
+      glb.root.visible = false;
+      this.setDistinctHeroPrototype(this.activeDistinctHeroId);
+    } else {
+      glb.applyGlbPose(lp?.pose ?? 'idle', lp?.t ?? 0, lp?.elapsed ?? 0, 0, lp?.moveSpeed ?? 0);
+    }
     this.bodyGroup.updateMatrixWorld(true);
   }
 
+  private setDistinctHeroPrototype(heroId: DistinctHeroId | null): void {
+    // Hide any previously active bespoke hero prototype
+    for (const proto of Object.values(this.distinctPrototypes)) {
+      if (!proto) continue;
+      proto.headGroup.visible = false;
+      proto.torsoGroup.visible = false;
+      proto.pelvisGroup.visible = false;
+      proto.weaponGroup.visible = false;
+      if (proto.rSleeveGroup) proto.rSleeveGroup.visible = false;
+      if (proto.lSleeveGroup) proto.lSleeveGroup.visible = false;
+    }
+
+    this.activeDistinctHeroId = heroId;
+    this.activeDistinctWeapon = null;
+
+    if (!heroId) {
+      // Restore Li Xiaoyao GLB (if ready) or default archetype procedural body
+      this._shoulderLocalR.set(-this.shoulderX, this.defaultShoulderY, 0.0);
+      this._shoulderLocalL.set(this.shoulderX, this.defaultShoulderY, 0.0);
+      const useGlb = Boolean(this.heroGlbRig && this.heroGlbRig.isReady());
+      if (this.heroGlbRig) this.heroGlbRig.root.visible = useGlb;
+      const showProc = !useGlb;
+      this.pelvis.visible = showProc;
+      this.rArmRig.mesh.visible = showProc;
+      this.lArmRig.mesh.visible = showProc;
+      this.rLegRig.mesh.visible = showProc;
+      this.lLegRig.mesh.visible = showProc;
+      this.rHandGroup.visible = showProc;
+      this.lHandGroup.visible = showProc;
+      this.rFootMesh.visible = showProc;
+      this.lFootMesh.visible = showProc;
+      for (const c of this.defaultHeadChildren) c.visible = true;
+      for (const c of this.defaultTorsoChildren) c.visible = true;
+      for (const c of this.defaultPelvisChildren) c.visible = true;
+      this.bodyGroup.scale.setScalar(this.scale);
+      this.weaponMesh.visible = true;
+      this.attachHeroWeaponToActiveMount();
+      return;
+    }
+
+    // Lazily build & mount this character's genuinely distinct sculpted PBR prototype (face, hair, outfit, sleeves & weapon!)
+    let proto = this.distinctPrototypes[heroId];
+    if (!proto) {
+      proto = buildDistinctHeroPrototype(heroId);
+      this.head.add(proto.headGroup);
+      this.torso.add(proto.torsoGroup);
+      this.pelvis.add(proto.pelvisGroup);
+      this.weaponHandMount.add(proto.weaponGroup);
+      if (proto.rSleeveGroup) this.rArmRig.midBone.add(proto.rSleeveGroup);
+      if (proto.lSleeveGroup) this.lArmRig.midBone.add(proto.lSleeveGroup);
+      this.distinctPrototypes[heroId] = proto;
+    }
+
+    if (this.heroGlbRig) this.heroGlbRig.root.visible = false;
+    this.pelvis.visible = true;
+    this.rArmRig.mesh.visible = true;
+    this.lArmRig.mesh.visible = true;
+    this.rLegRig.mesh.visible = true;
+    this.lLegRig.mesh.visible = true;
+    this.rHandGroup.visible = true;
+    this.lHandGroup.visible = true;
+    this.rFootMesh.visible = true;
+    this.lFootMesh.visible = true;
+
+    for (const c of this.defaultHeadChildren) c.visible = false;
+    for (const c of this.defaultTorsoChildren) c.visible = false;
+    for (const c of this.defaultPelvisChildren) c.visible = false;
+
+    proto.headGroup.visible = true;
+    proto.torsoGroup.visible = true;
+    proto.pelvisGroup.visible = true;
+    proto.weaponGroup.visible = true;
+    if (proto.rSleeveGroup) proto.rSleeveGroup.visible = true;
+    if (proto.lSleeveGroup) proto.lSleeveGroup.visible = true;
+    this.activeDistinctWeapon = proto.weaponGroup;
+    this.weaponMesh.visible = false;
+
+    // Tint articulated arms, legs, boots & hands with restrained PBR shading matching the bespoke prototype
+    const pal = proto.bodyPalette;
+    const tintLimb = (mat: THREE.MeshStandardMaterial | undefined, hex: string, emisScale = 0.05) => {
+      if (!mat) return;
+      mat.color.set(hex);
+      mat.emissive.set(hex);
+      mat.emissiveIntensity = emisScale;
+    };
+    tintLimb(this.limbUpperMat, pal.upperArmHex, 0.05);
+    tintLimb(this.limbForeMat, pal.foreArmHex, 0.05);
+    tintLimb(this.limbPantsMat, pal.pantsHex, 0.04);
+    tintLimb(this.limbBootMat, pal.bootHex, 0.05);
+    tintLimb(this.limbSkinMat, pal.skinHex, 0.10);
+
+    // Feminine heroines (赵灵儿 / 林月如) tuck shoulder sockets cleanly inside the slender female bodice & cloud-shoulder mantle!
+    if (pal.femaleScale) {
+      this._shoulderLocalR.set(-0.156, 0.382, 0.0);
+      this._shoulderLocalL.set(0.156, 0.382, 0.0);
+      this.bodyGroup.scale.set(this.scale * 0.90, this.scale * 0.94, this.scale * 0.90);
+    } else {
+      this._shoulderLocalR.set(-this.shoulderX, this.defaultShoulderY, 0.0);
+      this._shoulderLocalL.set(this.shoulderX, this.defaultShoulderY, 0.0);
+      this.bodyGroup.scale.setScalar(this.scale);
+    }
+
+    this.attachHeroWeaponToActiveMount();
+    const lp = this.lastPoseArgs;
+    if (lp) {
+      this.applyPose(lp.pose, lp.t, lp.elapsed, 0, lp.moveSpeed);
+    }
+  }
+
   private attachHeroWeaponToActiveMount(): void {
+    const activeWeapon = this.activeDistinctWeapon ?? this.weaponMesh;
     const glb = this.heroGlbRig;
-    if (glb && glb.isReady()) {
+    if (glb && glb.isReady() && !this.activeDistinctHeroId) {
       if (this.weaponDrawn) {
-        glb.rightHandSocket.add(this.weaponMesh);
-        this.weaponMesh.position.set(0, 0, 0);
-        this.weaponMesh.rotation.set(0, 0, 0);
+        glb.rightHandSocket.add(activeWeapon);
+        activeWeapon.position.set(0, 0, 0);
+        activeWeapon.rotation.set(0, 0, 0);
       } else {
-        this.weaponBackMount.add(this.weaponMesh);
-        this.weaponMesh.position.set(0, -0.05, 0.02);
-        this.weaponMesh.rotation.set(0, 0, 0);
+        this.weaponBackMount.add(activeWeapon);
+        activeWeapon.position.set(0, -0.05, 0.02);
+        activeWeapon.rotation.set(0, 0, 0);
       }
       return;
     }
     if (this.weaponDrawn) {
-      this.weaponHandMount.add(this.weaponMesh);
-      this.weaponMesh.position.set(0, 0, 0);
-      this.weaponMesh.rotation.set(0, 0, 0);
+      this.weaponHandMount.add(activeWeapon);
+      activeWeapon.position.set(0, 0, 0);
+      activeWeapon.rotation.set(0, 0, 0);
     } else {
-      this.weaponBackMount.add(this.weaponMesh);
-      this.weaponMesh.position.set(0, -0.05, 0.02);
-      this.weaponMesh.rotation.set(0, 0, 0);
+      this.weaponBackMount.add(activeWeapon);
+      activeWeapon.position.set(0, -0.05, 0.02);
+      activeWeapon.rotation.set(0, 0, 0);
     }
   }
 
   getGlbStats(): HeroGlbStats {
-    if (this.heroGlbRig) {
-      return this.heroGlbRig.getStats();
+    if (this.heroGlbRig && !this.activeDistinctHeroId) {
+      return {
+        ...this.heroGlbRig.getStats(),
+        prototypeId: `glb_xiaoyao:${this.activeHeroSkinId}`,
+      };
     }
+    let triangles = 0;
+    this.bodyGroup.traverseVisible((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const g = obj.geometry;
+      if (!g) return;
+      const idx = g.getIndex();
+      if (idx) triangles += Math.floor(idx.count / 3);
+      else {
+        const pos = g.getAttribute('position');
+        if (pos) triangles += Math.floor(pos.count / 3);
+      }
+    });
+    const prototypeId = this.activeDistinctHeroId
+      ? `sculpt_${this.activeDistinctHeroId}`
+      : this.archetype === 'boss' && this.activeBossVariant
+        ? `sculpt_boss_${this.activeBossVariant}`
+        : `sculpt_${this.archetype}`;
     return {
-      loaded: false,
+      loaded: true,
       failed: false,
-      triangles: 0,
-      skinned: false,
-      boneCount: 0,
+      triangles,
+      skinned: true,
+      boneCount: 14,
+      skinId: this.activeDistinctHeroId ?? this.activeHeroSkinId,
+      prototypeId,
     };
   }
 
@@ -1621,43 +1766,49 @@ export class CharacterRig {
     assets: ReturnType<typeof getSharedAssets>,
   ) {
     const bronze = new THREE.MeshStandardMaterial({
-      color: '#cfa85a',
-      emissive: new THREE.Color('#382608'),
-      emissiveIntensity: 0.10,
-      roughness: 0.28,
-      metalness: 0.88,
+      color: '#f2ca70',
+      emissive: new THREE.Color('#6a4814'),
+      emissiveIntensity: 0.24,
+      roughness: 0.24,
+      metalness: 0.86,
     });
     const leather = new THREE.MeshStandardMaterial({
       map: assets.leatherPbr.map,
       bumpMap: assets.leatherPbr.bumpMap,
-      bumpScale: 0.025,
+      bumpScale: 0.024,
       roughnessMap: assets.leatherPbr.roughnessMap,
-      color: '#2b221f',
-      roughness: 0.68,
-      metalness: 0.12,
+      color: '#6e564c',
+      emissive: new THREE.Color('#281e1a'),
+      emissiveIntensity: 0.16,
+      roughness: 0.56,
+      metalness: 0.14,
     });
 
-    // Clean, smooth Donghua Silk Brocade (tints vividly across all 5 Hero Skins — ZERO dark muddy photo noise!)
+    // Clean, luminous Donghua Silk Brocade (Honor-of-Kings sunlit finish!)
     const donghuaBrocade = new THREE.MeshPhysicalMaterial({
       map: assets.donghuaSilkBrocade.map,
       bumpMap: assets.donghuaSilkBrocade.bumpMap,
-      bumpScale: 0.010,
-      color: new THREE.Color('#2c5476'),
-      roughness: 0.64,
+      bumpScale: 0.012,
+      color: new THREE.Color('#4a86b4'),
+      emissive: new THREE.Color('#18364e'),
+      emissiveIntensity: 0.18,
+      roughness: 0.52,
       metalness: 0.08,
-      sheen: 0.50,
-      sheenColor: new THREE.Color('#74b4d8'),
-      sheenRoughness: 0.54,
+      sheen: 0.58,
+      sheenColor: new THREE.Color('#9cd8f8'),
+      sheenRoughness: 0.48,
       side: THREE.DoubleSide,
     });
 
     const shanwenArmor = new THREE.MeshStandardMaterial({
       map: assets.shanwenTex,
       normalMap: assets.shanwenNrm,
-      normalScale: new THREE.Vector2(1.15, 1.15),
-      roughness: 0.40,
-      metalness: 0.78,
-      color: new THREE.Color('#c2bec6'),
+      normalScale: new THREE.Vector2(1.25, 1.25),
+      roughness: 0.34,
+      metalness: 0.72,
+      color: new THREE.Color('#dcd6e4'),
+      emissive: new THREE.Color('#342838'),
+      emissiveIntensity: 0.22,
       side: THREE.DoubleSide,
     });
 
@@ -1833,34 +1984,40 @@ export class CharacterRig {
     const ironArmor = new THREE.MeshStandardMaterial({
       map: assets.ironArmorTex,
       normalMap: assets.ironArmorNrm,
-      normalScale: new THREE.Vector2(1.2, 1.2),
-      roughness: 0.38,
-      metalness: 0.74,
-      color: new THREE.Color('#c8ced6'),
+      normalScale: new THREE.Vector2(1.3, 1.3),
+      roughness: 0.34,
+      metalness: 0.66,
+      color: new THREE.Color('#b6c4d8'),
+      emissive: new THREE.Color('#283444'),
+      emissiveIntensity: 0.22,
       side: THREE.DoubleSide,
     });
 
     if (archetype === 'ally') {
       const silverBrocade = donghuaBrocade.clone();
-      silverBrocade.color.set('#46768c');
-      silverBrocade.sheenColor.set('#88d2dc');
-      applySilhouetteRim(silverBrocade, '#62dbb8', 0.26, 2.9);
+      silverBrocade.color.set('#5ca4ba');
+      silverBrocade.emissive.set('#1a4452');
+      silverBrocade.emissiveIntensity = 0.20;
+      silverBrocade.sheenColor.set('#aef0f8');
+      applySilhouetteRim(silverBrocade, '#74f0ce', 0.30, 2.8);
       const allyPrimary = applySilhouetteRim(
         new THREE.MeshPhysicalMaterial({
           map: assets.donghuaSilkInner.map,
           bumpMap: assets.donghuaSilkInner.bumpMap,
           bumpScale: 0.010,
-          color: '#2d3f54',
-          roughness: 0.74,
+          color: '#e8f4f6',
+          emissive: new THREE.Color('#324852'),
+          emissiveIntensity: 0.16,
+          roughness: 0.54,
           metalness: 0.04,
-          sheen: 0.34,
-          sheenColor: new THREE.Color('#80b4c8'),
-          sheenRoughness: 0.66,
+          sheen: 0.42,
+          sheenColor: new THREE.Color('#b8eef2'),
+          sheenRoughness: 0.56,
           side: THREE.DoubleSide,
         }),
-        '#62dbb8',
-        0.22,
-        3.0,
+        '#74f0ce',
+        0.24,
+        2.9,
       );
       return {
         primary: allyPrimary,
@@ -1868,50 +2025,56 @@ export class CharacterRig {
         robeOuter: silverBrocade,
         robeInner: new THREE.MeshPhysicalMaterial({
           map: assets.donghuaSilkInner.map,
-          color: '#cedce4',
-          roughness: 0.76,
+          color: '#e4f0f4',
+          emissive: new THREE.Color('#2c3e48'),
+          emissiveIntensity: 0.14,
+          roughness: 0.60,
           side: THREE.DoubleSide,
         }),
         armor: leather,
         accent: new THREE.MeshPhysicalMaterial({
-          color: '#1e6e66',
-          roughness: 0.62,
-          metalness: 0.04,
-          sheen: 0.44,
-          sheenColor: new THREE.Color('#5cc4b6'),
+          color: '#2ca898',
+          emissive: new THREE.Color('#124a44'),
+          emissiveIntensity: 0.20,
+          roughness: 0.50,
+          metalness: 0.06,
+          sheen: 0.52,
+          sheenColor: new THREE.Color('#7cf0dc'),
           side: THREE.DoubleSide,
         }),
         trim: new THREE.MeshStandardMaterial({
-          color: '#263e54',
-          roughness: 0.52,
-          metalness: 0.16,
+          color: '#3c627e',
+          emissive: new THREE.Color('#162a3a'),
+          emissiveIntensity: 0.16,
+          roughness: 0.46,
+          metalness: 0.18,
           side: THREE.DoubleSide,
         }),
         bronze,
         leather,
         bootMat: heroBootMat,
-        skin: makeAnimeSkinMat('#eec4a8', '#de6a4c', 0.24, {
-          roughness: 0.64,
-          sheen: 0.16,
-          sheenColor: '#ffd2b4',
-          emissive: '#3e1e12',
-          emissiveIntensity: 0.10,
+        skin: makeAnimeSkinMat('#f2ccb2', '#e47454', 0.26, {
+          roughness: 0.58,
+          sheen: 0.18,
+          sheenColor: '#ffdcc2',
+          emissive: '#4c281c',
+          emissiveIntensity: 0.16,
         }),
-        faceMat: makeAnimeFaceMat(assets.allyFaceTex, '#de6a4c', 0.24, {
-          roughness: 0.64,
-          sheen: 0.16,
-          sheenColor: '#ffd2b4',
-          emissive: '#3e1e12',
-          emissiveIntensity: 0.10,
+        faceMat: makeAnimeFaceMat(assets.allyFaceTex, '#e47454', 0.26, {
+          roughness: 0.58,
+          sheen: 0.18,
+          sheenColor: '#ffdcc2',
+          emissive: '#4c281c',
+          emissiveIntensity: 0.16,
         }),
-        hair: makeAnimeHairMat('#171c28', '#52688a', 0.34),
-        hairBase: makeAnimeHairBaseMat('#131722', '#445878', 0.38),
-        pants: new THREE.MeshStandardMaterial({ color: '#263650', roughness: 0.72 }),
+        hair: makeAnimeHairMat('#1c2436', '#6c8ab4', 0.34),
+        hairBase: makeAnimeHairBaseMat('#171e2e', '#58749c', 0.38),
+        pants: new THREE.MeshStandardMaterial({ color: '#385272', emissive: new THREE.Color('#122032'), emissiveIntensity: 0.16, roughness: 0.62 }),
         weaponGlow: new THREE.MeshStandardMaterial({
           map: assets.steelPbr.map,
-          color: '#cce0dc',
-          emissive: new THREE.Color('#207868'),
-          emissiveIntensity: 0.32,
+          color: '#d8f0ec',
+          emissive: new THREE.Color('#289482'),
+          emissiveIntensity: 0.36,
           roughness: 0.2,
           metalness: 0.92,
         }),
@@ -1919,181 +2082,190 @@ export class CharacterRig {
     }
 
     if (archetype === 'bladesman') {
-      applySilhouetteRim(ironArmor, '#d95236', 0.42, 2.7);
+      applySilhouetteRim(ironArmor, '#f0784e', 0.44, 2.7);
       const bladesmanAccent = applySilhouetteRim(
         new THREE.MeshPhysicalMaterial({
-          color: '#6e1e18',
-          roughness: 0.72,
-          sheen: 0.36,
-          sheenColor: new THREE.Color('#a44236'),
+          color: '#c23a2c',
+          emissive: new THREE.Color('#561610'),
+          emissiveIntensity: 0.22,
+          roughness: 0.54,
+          sheen: 0.46,
+          sheenColor: new THREE.Color('#f47c64'),
           side: THREE.DoubleSide,
         }),
-        '#e25b3c',
+        '#f47a52',
         0.34,
         2.7,
       );
       return {
         primary: ironArmor,
-        secondary: new THREE.MeshStandardMaterial({ color: '#381c1d', roughness: 0.78, metalness: 0.14 }),
+        secondary: new THREE.MeshStandardMaterial({ color: '#783c34', emissive: new THREE.Color('#2c1210'), emissiveIntensity: 0.18, roughness: 0.58, metalness: 0.20 }),
         robeOuter: ironArmor,
-        robeInner: new THREE.MeshStandardMaterial({ color: '#2d1617', roughness: 0.84, side: THREE.DoubleSide }),
+        robeInner: new THREE.MeshStandardMaterial({ color: '#64322e', emissive: new THREE.Color('#241010'), emissiveIntensity: 0.16, roughness: 0.66, side: THREE.DoubleSide }),
         armor: ironArmor,
         accent: bladesmanAccent,
-        trim: new THREE.MeshStandardMaterial({ color: '#45201a', roughness: 0.72 }),
+        trim: new THREE.MeshStandardMaterial({ color: '#8a3e30', emissive: new THREE.Color('#36140e'), emissiveIntensity: 0.18, roughness: 0.52 }),
         bronze,
         leather,
         bootMat: leather,
-        skin: makeAnimeSkinMat('#d4a484', '#c8603a', 0.22, { emissive: '#2c160e', emissiveIntensity: 0.10 }),
-        faceMat: makeAnimeFaceMat(assets.vanguardFaceTex, '#c8603a', 0.22, { emissive: '#2c160e', emissiveIntensity: 0.10 }),
-        hair: makeAnimeHairMat('#1c1616', '#56423c', 0.38),
-        hairBase: makeAnimeHairBaseMat('#171212', '#463632', 0.42),
-        pants: new THREE.MeshStandardMaterial({ color: '#272224', roughness: 0.84 }),
+        skin: makeAnimeSkinMat('#e4b898', '#d46c44', 0.24, { emissive: '#422216', emissiveIntensity: 0.16 }),
+        faceMat: makeAnimeFaceMat(assets.vanguardFaceTex, '#d46c44', 0.24, { emissive: '#422216', emissiveIntensity: 0.16 }),
+        hair: makeAnimeHairMat('#261e1e', '#765a52', 0.36),
+        hairBase: makeAnimeHairBaseMat('#1f1818', '#624a44', 0.40),
+        pants: new THREE.MeshStandardMaterial({ color: '#46424c', emissive: new THREE.Color('#18161e'), emissiveIntensity: 0.16, roughness: 0.66 }),
         weaponGlow: new THREE.MeshStandardMaterial({
           map: assets.steelPbr.map,
-          color: '#e0a888',
-          emissive: new THREE.Color('#a83218'),
-          emissiveIntensity: 0.44,
-          roughness: 0.26,
-          metalness: 0.9,
+          color: '#f0b896',
+          emissive: new THREE.Color('#c84422'),
+          emissiveIntensity: 0.48,
+          roughness: 0.24,
+          metalness: 0.88,
         }),
       };
     }
 
     if (archetype === 'elite') {
-      const eliteArmor = ironArmor.clone();
-      eliteArmor.color.set('#ad4e54');
-      eliteArmor.emissive.set('#2a080c');
-      eliteArmor.emissiveIntensity = 0.22;
-      eliteArmor.roughness = 0.32;
-      eliteArmor.metalness = 0.74;
-      applySilhouetteRim(eliteArmor, '#ff4838', 0.66, 2.5);
+      const eliteArmor = shanwenArmor.clone();
+      eliteArmor.color.set('#df686c');
+      eliteArmor.emissive.set('#4c141c');
+      eliteArmor.emissiveIntensity = 0.26;
+      eliteArmor.roughness = 0.30;
+      eliteArmor.metalness = 0.68;
+      applySilhouetteRim(eliteArmor, '#ff6852', 0.56, 2.5);
       const eliteAccent = applySilhouetteRim(
         new THREE.MeshPhysicalMaterial({
-          color: '#6b1820',
-          roughness: 0.74,
-          sheen: 0.38,
-          sheenColor: new THREE.Color('#c4424c'),
+          color: '#c42c38',
+          emissive: new THREE.Color('#541018'),
+          emissiveIntensity: 0.24,
+          roughness: 0.54,
+          sheen: 0.48,
+          sheenColor: new THREE.Color('#ff7c84'),
           side: THREE.DoubleSide,
         }),
-        '#ff5a42',
-        0.52,
+        '#ff7056',
+        0.46,
         2.5,
       );
       return {
         primary: eliteArmor,
-        secondary: new THREE.MeshStandardMaterial({ color: '#44151b', roughness: 0.76, metalness: 0.2 }),
+        secondary: new THREE.MeshStandardMaterial({ color: '#862c38', emissive: new THREE.Color('#340e14'), emissiveIntensity: 0.20, roughness: 0.56, metalness: 0.24 }),
         robeOuter: eliteArmor,
-        robeInner: new THREE.MeshStandardMaterial({ color: '#331116', roughness: 0.84, side: THREE.DoubleSide }),
+        robeInner: new THREE.MeshStandardMaterial({ color: '#68242e', emissive: new THREE.Color('#280c12'), emissiveIntensity: 0.18, roughness: 0.64, side: THREE.DoubleSide }),
         armor: eliteArmor,
         accent: eliteAccent,
-        trim: new THREE.MeshStandardMaterial({ color: '#782626', roughness: 0.64, metalness: 0.28 }),
+        trim: new THREE.MeshStandardMaterial({ color: '#b4423e', emissive: new THREE.Color('#421614'), emissiveIntensity: 0.20, roughness: 0.48, metalness: 0.32 }),
         bronze,
         leather,
         bootMat: eliteArmor,
-        skin: makeAnimeSkinMat('#c6aaa0', '#b84836', 0.22, { emissive: '#281212', emissiveIntensity: 0.11 }),
-        faceMat: makeAnimeFaceMat(assets.eliteFaceTex, '#b84836', 0.22, { emissive: '#281212', emissiveIntensity: 0.11 }),
-        hair: makeAnimeHairMat('#1e1519', '#783644', 0.36),
-        hairBase: makeAnimeHairBaseMat('#171014', '#602a36', 0.40),
-        pants: new THREE.MeshStandardMaterial({ color: '#261d24', roughness: 0.84 }),
+        skin: makeAnimeSkinMat('#dfbfb4', '#c85846', 0.24, { emissive: '#3e1e1c', emissiveIntensity: 0.16 }),
+        faceMat: makeAnimeFaceMat(assets.eliteFaceTex, '#c85846', 0.24, { emissive: '#3e1e1c', emissiveIntensity: 0.16 }),
+        hair: makeAnimeHairMat('#2c1e26', '#9e4c5e', 0.34),
+        hairBase: makeAnimeHairBaseMat('#241820', '#823c4c', 0.38),
+        pants: new THREE.MeshStandardMaterial({ color: '#463844', emissive: new THREE.Color('#1c141c'), emissiveIntensity: 0.18, roughness: 0.64 }),
         weaponGlow: new THREE.MeshStandardMaterial({
           map: assets.steelPbr.map,
-          color: '#eab0a4',
-          emissive: new THREE.Color('#c2242e'),
-          emissiveIntensity: 0.68,
-          roughness: 0.24,
-          metalness: 0.9,
+          color: '#f6c2b4',
+          emissive: new THREE.Color('#dc343c'),
+          emissiveIntensity: 0.64,
+          roughness: 0.22,
+          metalness: 0.88,
         }),
       };
     }
 
     if (archetype === 'caster') {
       const casterBrocade = donghuaBrocade.clone();
-      casterBrocade.color.set('#4c4466');
-      casterBrocade.emissive.set('#1a0e32');
-      casterBrocade.emissiveIntensity = 0.16;
-      applySilhouetteRim(casterBrocade, '#9c60ff', 0.56, 2.5);
+      casterBrocade.color.set('#7a68bc');
+      casterBrocade.emissive.set('#2c1c58');
+      casterBrocade.emissiveIntensity = 0.24;
+      casterBrocade.sheenColor.set('#ccb4ff');
+      applySilhouetteRim(casterBrocade, '#b480ff', 0.48, 2.5);
       const casterAccent = applySilhouetteRim(
         new THREE.MeshPhysicalMaterial({
-          color: '#463760',
-          roughness: 0.72,
-          sheen: 0.38,
-          sheenColor: new THREE.Color('#9c7cd8'),
+          color: '#6e52aa',
+          emissive: new THREE.Color('#2c1a52'),
+          emissiveIntensity: 0.22,
+          roughness: 0.54,
+          sheen: 0.48,
+          sheenColor: new THREE.Color('#c8a8ff'),
           side: THREE.DoubleSide,
         }),
-        '#b078ff',
-        0.46,
+        '#c292ff',
+        0.42,
         2.5,
       );
       return {
         primary: casterBrocade,
-        secondary: new THREE.MeshStandardMaterial({ color: '#332c48', roughness: 0.74, side: THREE.DoubleSide }),
+        secondary: new THREE.MeshStandardMaterial({ color: '#58488c', emissive: new THREE.Color('#20183c'), emissiveIntensity: 0.20, roughness: 0.58, side: THREE.DoubleSide }),
         robeOuter: casterBrocade,
-        robeInner: new THREE.MeshStandardMaterial({ color: '#28223a', roughness: 0.82, side: THREE.DoubleSide }),
+        robeInner: new THREE.MeshStandardMaterial({ color: '#dcd8f0', emissive: new THREE.Color('#342c50'), emissiveIntensity: 0.16, roughness: 0.62, side: THREE.DoubleSide }),
         armor: casterBrocade,
         accent: casterAccent,
-        trim: new THREE.MeshStandardMaterial({ color: '#564872', roughness: 0.68, side: THREE.DoubleSide }),
+        trim: new THREE.MeshStandardMaterial({ color: '#8670c0', emissive: new THREE.Color('#2c2050'), emissiveIntensity: 0.20, roughness: 0.52, side: THREE.DoubleSide }),
         bronze,
         leather,
         bootMat: heroBootMat,
-        skin: makeAnimeSkinMat('#e2c5ae', '#c8765c', 0.20, { emissive: '#2c1c18', emissiveIntensity: 0.10 }),
-        faceMat: makeAnimeFaceMat(assets.elderFaceTex, '#c8765c', 0.20, { emissive: '#2c1c18', emissiveIntensity: 0.10 }),
-        hair: makeAnimeHairMat('#cfd4de', '#ffffff', 0.36),
-        hairBase: makeAnimeHairBaseMat('#b8beca', '#e6ecfa', 0.40),
-        pants: new THREE.MeshStandardMaterial({ color: '#242238', roughness: 0.84 }),
+        skin: makeAnimeSkinMat('#ecd2bc', '#d4866c', 0.22, { emissive: '#422c24', emissiveIntensity: 0.16 }),
+        faceMat: makeAnimeFaceMat(assets.elderFaceTex, '#d4866c', 0.22, { emissive: '#422c24', emissiveIntensity: 0.16 }),
+        hair: makeAnimeHairMat('#e2e6f2', '#ffffff', 0.34),
+        hairBase: makeAnimeHairBaseMat('#cdd4e4', '#eef2ff', 0.38),
+        pants: new THREE.MeshStandardMaterial({ color: '#423c66', emissive: new THREE.Color('#1a1632'), emissiveIntensity: 0.18, roughness: 0.66 }),
         weaponGlow: new THREE.MeshStandardMaterial({
-          color: '#c8a8ff',
-          emissive: new THREE.Color('#7838e8'),
-          emissiveIntensity: 0.92,
-          roughness: 0.26,
+          color: '#d8beff',
+          emissive: new THREE.Color('#8e4cf6'),
+          emissiveIntensity: 0.85,
+          roughness: 0.24,
           metalness: 0.5,
         }),
       };
     }
 
-    // Boss: Stylized 3D Donghua Demon Sovereign in heavy Tang/Ming Shanwen Armor (山文甲)
+    // Boss: Stylized 3D Donghua Demon Sovereign in luminous Tang/Ming Shanwen Armor (山文甲)
     const bossArmor = shanwenArmor.clone();
-    bossArmor.color.set('#cfc6cf');
-    bossArmor.emissive.set('#220a10');
-    bossArmor.emissiveIntensity = 0.18;
-    applySilhouetteRim(bossArmor, '#ff2c46', 0.62, 2.4, this.bossRimHandles);
+    bossArmor.color.set('#e2d8e8');
+    bossArmor.emissive.set('#3c1824');
+    bossArmor.emissiveIntensity = 0.26;
+    applySilhouetteRim(bossArmor, '#ff5068', 0.52, 2.4, this.bossRimHandles);
     const bossAccent = applySilhouetteRim(
       new THREE.MeshPhysicalMaterial({
-        color: '#5a161e',
-        roughness: 0.78,
-        metalness: 0.04,
-        sheen: 0.40,
-        sheenColor: new THREE.Color('#a6323e'),
-        sheenRoughness: 0.70,
+        color: '#a82838',
+        emissive: new THREE.Color('#480e18'),
+        emissiveIntensity: 0.24,
+        roughness: 0.56,
+        metalness: 0.08,
+        sheen: 0.48,
+        sheenColor: new THREE.Color('#f06878'),
+        sheenRoughness: 0.56,
         side: THREE.DoubleSide,
       }),
-      '#ff3848',
-      0.54,
+      '#ff5868',
+      0.46,
       2.4,
       this.bossRimHandles,
     );
 
     return {
       primary: bossArmor,
-      secondary: new THREE.MeshStandardMaterial({ color: '#4a1820', roughness: 0.74, metalness: 0.22 }),
+      secondary: new THREE.MeshStandardMaterial({ color: '#7a2c3c', emissive: new THREE.Color('#300e18'), emissiveIntensity: 0.20, roughness: 0.56, metalness: 0.24 }),
       robeOuter: bossArmor,
-      robeInner: new THREE.MeshStandardMaterial({ color: '#3c131b', roughness: 0.82, side: THREE.DoubleSide }),
+      robeInner: new THREE.MeshStandardMaterial({ color: '#642432', emissive: new THREE.Color('#280c14'), emissiveIntensity: 0.18, roughness: 0.64, side: THREE.DoubleSide }),
       armor: bossArmor,
       accent: bossAccent,
-      trim: new THREE.MeshStandardMaterial({ color: '#78222a', roughness: 0.64, metalness: 0.32 }),
+      trim: new THREE.MeshStandardMaterial({ color: '#b43e4c', emissive: new THREE.Color('#42141c'), emissiveIntensity: 0.22, roughness: 0.50, metalness: 0.34 }),
       bronze,
       leather,
       bootMat: bossArmor,
-      skin: makeAnimeSkinMat('#c2b4c0', '#a8444e', 0.22, { emissive: '#261420', emissiveIntensity: 0.10 }),
-      faceMat: makeAnimeFaceMat(assets.bossFaceTex, '#a8444e', 0.22, { emissive: '#261420', emissiveIntensity: 0.10 }),
-      hair: makeAnimeHairMat('#aeb2c2', '#eef2ff', 0.34),
-      hairBase: makeAnimeHairBaseMat('#8d92a4', '#d8def0', 0.38),
-      pants: new THREE.MeshStandardMaterial({ color: '#262130', roughness: 0.78 }),
+      skin: makeAnimeSkinMat('#daccd8', '#b85662', 0.24, { emissive: '#3a2232', emissiveIntensity: 0.16 }),
+      faceMat: makeAnimeFaceMat(assets.bossFaceTex, '#b85662', 0.24, { emissive: '#3a2232', emissiveIntensity: 0.16 }),
+      hair: makeAnimeHairMat('#d4d8e8', '#ffffff', 0.32),
+      hairBase: makeAnimeHairBaseMat('#b8bed2', '#eef2ff', 0.36),
+      pants: new THREE.MeshStandardMaterial({ color: '#423a54', emissive: new THREE.Color('#1c1628'), emissiveIntensity: 0.18, roughness: 0.62 }),
       weaponGlow: new THREE.MeshStandardMaterial({
         map: assets.steelPbr.map,
-        color: '#e8a296',
-        emissive: new THREE.Color('#b02230'),
-        emissiveIntensity: 0.68,
-        roughness: 0.24,
+        color: '#f2b8ac',
+        emissive: new THREE.Color('#c8303e'),
+        emissiveIntensity: 0.64,
+        roughness: 0.22,
         metalness: 0.88,
       }),
     };
@@ -3442,14 +3614,18 @@ export class CharacterRig {
         grp.add(spike);
       }
     } else if (variant === 'phantom') {
-      this.bossArmorMat?.color.set('#9696ca');
-      this.bossTrimMat?.color.set('#3c3272');
+      this.bossArmorMat?.color.set('#b4aef2');
+      this.bossTrimMat?.color.set('#5e4cb8');
       this.weaponGlowMat.emissive.set('#9642ff');
       for (const h of this.bossRimHandles) h.uRimColor.value.set('#b264ff');
-      const wingMat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(1.45, 0.65, 2.35),
+      const wingMat = new THREE.MeshStandardMaterial({
+        color: '#9c78f8',
+        emissive: new THREE.Color('#6a34dc'),
+        emissiveIntensity: 0.62,
+        roughness: 0.28,
+        metalness: 0.55,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.76,
       });
       for (let i = 0; i < 6; i++) {
         const side = i < 3 ? -1 : 1;
@@ -3466,12 +3642,16 @@ export class CharacterRig {
         this.bossWingBlades.push(blade);
       }
     } else if (variant === 'inferno') {
-      this.bossArmorMat?.color.set('#84423a');
-      this.bossTrimMat?.color.set('#b8321c');
+      this.bossArmorMat?.color.set('#e48864');
+      this.bossTrimMat?.color.set('#cc3e22');
       this.weaponGlowMat.emissive.set('#ff4e1a');
       for (const h of this.bossRimHandles) h.uRimColor.value.set('#ff6a28');
-      const flameMat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(2.2, 0.65, 0.16),
+      const flameMat = new THREE.MeshStandardMaterial({
+        color: '#ff9648',
+        emissive: new THREE.Color('#e84414'),
+        emissiveIntensity: 0.72,
+        roughness: 0.26,
+        metalness: 0.42,
       });
       const crownRing = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.024, 6, 20), flameMat);
       crownRing.position.set(0, 0.74, -0.14);
@@ -3484,26 +3664,38 @@ export class CharacterRig {
         grp.add(horn);
       }
     } else if (variant === 'astral') {
-      this.bossArmorMat?.color.set('#b6d2f8');
-      this.bossTrimMat?.color.set('#26407a');
-      this.weaponGlowMat.emissive.set('#48f0ff');
-      for (const h of this.bossRimHandles) h.uRimColor.value.set('#58f4ff');
+      this.bossArmorMat?.color.set('#a8ccf8');
+      this.bossTrimMat?.color.set('#385ca8');
+      this.weaponGlowMat.emissive.set('#48d8f0');
+      for (const h of this.bossRimHandles) h.uRimColor.value.set('#58e8ff');
       const wheel = new THREE.Group();
       wheel.position.set(0, 0.44, -0.34);
-      const cyanRingMat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(0.55, 1.95, 2.3),
+      const cyanRingMat = new THREE.MeshStandardMaterial({
+        color: '#6ce4ff',
+        emissive: new THREE.Color('#2898cc'),
+        emissiveIntensity: 0.58,
+        roughness: 0.24,
+        metalness: 0.65,
+        transparent: true,
+        opacity: 0.74,
       });
-      const goldRingMat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(1.9, 1.45, 0.55),
+      const goldRingMat = new THREE.MeshStandardMaterial({
+        color: '#f2ca6e',
+        emissive: new THREE.Color('#a47620'),
+        emissiveIntensity: 0.52,
+        roughness: 0.24,
+        metalness: 0.82,
+        transparent: true,
+        opacity: 0.82,
       });
-      const outer = new THREE.Mesh(new THREE.TorusGeometry(0.74, 0.028, 8, 28), cyanRingMat);
-      const inner = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.022, 6, 22), goldRingMat);
+      const outer = new THREE.Mesh(new THREE.TorusGeometry(0.70, 0.022, 8, 28), cyanRingMat);
+      const inner = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.018, 6, 22), goldRingMat);
       inner.rotation.y = 0.45;
       wheel.add(outer, inner);
       for (let i = 0; i < 4; i++) {
         const side = i < 2 ? -1 : 1;
         const idx = i % 2;
-        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.76 - idx * 0.12, 0.025), cyanRingMat);
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.70 - idx * 0.12, 0.022), cyanRingMat);
         const bx = side * (0.42 + idx * 0.2);
         const by = 0.54 - idx * 0.18;
         blade.position.set(bx, by, -0.26);
@@ -3518,14 +3710,20 @@ export class CharacterRig {
       this.bossWheelMesh = wheel;
     } else {
       // celestial
-      this.bossArmorMat?.color.set('#c4b4dc');
-      this.bossTrimMat?.color.set('#5a265c');
-      this.weaponGlowMat.emissive.set('#ff3868');
-      for (const h of this.bossRimHandles) h.uRimColor.value.set('#ff4e88');
+      this.bossArmorMat?.color.set('#e8dcf2');
+      this.bossTrimMat?.color.set('#8c4692');
+      this.weaponGlowMat.emissive.set('#e84674');
+      for (const h of this.bossRimHandles) h.uRimColor.value.set('#ff6496');
       const wheel = new THREE.Group();
       wheel.position.set(0, 0.42, -0.32);
-      const ringMat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(2.0, 0.42, 0.78),
+      const ringMat = new THREE.MeshStandardMaterial({
+        color: '#f4a8c4',
+        emissive: new THREE.Color('#c83668'),
+        emissiveIntensity: 0.56,
+        roughness: 0.26,
+        metalness: 0.62,
+        transparent: true,
+        opacity: 0.78,
       });
       const outer = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.028, 8, 28), ringMat);
       const inner = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.018, 6, 20), ringMat);
@@ -3592,24 +3790,21 @@ export class CharacterRig {
     this.lastSkinVisual = skin;
     const assets = getSharedAssets();
 
-    // Forward non-destructive PBR albedo + 3D body-build morph & aspect proportions to GLB rig
+    // Route non-Xiaoyao playable heroes & named NPCs to their OWN distinct sculpted 3D prototypes
+    // (unique face, hairstyle, body silhouette, outfit & weapon — NEVER Li Xiaoyao's face/outfit!)
+    const distinctIds: DistinctHeroId[] = ['hero_linger', 'hero_yueru', 'hero_xuanying', 'npc_wine_master'];
+    if (distinctIds.includes(resolvedSkinId as DistinctHeroId)) {
+      this.setDistinctHeroPrototype(resolvedSkinId as DistinctHeroId);
+      return resolvedSkinId;
+    }
+
+    // Li Xiaoyao skins use his sculpted 37,144-tri GLB model
+    if (this.activeDistinctHeroId) {
+      this.setDistinctHeroPrototype(null);
+    }
     if (this.heroGlbRig) {
-      const targetBuild: GlbBodyBuild =
-        resolvedSkinId === 'hero_linger' || resolvedSkinId === 'hero_yueru'
-          ? 'hero_female'
-          : resolvedSkinId === 'npc_wine_master'
-            ? 'elder_master'
-            : 'hero_male';
-      this.heroGlbRig.setBodyBuild(targetBuild);
-      if (resolvedSkinId === 'hero_linger') {
-        this.heroGlbRig.setAspectScale(0.93, 0.93, 0.93);
-      } else if (resolvedSkinId === 'hero_yueru') {
-        this.heroGlbRig.setAspectScale(0.95, 0.95, 0.95);
-      } else if (resolvedSkinId === 'npc_wine_master') {
-        this.heroGlbRig.setAspectScale(1.03, 1.03, 1.03);
-      } else {
-        this.heroGlbRig.setAspectScale(1.0, 1.0, 1.0);
-      }
+      this.heroGlbRig.setBodyBuild('hero_male');
+      this.heroGlbRig.setAspectScale(1.0, 1.0, 1.0);
       this.heroGlbRig.applySkinTheme(skin, resolvedSkinId);
     }
 
@@ -3983,8 +4178,8 @@ export class CharacterRig {
       this.updateWeaponShimmer(Math.sin(elapsed * 4.2));
     }
 
-    // Fast path when real 19-bone skinned GLB model is active (Hero, NPCs, Allies, Enemies & ALL Bosses!)
-    if (this.heroGlbRig && this.heroGlbRig.isReady()) {
+    // Fast path ONLY when Li Xiaoyao's 19-bone GLB model is active (other heroes/NPCs/enemies/Bosses use their own distinct articulated prototypes!)
+    if (this.heroGlbRig && this.heroGlbRig.isReady() && !this.activeDistinctHeroId) {
       this.heroGlbRig.setHitFlash(this.hitFlash);
       this.heroGlbRig.applyGlbPose(pose, t, elapsed, dt, moveSpeed);
       if (this.gourdMesh && this.gourdHipMount) {
@@ -4458,6 +4653,17 @@ export class CharacterRig {
         const baseY = (blade.userData.baseY as number) ?? 0.4;
         const ph = (blade.userData.phase as number) ?? 0;
         blade.position.y = baseY + Math.sin(elapsed * 3.4 + ph) * 0.055;
+      }
+    }
+
+    if (this.activeDistinctHeroId) {
+      const proto = this.distinctPrototypes[this.activeDistinctHeroId];
+      if (proto) {
+        const swayAmp = 0.06 + clamp(moveSpeed * 0.025, 0, 0.14);
+        proto.animatedRibbons.forEach((r, idx) => {
+          r.rotation.z = Math.sin(elapsed * 2.6 + idx * 1.3) * swayAmp;
+          r.rotation.x = Math.cos(elapsed * 2.1 + idx) * (swayAmp * 0.65);
+        });
       }
     }
 

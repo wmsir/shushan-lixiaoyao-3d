@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-platform="mobile">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
@@ -8,28 +8,28 @@
     <title>仙剑 · 锁妖剑台 — 二十重剑劫 3D 动作游戏</title>
   </head>
   <body>
-    <main id="app">
+    <main id="app" class="mobile-mode platform-mobile">
       <canvas id="game-canvas" aria-label="仙剑锁妖剑台 3D 动作游戏画面"></canvas>
 
       <!-- Floating World Damage & Parry Callouts -->
       <div id="callout-layer" aria-hidden="true"></div>
 
-      <!-- v1.72 Overhead 3D Projected Titles, Quick Chat Bubbles & Escort Caravan Tags -->
+      <!-- v1.73 Overhead 3D Projected Titles, Quick Chat Bubbles & Escort Caravan Tags -->
       <div id="overhead-bubbles-layer" class="overhead-bubbles-layer" aria-hidden="true"></div>
 
-      <!-- v1.72 Kill-Streak Calligraphy Banner (双杀 / 三连斩 / 四方诛邪 / 一剑破军) -->
+      <!-- v1.73 Kill-Streak Calligraphy Banner (双杀 / 三连斩 / 四方诛邪 / 一剑破军) -->
       <div id="kill-streak-banner" class="kill-streak-banner" role="status" aria-live="polite">
         <div id="kill-streak-title" class="kill-streak-title">双 杀</div>
         <div id="kill-streak-sub" class="kill-streak-sub">双剑合璧 · 斩妖除魔</div>
       </div>
 
-      <!-- v1.72 Legendary Loot Full-Room Announcement Ticker -->
+      <!-- v1.73 Legendary Loot Full-Room Announcement Ticker -->
       <div id="legendary-loot-banner" class="legendary-loot-banner" role="status" aria-live="polite">
         <span class="leg-banner-icon" aria-hidden="true">✦</span>
         <span id="legendary-loot-text" class="leg-banner-text"></span>
       </div>
 
-      <!-- v1.72 Achievement Unlock Toast Banner -->
+      <!-- v1.73 Achievement Unlock Toast Banner -->
       <div id="achievement-toast-banner" class="achievement-toast-banner" role="status" aria-live="polite">
         <span class="ach-toast-seal" aria-hidden="true">功</span>
         <div class="ach-toast-col">
@@ -68,7 +68,7 @@
             <div class="title-top-bar">
               <div class="title-kicker">
                 <span class="title-kicker-en">SHUSHAN DEMON-LOCK COURT · 25 STAGES</span>
-                <span id="app-version-badge" class="version-pill">v1.72</span>
+                <span id="app-version-badge" class="version-pill">v1.73</span>
               </div>
               <div class="title-top-utils" aria-label="快捷入口">
                 <button id="btn-open-retention" class="title-util-pill retention-pill" type="button" title="七日签到 · 每日委托 · 成就与随身法宝">
@@ -83,7 +83,7 @@
               <h1 class="game-title">仙剑 · 锁妖剑台</h1>
               <span class="chop-seal" aria-hidden="true">逍遥</span>
             </div>
-            <p id="title-tagline" class="title-tagline">写实 3D 仙侠五章二十五关闯关 · 装备神兵与侠客皮肤养成 · 采药炼丹与九州大世界 · 跨端双人联机。</p>
+            <p id="title-tagline" class="title-tagline">写实 3D 仙侠五章二十五关闯关 · 装备神兵与侠客养成 · 采药炼丹与九州大世界 · 跨端实时联机。</p>
 
             <!-- Campaign Progress & Selected Stage Strip -->
             <div class="campaign-strip">
@@ -92,7 +92,7 @@
                 <span id="title-stars-text" class="stars-badge">★ 0 / 75</span>
                 <span id="title-jade-pill" class="jade-badge">◆ 280 灵石</span>
                 <span id="title-clear-text" class="clear-badge">已破 0 / 25 关</span>
-                <button id="title-talisman-pill" class="talisman-strip-pill" type="button" title="切换随身法宝（快捷键 T）">法宝·缩地成寸</button>
+                <button id="title-talisman-pill" class="talisman-strip-pill" type="button" title="切换随身法宝">法宝·缩地成寸</button>
                 <span id="title-equipped-title-pill" class="title-badge-pill" style="display:none"></span>
               </div>
               <div class="campaign-selected-row">
@@ -135,39 +135,14 @@
               </button>
             </div>
 
-            <!-- 2-Player Online Multiplayer Lobby (Inline on Desktop, Collapsible Drawer on Mobile) -->
-            <div id="mp-lobby-drawer" class="mp-lobby">
-              <div class="mp-lobby-head">
-                <span class="mp-badge">联机阁 · 25 关跨端互通</span>
-                <div class="mp-head-right">
-                  <span class="mp-dot-wrap"><span id="mp-conn-dot" class="mp-dot"></span><span class="mp-dot-lbl">联机就绪</span></span>
-                  <button id="btn-close-mp-drawer" class="mp-drawer-close" type="button" aria-label="收起联机阁">✕</button>
-                </div>
-              </div>
-              <div class="mp-btn-row">
-                <button id="btn-mp-coop" class="xianxia-btn mp-btn" type="button">双人组队刷怪</button>
-                <button id="btn-mp-solo" class="xianxia-btn mp-btn solo" type="button">双人单挑 Solo</button>
-              </div>
-              <div class="mp-join-row">
-                <input id="mp-code-input" class="mp-input" type="text" inputmode="numeric" maxlength="6" placeholder="输入4位房间码" autocomplete="off" />
-                <button id="btn-mp-join" class="mp-mini-btn" type="button">加入房间</button>
-                <button id="btn-mp-quick" class="mp-mini-btn gold" type="button">快速匹配</button>
-              </div>
-              <div id="mp-status-bar" class="mp-status-bar">
-                <span id="mp-status-text"></span>
-                <button id="btn-mp-leave" class="mp-leave-btn" type="button">退出</button>
-              </div>
+            <div class="mp-lobby-entry-strip">
+              <button id="btn-open-mp-card" class="mp-entry-card-btn" type="button">
+                <span class="mp-entry-left"><span class="mp-entry-ico">⚔</span><strong>蜀山联机阁</strong><span class="mp-entry-sub">组队刷怪 · 1v1单挑 · 房间码开黑</span></span>
+                <span class="mp-entry-go">进入 ›</span>
+              </button>
             </div>
 
-            <div class="title-controls-grid desktop-only">
-              <span><b>右键点地 / WASD</b> 联盟式移动</span>
-              <span><b>左键 / J</b> 朝鼠标出剑</span>
-              <span><b>K / 中键</b> 格挡弹反</span>
-              <span><b>Space</b> 踏云闪避</span>
-              <span><b>Q/E/R</b> 朝鼠标释放剑诀</span>
-              <span><b>F</b> 灵葫回春</span>
-            </div>
-            <div class="title-controls-grid mobile-only">
+                        <div class="title-controls-grid mobile-only">
               <span><b>左手摇杆</b> 自由走位</span>
               <span><b>出剑大键</b> 四连斩·破势处决</span>
               <span><b>弹反 / 闪避</b> 格挡反击·极限闪避</span>
@@ -508,16 +483,14 @@
         <!-- Top-Right: Utility Actions, Online Room Badge & Combo Counter -->
         <div class="top-right-stack">
           <div id="hud-util-row" class="util-row">
-            <button id="btn-lol-toggle" class="util-btn active-mode desktop-only" type="button" title="切换英雄联盟式右键移动 / 经典右键弹反">联盟鼠标</button>
-            <button id="btn-wheel-toggle" class="util-btn desktop-only" type="button" title="切换手游王者轮盘 / 键鼠栏">轮盘</button>
-            <button id="btn-hud-map" class="util-btn hud-map-btn" type="button" title="展开中国古代九州舆图">舆图</button>
+                                    <button id="btn-hud-map" class="util-btn hud-map-btn" type="button" title="展开中国古代九州舆图">舆图</button>
             <button id="btn-hud-menu-toggle" class="util-btn hud-menu-toggle-btn" type="button" aria-expanded="false" aria-controls="hud-menu-drawer" title="展开战斗辅助菜单">菜单☰</button>
             <div id="hud-menu-drawer" class="hud-menu-drawer">
               <button id="btn-hud-retention" class="util-btn" type="button" title="查看签到/每日委托/成就/法宝">仙途</button>
               <button id="btn-hud-roster" class="util-btn hud-roster-btn" type="button" title="查看角色物理属性与人物志">人物</button>
               <button id="btn-mute" class="util-btn" type="button">音律</button>
             </div>
-            <button id="btn-quick-chat" class="util-btn quick-chat-btn" type="button" title="快捷语与表情 (快捷键 Y)">💬</button>
+            <button id="btn-quick-chat" class="util-btn quick-chat-btn" type="button" title="快捷语与表情">💬</button>
             <button id="btn-pause" class="util-btn" type="button">暂停</button>
           </div>
           <div id="quick-chat-popover" class="quick-chat-popover" aria-label="快捷语与表情"></div>
@@ -544,54 +517,15 @@
           <button id="btn-combo-ult" class="combo-ult-btn" type="button">万剑归宗</button>
         </div>
 
-        <!-- Bottom-Center: High-Simulation Sculpted Bronze-Jade Skill Medallions (Desktop Mode) -->
-        <div class="skill-bar" id="desktop-skill-bar">
-          <button id="slot-q" class="skill-slot medal-btn" type="button" title="御剑术 (耗20真气)">
-            <span class="medal-frame"><img id="img-q" alt="御剑术" /><span id="sweep-q" class="cd-sweep"></span><span class="medal-sheen"></span></span>
-            <span id="cd-q" class="skill-cd"></span>
-            <span class="skill-key">Q</span>
-            <span class="skill-cost">20气</span>
-            <span class="skill-name">御剑术</span>
-          </button>
-          <button id="slot-e" class="skill-slot medal-btn" type="button" title="万剑诀 (耗45真气)">
-            <span class="medal-frame"><img id="img-e" alt="万剑诀" /><span id="sweep-e" class="cd-sweep"></span><span class="medal-sheen"></span></span>
-            <span id="cd-e" class="skill-cd"></span>
-            <span class="skill-key">E</span>
-            <span class="skill-cost">45气</span>
-            <span class="skill-name">万剑诀</span>
-          </button>
-          <button id="slot-r" class="skill-slot ult-slot medal-btn" type="button" title="天剑 (剑意满100%)">
-            <span class="medal-frame"><img id="img-r" alt="天剑" /><span id="sweep-r" class="cd-sweep"></span><span class="medal-sheen"></span></span>
-            <span id="cd-r" class="skill-cd"></span>
-            <span class="skill-key">R</span>
-            <span class="skill-cost">剑意</span>
-            <span class="skill-name">天剑</span>
-          </button>
-          <button id="slot-f" class="skill-slot medal-btn" type="button" title="灵葫酒回春">
-            <span class="medal-frame"><img id="img-f" alt="灵葫酒" /><span id="sweep-f" class="cd-sweep"></span><span class="medal-sheen"></span></span>
-            <span id="gourd-count" class="gourd-badge">3</span>
-            <span class="skill-key">F</span>
-            <span class="skill-name">灵葫酒</span>
-          </button>
-          <button id="slot-t" class="skill-slot talisman-slot medal-btn" type="button" title="随身法宝 (快捷键 T)">
-            <span class="medal-frame talisman-frame"><span id="glyph-t" class="talisman-slot-glyph">瞬</span><span id="sweep-t" class="cd-sweep"></span><span class="medal-sheen"></span></span>
-            <span id="cd-t" class="skill-cd"></span>
-            <span class="skill-key">T</span>
-            <span id="name-t" class="skill-name">缩地成寸</span>
-          </button>
-        </div>
-
         <!-- Dual-Mode Mount & Sword-Flight Quick Bar -->
         <div id="mount-bar" class="mount-bar">
-          <button id="btn-mount-horse" class="mount-btn" type="button" title="跨乘踏雪赤兔驹 (快捷键 V)">
+          <button id="btn-mount-horse" class="mount-btn" type="button" title="跨乘踏雪赤兔驹">
             <span class="mount-icon">🐎</span>
             <span class="mount-lbl">骑马</span>
-            <span class="mount-key">V</span>
           </button>
-          <button id="btn-mount-sword" class="mount-btn sword" type="button" title="踏剑凌空飞行 (快捷键 B)">
+          <button id="btn-mount-sword" class="mount-btn sword" type="button" title="踏剑凌空飞行">
             <span class="mount-icon">⚔</span>
             <span class="mount-lbl">御剑</span>
-            <span class="mount-key">B</span>
           </button>
         </div>
       </section>
@@ -646,7 +580,7 @@
           </div>
         </aside>
         <button id="btn-world-interact" class="camp-interact-btn world-interact-btn" type="button">
-          <span class="camp-interact-key">G</span>
+          <span class="camp-interact-key">✦</span>
           <span id="world-interact-label">点亮传送锚点</span>
         </button>
       </section>
@@ -707,7 +641,7 @@
 
         <div id="camp-npc-labels" class="camp-npc-labels" aria-hidden="true"></div>
         <button id="btn-camp-interact" class="camp-interact-btn" type="button">
-          <span class="camp-interact-key">G</span>
+          <span class="camp-interact-key">✦</span>
           <span id="camp-interact-label">与酒剑仙论剑</span>
         </button>
       </section>
@@ -766,7 +700,7 @@
         <div class="modal-card pause-modal-card">
           <div class="modal-head-row">
             <h2 class="modal-title">暂歇剑势</h2>
-            <span id="pause-version-badge" class="version-pill">v1.72</span>
+            <span id="pause-version-badge" class="version-pill">v1.73</span>
           </div>
           <div id="pause-combo-codex" class="combo-codex"></div>
           <p id="pause-desc" class="modal-desc">暂歇剑势，随时继续试剑。</p>
@@ -914,7 +848,7 @@
         </div>
       </section>
 
-      <!-- v1.72 In-Run Level-Up Skill Evolution Overlay (Q/E/R 3-Choice) -->
+      <!-- In-Run Level-Up Skill Evolution Overlay -->
       <section id="inrun-levelup-modal" class="overlay">
         <div class="modal-card inrun-lv-card">
           <div class="inrun-lv-head">
@@ -926,7 +860,7 @@
         </div>
       </section>
 
-      <!-- v1.72 Offline Idle Rewards Settlement Modal -->
+      <!-- v1.73 Offline Idle Rewards Settlement Modal -->
       <section id="offline-reward-modal" class="overlay">
         <div class="modal-card offline-card">
           <div class="offline-head">
@@ -938,6 +872,79 @@
           <div class="modal-actions">
             <button id="btn-claim-offline" class="xianxia-btn primary" type="button">一键收取灵韵</button>
             <button id="btn-close-offline" class="xianxia-btn" type="button">稍后领取</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- v1.73 Redesigned Centered Frosted-Glass Multiplayer Modal (蜀山联机阁) -->
+      <section id="mp-modal-overlay" class="overlay mp-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="mp-modal-title">
+        <div id="mp-lobby-drawer" class="mp-lobby mp-modal-shell">
+          <div class="mp-lobby-head">
+            <div class="mp-head-title-col">
+              <h2 id="mp-modal-title" class="mp-modal-title">⚔ 蜀山联机阁</h2>
+              <span class="mp-badge">25 关跨端互通 · 支持 2~4 人共斗</span>
+            </div>
+            <div class="mp-head-right">
+              <span class="mp-dot-wrap"><span id="mp-conn-dot" class="mp-dot"></span><span id="mp-conn-label" class="mp-dot-lbl">联机就绪</span></span>
+              <button id="btn-close-mp-drawer" class="mp-drawer-close" type="button" aria-label="关闭联机阁">✕</button>
+            </div>
+          </div>
+
+          <div class="mp-context-strip">
+            <span id="mp-active-hero-chip" class="mp-ctx-chip">出战：李逍遥</span>
+            <div class="mp-stage-stepper" aria-label="选择联机关卡">
+              <button id="btn-mp-stage-prev" class="mp-step-btn" type="button" aria-label="上一关">‹</button>
+              <span id="mp-stage-label" class="mp-stage-label">第 1 关 · 剑启山门</span>
+              <button id="btn-mp-stage-next" class="mp-step-btn" type="button" aria-label="下一关">›</button>
+            </div>
+          </div>
+
+          <div class="mp-tabs" role="tablist" aria-label="联机模式切换">
+            <button id="tab-mp-create" class="mp-tab-btn active" type="button" data-mp-tab="create">创建 / 匹配房间</button>
+            <button id="tab-mp-join" class="mp-tab-btn" type="button" data-mp-tab="join">输入房间码加入</button>
+          </div>
+
+          <div id="mp-pane-create" class="mp-pane active">
+            <div class="mp-mode-cards">
+              <button id="btn-mp-coop" class="mp-mode-card coop" type="button">
+                <span class="mp-mode-ico" aria-hidden="true">⚔</span>
+                <strong class="mp-mode-name">多人组队刷怪</strong>
+                <span class="mp-mode-desc">2~4 人并肩闯关 · 共享首领战与倒地互救</span>
+              </button>
+              <button id="btn-mp-solo" class="mp-mode-card solo" type="button">
+                <span class="mp-mode-ico" aria-hidden="true">🔥</span>
+                <strong class="mp-mode-name">华山论剑 · 1v1</strong>
+                <span class="mp-mode-desc">实时闪避弹反切磋 · 公平锁妖剑台单挑</span>
+              </button>
+            </div>
+            <button id="btn-mp-quick" class="xianxia-btn primary mp-quick-cta" type="button">⚡ 一键快速匹配同门</button>
+          </div>
+
+          <div id="mp-pane-join" class="mp-pane">
+            <div class="mp-join-box">
+              <label class="mp-join-lbl" for="mp-code-input">输入好友分享的 4 位数字房间码</label>
+              <div class="mp-join-row">
+                <input id="mp-code-input" class="mp-input mp-code-big" type="text" inputmode="numeric" maxlength="6" placeholder="例如 4821" autocomplete="off" />
+                <button id="btn-mp-join" class="xianxia-btn primary mp-join-cta" type="button">加入房间</button>
+              </div>
+            </div>
+            <div class="mp-recent-wrap">
+              <div class="mp-recent-head">最近并肩同门</div>
+              <div id="mp-recent-peers" class="mp-recent-peers"></div>
+            </div>
+          </div>
+
+          <div id="mp-status-bar" class="mp-status-bar">
+            <div class="mp-wait-top">
+              <div id="mp-room-code-box" class="mp-room-code-box" style="display:none">
+                <span class="mp-room-code-lbl">房间码</span>
+                <strong id="mp-room-code-val" class="mp-room-code-val">----</strong>
+                <button id="btn-mp-copy-code" class="mp-copy-btn" type="button">📋 复制</button>
+              </div>
+              <button id="btn-mp-leave" class="mp-leave-btn" type="button">退出房间</button>
+            </div>
+            <div id="mp-party-slots" class="mp-party-slots"></div>
+            <div id="mp-status-text" class="mp-status-text"></div>
           </div>
         </div>
       </section>

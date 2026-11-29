@@ -24,6 +24,7 @@ export interface HeroGlbStats {
   boneCount: number;
   bodyBuild?: GlbBodyBuild;
   skinId?: string;
+  prototypeId?: string;
 }
 
 export const HERO_BONE_NAMES = [

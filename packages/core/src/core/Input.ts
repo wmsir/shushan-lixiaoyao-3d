@@ -7,7 +7,8 @@
  * - Supports full touch virtual joystick + mobile skill buttons while suppressing synthetic mouse events
  */
 
-import { isPureMobileDevice, triggerHaptic } from './NativeBridge';
+import { triggerHaptic } from './NativeBridge';
+import { getActivePlatformProfile } from '../platform/PlatformProfile';
 
 export type BufferedAction = 'attack' | 'dodge' | 'skillQ' | 'skillE' | 'skillR' | 'heal' | 'talisman';
 
@@ -43,12 +44,17 @@ export class GameInput {
   private lastTouchTime = 0;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
-    if (isPureMobileDevice()) {
+    const plat = getActivePlatformProfile();
+    if (plat.isMobile) {
       this.lolMouseMode = false;
       this.touchActive = true;
     }
-    this.bindKeyboardAndMouse();
-    this.bindTouchControls();
+    if (plat.enableKeyboardMouse) {
+      this.bindKeyboardAndMouse();
+    }
+    if (plat.enableTouchControls) {
+      this.bindTouchControls();
+    }
     this.createDebugPanel();
   }
 

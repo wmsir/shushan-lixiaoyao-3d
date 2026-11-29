@@ -1,0 +1,64 @@
+/* ==========================================================================
+ * @shushan/mobile — Pure Mobile Stylesheet (Android APK + iOS IPA)
+ * Evolves independently from @shushan/desktop.
+ * Zero desktop keyboard/mouse controls, pure touch ergonomics & safe areas.
+ * ========================================================================== */
+
+html[data-platform='mobile'] .desktop-only,
+html[data-platform='mobile'] #desktop-skill-bar,
+html[data-platform='mobile'] .skill-key,
+html[data-platform='mobile'] .mount-key {
+  display: none !important;
+}
+
+/* Always keep the mobile touch wheel active on phones & tablets (even wide landscape!) */
+html[data-platform='mobile'] #app.mobile-mode #touch-controls {
+  display: block;
+}
+
+/* Always show the top-right Multiplayer Entry Pill on mobile */
+html[data-platform='mobile'] #btn-open-mp-drawer.title-util-pill.mp-pill {
+  display: inline-flex !important;
+}
+
+/* Clean Mobile Interact badge uses Xianxia star glyph instead of keyboard "G" */
+html[data-platform='mobile'] .camp-interact-key {
+  background: linear-gradient(135deg, #27786e, #184e4c);
+  color: #e6fff8;
+  font-size: 13px;
+}
+
+/* Mobile Multiplayer Modal Spacing & Safe-Area Ergonomics */
+html[data-platform='mobile'] #mp-lobby-drawer.mp-modal-shell {
+  width: min(94vw, 440px);
+  max-height: min(86dvh, 620px);
+  padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+}
+
+@media (orientation: landscape) and (max-height: 520px) {
+  html[data-platform='mobile'] #mp-lobby-drawer.mp-modal-shell {
+    width: min(86vw, 560px);
+    max-height: 90dvh;
+    padding: 12px 16px;
+  }
+  html[data-platform='mobile'] .mp-mode-cards {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  html[data-platform='mobile'] .mp-mode-card {
+    padding: 10px 12px;
+  }
+  /* Compact landscape mobile tutorial pill & hero level pill so battlefield center stays 100% unobstructed */
+  html[data-platform='mobile'] #tut-guide-card {
+    top: 38px !important;
+    max-width: min(560px, 68vw) !important;
+    padding: 5px 12px !important;
+    gap: 8px !important;
+    border-radius: 14px !important;
+    font-size: 11px !important;
+  }
+  html[data-platform='mobile'] #tut-guide-title,
+  html[data-platform='mobile'] .hero-lv-badge {
+    white-space: nowrap !important;
+  }
+}

@@ -34,9 +34,9 @@ const QUALITY_MAX_DPR: Record<QualityPreset, number> = {
 };
 
 const BLOOM_STRENGTH_MAP: Record<BloomMode, number> = {
-  vivid: 0.42,
-  soft: 0.25,
-  minimal: 0.10,
+  vivid: 0.28,
+  soft: 0.16,
+  minimal: 0.08,
 };
 
 const ATMOSPHERE_PRESETS: Record<
@@ -147,8 +147,8 @@ export class RenderPipeline {
     this.renderPass = new RenderPass(scene, camera);
     this.composer.addPass(this.renderPass);
 
-    // Tuned HDR bloom (threshold 1.18, strength 0.24, radius 0.32): crisp gold/jade/crimson VFX & Legend pillars without blowing out skin, stone, or UI
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.24, 0.32, 1.18);
+    // Restrained HDR bloom (threshold 1.34, strength 0.16, radius 0.26): crisp hero/VFX clarity without white-out soup in combat!
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.16, 0.26, 1.34);
     // NaN / Inf 守卫：场景中任何一个坏像素（掠射角高光除零、极端 HDR）都会被泛光多级模糊扩散，
     // 造成整屏瞬间变黑“视野全被遮挡”。在泛光高通阶段就地清洗，零额外渲染开销。
     const highPass = this.bloomPass.materialHighPassFilter;

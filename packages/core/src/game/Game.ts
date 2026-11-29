@@ -7,6 +7,7 @@ import {
   type VisualSettingsState,
 } from '../core/RenderPipeline';
 import { triggerHaptic } from '../core/NativeBridge';
+import { getActivePlatformProfile } from '../platform/PlatformProfile';
 import { ShushanArena, type WorldBiome } from '../world/ShushanArena';
 import { ShowcaseStage } from '../world/ShowcaseStage';
 import { VfxSystem } from '../vfx/VfxSystem';
@@ -527,9 +528,13 @@ export class Game {
         this.hud.setMpLobbyStatus(text, connected, this.mp.mode !== 'offline');
       },
       onRoomCreated: (code, mode, stageId, quickMatch) => {
-        const modeLabel = mode === 'solo' ? '1v1 单挑' : '双人组队';
+        const modeLabel = mode === 'solo' ? '1v1 单挑' : '多人组队';
         const prefix = quickMatch ? '快速匹配已建房' : `${modeLabel}房间已创建`;
-        this.hud.setMpLobbyStatus(`${prefix} · 房间码【${code}】等待同门加入...`, true, true);
+        this.hud.setMpLobbyStatus(`${prefix} · 等待同门输入房间码加入...`, true, true, {
+          roomCode: code,
+          mode,
+          members: [{ name: this.localHeroName, role: 'host' }],
+        });
         this.hud.setMpHudBadge(`${modeLabel} · ${code}`);
         this.currentStageId = clamp(Math.floor(stageId), 1, CAMPAIGN_STAGES.length);
       },
@@ -542,6 +547,17 @@ export class Game {
           `房间【${info.code}】已就绪（${partyCount}人）：${info.hostName} / ${info.guestName}`,
           true,
           true,
+          {
+            roomCode: info.code,
+            mode: info.mode,
+            members:
+              info.members && info.members.length > 0
+                ? info.members.map((m) => ({ name: m.name, role: m.role }))
+                : [
+                    { name: info.hostName, role: 'host' },
+                    { name: info.guestName, role: 'guest' },
+                  ],
+          },
         );
         this.hud.setMpHudBadge(`${info.mode === 'solo' ? '1v1 天梯' : `Co-op ${partyCount}P`} · ${info.code}`);
         this.saveStore.recordRecentPeer(peerName, 'xiaoyao', info.mode, info.code);
@@ -2644,12 +2660,7 @@ export class Game {
     this.audio.setMood('title');
     this.cameraRig.snapTo(this.hero.pos);
     this.updateCampNpcs(0.016);
-    this.showStorySubtitle(
-      this.hud.isMobileUi()
-        ? '云来剑庐：走近师尊酒剑仙、玄影师兄、蒲团或茶席，点击下方「互动」'
-        : '云来剑庐：可走近师尊酒剑仙、玄影师兄、蒲团或篝火茶席互动（按 G 键）',
-      3.4,
-    );
+    this.showStorySubtitle(getActivePlatformProfile().campWelcomeBanner, 3.4);
     this.hud.update(this.hero, '云来剑庐 · 自由演武', null, null, 'none', this.buildTacticalState());
   }
 
@@ -2795,12 +2806,7 @@ export class Game {
     this.hud.setWorldInteractPrompt(null);
     this.audio.setMood('skirmish');
     this.cameraRig.snapTo(this.hero.pos);
-    this.showStorySubtitle(
-      this.hud.isMobileUi()
-        ? '九州仙域已开启：点右侧「骑马」「御剑」驰骋六境，点「九州舆图」查看全图！'
-        : '九州仙域已开启：按 V 唤战马、按 B 御剑飞渡，探索九州六境锚点、宝箱与野外首领！',
-      4.0,
-    );
+    this.showStorySubtitle(getActivePlatformProfile().worldWelcomeBanner, 4.0);
     this.hud.update(this.hero, '九州仙域 · 自由驰骋', null, null, 'none', this.buildTacticalState());
   }
 
@@ -2939,7 +2945,7 @@ export class Game {
         this.worldLavaBurnTimer = 0.9;
         this.tryHitHero(null, 14, true);
         this.spawnWorldCallout(
-          this.hud.isMobileUi() ? '赤焰灼体！点右侧「御剑」飞渡！' : '赤焰灼体！按 B 御剑飞渡！',
+          getActivePlatformProfile().lavaFlyHint,
           h.pos.clone().add(new THREE.Vector3(0, 1.3, 0)),
           'crit',
         );
@@ -3337,7 +3343,6 @@ export class Game {
     kind: 'event' | 'waypoint' | 'chest' | 'orb' | 'boss' | 'herb';
   } | null {
     const h = this.hero.pos;
-    const isMobUi = this.hud.isMobileUi();
 
     if (this.worldCustomNavTarget) {
       return {
@@ -3362,6 +3367,7 @@ export class Game {
       return best;
     };
 
+    const plat = getActivePlatformProfile();
     if (this.worldGuideCategory === 'auto' && this.worldEventEnemyId !== null) {
       const goblin = this.enemies.find((e) => e.id === this.worldEventEnemyId && e.aiState !== 'dead');
       if (goblin) {
@@ -3369,7 +3375,7 @@ export class Game {
           x: goblin.pos.x,
           z: goblin.pos.z,
           label: '奇遇 · 追击赤金宝妖',
-          actionHint: isMobUi ? '点击出剑斩杀必爆神兵' : '左键/J 斩杀必爆神兵',
+          actionHint: plat.worldGuideKillHint,
           kind: 'event',
         };
       }
@@ -3389,7 +3395,7 @@ export class Game {
             x: wp.x,
             z: wp.z,
             label: `点亮锚点 · ${wp.name}`,
-            actionHint: isMobUi ? '靠近点击下方「互动」激活传送' : '靠近按 G 激活传送',
+            actionHint: plat.worldGuideWaypointHint,
             kind: 'waypoint',
           };
         }
@@ -3401,7 +3407,7 @@ export class Game {
             x: ch.x,
             z: ch.z,
             label: `开启宝箱 · ${ch.name}`,
-            actionHint: isMobUi ? '靠近点击下方「互动」领神兵' : '靠近按 G 领神兵',
+            actionHint: plat.worldGuideChestHint,
             kind: 'chest',
           };
         }
@@ -3413,7 +3419,7 @@ export class Game {
             x: orb.x,
             z: orb.z,
             label: `御剑采瞳 · ${orb.name}`,
-            actionHint: isMobUi ? '点右侧「御剑」靠近自动吸收' : '按 B 御剑靠近自动吸收',
+            actionHint: plat.worldGuideOrbHint,
             kind: 'orb',
           };
         }
@@ -6402,29 +6408,28 @@ export class Game {
     const swordHitCounts = new Map<number, number>();
 
     let pvpHitSent = false;
-    const perSwordDmg = Math.round(22 * this.getHeroDamageScale());
-    for (let i = 0; i < 14; i++) {
-      const ang = (i / 14) * Math.PI * 2 + this.rng() * 0.35;
-      const r = i === 0 ? 0.2 : 0.9 + (i % 3) * 0.95 + this.rng() * 1.1;
+    const perSwordDmg = Math.round(34 * this.getHeroDamageScale());
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + this.rng() * 0.35;
+      const r = i === 0 ? 0.25 : 1.15 + (i % 3) * 0.95 + this.rng() * 0.85;
       const spot = new THREE.Vector3(center.x + Math.cos(ang) * r, 0, center.z + Math.sin(ang) * r);
       const tiltRad = 0.08 + ((i * 5) % 9) * 0.02;
       this.vfx.spawnFallingSword({
         targetPos: spot,
-        delay: i * 0.055,
+        delay: i * 0.065,
         tiltRad,
         onImpact: (pos) => {
           if (i % 3 === 0) {
             this.audio.playHit(false);
-            this.cameraRig.addShake(0.14);
+            this.cameraRig.addShake(0.12);
           }
-          this.vfx.spawnGroundCrater(pos, 1.15, new THREE.Color(0.35, 1.75, 2.0), 2.6);
           if (!isLocalDamage) return;
           for (const e of this.enemies) {
             if (e.aiState === 'dead') continue;
-            if (Math.hypot(e.pos.x - pos.x, e.pos.z - pos.z) <= 2.35 + e.radius) {
+            if (Math.hypot(e.pos.x - pos.x, e.pos.z - pos.z) <= 2.55 + e.radius) {
               const resonated = markedIds.has(e.id) || (e.swordMarkTimer ?? 0) > 0;
               const dmg = resonated ? Math.round(perSwordDmg * 1.25) : perSwordDmg;
-              const poise = resonated ? 18 : 9;
+              const poise = resonated ? 18 : 11;
               this.applyFallingSwordImpact(e, dmg, resonated, h.yaw, poise, resonated, 'skillE', swordHitCounts);
             }
           }
@@ -6438,34 +6443,33 @@ export class Game {
       });
     }
 
-    // Q+E Resonance: +4 extra homing sky swords per Sword-Marked enemy
+    // Q+E Resonance: +2 extra crisp homing sky swords per Sword-Marked enemy (scaled damage, zero visual clutter!)
     for (const target of markedEnemies) {
       target.swordMarkTimer = 0;
       this.spawnWorldCallout('剑印共鸣!', target.pos, 'parry');
-      this.vfx.spawnShockRing(target.pos, new THREE.Color(0.9, 2.25, 2.1), 0.3, 3.2, 0.4);
-      for (let k = 0; k < 4; k++) {
-        const ang = (k / 4) * Math.PI * 2 + this.rng() * 0.3;
+      this.vfx.spawnShockRing(target.pos, new THREE.Color(0.8, 1.85, 1.75), 0.3, 2.8, 0.36);
+      for (let k = 0; k < 2; k++) {
+        const ang = k * Math.PI + this.rng() * 0.4;
         const spot = new THREE.Vector3(
-          target.pos.x + Math.cos(ang) * 0.75,
+          target.pos.x + Math.cos(ang) * 0.65,
           0,
-          target.pos.z + Math.sin(ang) * 0.75,
+          target.pos.z + Math.sin(ang) * 0.65,
         );
         this.vfx.spawnFallingSword({
           targetPos: spot,
-          delay: 0.12 + k * 0.06,
-          tiltRad: 0.1 + k * 0.035,
-          color: new THREE.Color(0.95, 2.25, 2.05),
+          delay: 0.12 + k * 0.08,
+          tiltRad: 0.1 + k * 0.04,
+          color: new THREE.Color(0.85, 1.85, 1.75),
           onImpact: (pos) => {
-            this.vfx.spawnGroundCrater(pos, 1.3, new THREE.Color(0.95, 2.2, 2.0), 2.5);
             for (const e of this.enemies) {
               if (e.aiState === 'dead') continue;
-              if (Math.hypot(e.pos.x - pos.x, e.pos.z - pos.z) <= 2.4 + e.radius) {
+              if (Math.hypot(e.pos.x - pos.x, e.pos.z - pos.z) <= 2.5 + e.radius) {
                 this.applyFallingSwordImpact(
                   e,
-                  Math.round(perSwordDmg * 1.25),
+                  Math.round(perSwordDmg * 1.45),
                   true,
                   h.yaw,
-                  18,
+                  22,
                   true,
                   'skillE',
                   swordHitCounts,
@@ -6494,24 +6498,23 @@ export class Game {
       duration: 2.1,
     });
 
-    // 6 perimeter guard swords plunging sequentially around center
-    const guardDmg = Math.round(28 * this.getHeroDamageScale());
-    for (let i = 0; i < 6; i++) {
-      const ang = (i / 6) * Math.PI * 2;
+    // 4 perimeter guard swords plunging cleanly around center (zero crater overlap!)
+    const guardDmg = Math.round(42 * this.getHeroDamageScale());
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
       const spot = new THREE.Vector3(center.x + Math.cos(ang) * 3.4, 0, center.z + Math.sin(ang) * 3.4);
       this.vfx.spawnFallingSword({
         targetPos: spot,
-        delay: 0.04 + i * 0.055,
-        tiltRad: 0.12 + (i % 3) * 0.03,
-        color: new THREE.Color(2.2, 1.75, 0.55),
+        delay: 0.04 + i * 0.065,
+        tiltRad: 0.12 + (i % 2) * 0.03,
+        color: new THREE.Color(1.45, 1.15, 0.42),
         onImpact: (pos) => {
-          this.vfx.spawnGroundCrater(pos, 1.4, goldColor, 2.8);
           if (i % 2 === 0) this.audio.playHit(false);
           if (!isLocalDamage) return;
           for (const e of this.enemies) {
             if (e.aiState === 'dead') continue;
-            if (Math.hypot(e.pos.x - pos.x, e.pos.z - pos.z) <= 2.6 + e.radius) {
-              this.applyHeroAttackToEnemy(e, guardDmg, false, h.yaw, 16, false, 'skillR');
+            if (Math.hypot(e.pos.x - pos.x, e.pos.z - pos.z) <= 2.8 + e.radius) {
+              this.applyHeroAttackToEnemy(e, guardDmg, false, h.yaw, 20, false, 'skillR');
             }
           }
         },
@@ -6568,47 +6571,40 @@ export class Game {
   private castComboUltAt(center: THREE.Vector3, isLocalDamage: boolean): void {
     const h = this.hero;
     this.vfx.spawnSkySwordGate(
-      center.clone().add(new THREE.Vector3(-1.35, 13.4, 0.45)),
-      6.2,
-      new THREE.Color(2.2, 1.75, 0.55),
-      2.1,
-    );
-    this.vfx.spawnSkySwordGate(
-      center.clone().add(new THREE.Vector3(1.35, 14.2, -0.45)),
-      6.2,
-      new THREE.Color(0.55, 2.15, 2.2),
-      2.1,
+      center.clone().add(new THREE.Vector3(0, 15.2, 0)),
+      5.2,
+      new THREE.Color(1.45, 1.25, 0.52),
+      1.85,
     );
     this.vfx.spawnBaguaArray({
       pos: new THREE.Vector3(center.x, 0.1, center.z),
-      radius: 7.2,
-      color: new THREE.Color(1.9, 2.0, 1.05),
-      duration: 2.3,
+      radius: 6.2,
+      color: new THREE.Color(1.35, 1.45, 0.85),
+      duration: 1.9,
     });
 
     const swordHitCounts = new Map<number, number>();
-    const rainDmg = Math.round(24 * this.getHeroDamageScale());
-    for (let i = 0; i < 16; i++) {
-      const ang = (i / 16) * Math.PI * 2 + this.rng() * 0.25;
-      const r = 1.1 + (i % 4) * 1.15 + this.rng() * 0.55;
+    const rainDmg = Math.round(38 * this.getHeroDamageScale());
+    for (let i = 0; i < 9; i++) {
+      const ang = (i / 9) * Math.PI * 2 + this.rng() * 0.25;
+      const r = 1.2 + (i % 3) * 1.25 + this.rng() * 0.45;
       const spot = new THREE.Vector3(center.x + Math.cos(ang) * r, 0, center.z + Math.sin(ang) * r);
       this.vfx.spawnFallingSword({
         targetPos: spot,
         comboUlt: true,
-        delay: i * 0.04,
-        tiltRad: 0.1 + (i % 5) * 0.035,
-        color: i % 2 === 0 ? new THREE.Color(2.15, 1.75, 0.58) : new THREE.Color(0.65, 2.15, 2.1),
+        delay: i * 0.055,
+        tiltRad: 0.1 + (i % 4) * 0.035,
+        color: i % 2 === 0 ? new THREE.Color(1.45, 1.2, 0.48) : new THREE.Color(0.55, 1.35, 1.4),
         onImpact: (pos) => {
-          if (i % 4 === 0) {
+          if (i % 3 === 0) {
             this.audio.playHit(true);
-            this.cameraRig.addShake(0.18);
+            this.cameraRig.addShake(0.16);
           }
-          this.vfx.spawnGroundCrater(pos, 1.35, new THREE.Color(1.85, 1.9, 0.9), 2.8);
           if (!isLocalDamage) return;
           for (const e of this.enemies) {
             if (e.aiState === 'dead') continue;
-            if (Math.hypot(e.pos.x - pos.x, e.pos.z - pos.z) <= 2.6 + e.radius) {
-              this.applyFallingSwordImpact(e, rainDmg, false, h.yaw, 22, true, 'skillR', swordHitCounts);
+            if (Math.hypot(e.pos.x - pos.x, e.pos.z - pos.z) <= 2.8 + e.radius) {
+              this.applyFallingSwordImpact(e, rainDmg, false, h.yaw, 26, true, 'skillR', swordHitCounts);
             }
           }
         },
@@ -10455,12 +10451,25 @@ export class Game {
       },
       spawnBossShowcase: (variant: 'titan' | 'phantom' | 'inferno' | 'celestial' | 'astral' = 'titan') => {
         for (const old of this.enemies) {
+          old.telegraph?.dispose();
+          old.telegraph = null;
           this.scene.remove(old.rig.root);
         }
         this.enemies.length = 0;
+        for (const hz of this.hazards) {
+          hz.telegraph.dispose();
+        }
+        this.hazards.length = 0;
         const pos = this.hero.pos.clone().add(new THREE.Vector3(0, 0, -5.2));
+        const BOSS_SHOWCASE_NAMES: Record<typeof variant, string> = {
+          titan: '玄铁镇岳魔尊',
+          phantom: '幽冥鬼面剑尊',
+          inferno: '焚天赤焰魔王',
+          celestial: '紫霄雷劫仙君',
+          astral: '太虚星祖',
+        };
         const boss = createEnemy(999, 'boss', pos, this.rng, {
-          name: `首领试炼 · ${variant}`,
+          name: `首领试炼 · ${BOSS_SHOWCASE_NAMES[variant]}`,
           bossArchetype: variant,
           hpMult: 1.5,
         });

@@ -5,6 +5,7 @@ dist-single/
 artifacts/
 apk-out/
 ipa-out/
+web-out/
 *.ipa
 *.log
 

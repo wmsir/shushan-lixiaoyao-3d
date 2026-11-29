@@ -174,10 +174,19 @@ export class VfxSystem {
   private readonly craters: CraterVfx[] = [];
   private readonly healVortices: HealVortexVfx[] = [];
 
-  private readonly arcGeo = createArcSectorGeometry(0.95, 2.55, Math.PI * 0.92, 28);
-  private readonly wideArcGeo = createArcSectorGeometry(1.15, 3.25, Math.PI * 1.15, 32);
-  private readonly sparkGeo = new THREE.BoxGeometry(0.055, 0.055, 0.34);
+  private readonly arcGeo = createArcSectorGeometry(0.95, 2.35, Math.PI * 0.88, 28);
+  private readonly wideArcGeo = createArcSectorGeometry(1.10, 2.85, Math.PI * 1.05, 32);
+  private readonly sparkGeo = new THREE.BoxGeometry(0.036, 0.036, 0.22);
   private readonly planeGeo = new THREE.PlaneGeometry(1, 1);
+
+  /** Clamps HDR VFX color channels so stacked combat skills never bleach the screen white. */
+  private clampVfxColor(color: THREE.Color, maxChannel = 1.25): THREE.Color {
+    return new THREE.Color(
+      Math.min(color.r, maxChannel),
+      Math.min(color.g, maxChannel),
+      Math.min(color.b, maxChannel),
+    );
+  }
 
   private readonly jianGeos = (() => {
     const tassel = new THREE.CylinderGeometry(0.007, 0.024, 0.46, 5);
@@ -214,7 +223,16 @@ export class VfxSystem {
     colorEdge: THREE.Color;
     duration?: number;
   }): void {
-    const duration = opts.duration ?? 0.34;
+    // Enforce crisp slash-arc pool cap (max 6 simultaneous arcs -> zero screen white-out!)
+    while (this.slashes.length >= 6) {
+      const old = this.slashes.shift()!;
+      this.group.remove(old.mesh, old.inkMesh);
+      old.mat.dispose();
+      old.inkMat.dispose();
+    }
+    const clampedCore = this.clampVfxColor(opts.colorCore, 1.32);
+    const clampedEdge = this.clampVfxColor(opts.colorEdge, 1.15);
+    const duration = Math.min(opts.duration ?? 0.30, 0.36);
     const geo = opts.wide ? this.wideArcGeo : this.arcGeo;
 
     const makeMat = (isInk: boolean) =>
@@ -226,8 +244,8 @@ export class VfxSystem {
         uniforms: {
           uProg: { value: 0 },
           uReverse: { value: opts.reverse ? 1 : 0 },
-          uCore: { value: isInk ? new THREE.Color('#08131d') : opts.colorCore.clone() },
-          uEdge: { value: isInk ? new THREE.Color('#132c3d') : opts.colorEdge.clone() },
+          uCore: { value: isInk ? new THREE.Color('#08131d') : clampedCore.clone() },
+          uEdge: { value: isInk ? new THREE.Color('#132c3d') : clampedEdge.clone() },
           uIsInk: { value: isInk ? 1 : 0 },
         },
         vertexShader: /* glsl */ `
@@ -282,12 +300,12 @@ export class VfxSystem {
             if (alpha < 0.02) discard;
 
             if (uIsInk > 0.5) {
-              gl_FragColor = vec4(mix(uCore, uEdge, v), alpha * 0.62 * (1.0 - uProg * 0.65));
+              gl_FragColor = vec4(mix(uCore, uEdge, v), alpha * 0.42 * (1.0 - uProg * 0.7));
             } else {
-              // Crisp cyan/gold blade core without bleaching into solid white
-              vec3 col = mix(uEdge, uCore, clamp(razorCore * 1.15 + n * 0.25, 0.0, 1.0));
-              col *= (1.05 + razorCore * 0.55);
-              gl_FragColor = vec4(col, alpha * (1.0 - smoothstep(0.65, 1.0, uProg)));
+              // Crisp readable Honor-of-Kings sword crescent without obscuring hero/enemies
+              vec3 col = mix(uEdge, uCore, clamp(razorCore * 1.05 + n * 0.2, 0.0, 1.0));
+              col *= (0.86 + razorCore * 0.34);
+              gl_FragColor = vec4(col, alpha * 0.68 * (1.0 - smoothstep(0.58, 1.0, uProg)));
             }
           }
         `,
@@ -319,6 +337,12 @@ export class VfxSystem {
     color: THREE.Color;
     duration: number;
   }): void {
+    while (this.arrays.length >= 3) {
+      const old = this.arrays.shift()!;
+      this.group.remove(old.mesh);
+      old.mat.dispose();
+    }
+    const clampedCol = this.clampVfxColor(opts.color, 1.12);
     const mat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
@@ -327,7 +351,7 @@ export class VfxSystem {
       uniforms: {
         uTime: { value: 0 },
         uProg: { value: 0 },
-        uColor: { value: opts.color.clone() },
+        uColor: { value: clampedCol },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -365,7 +389,7 @@ export class VfxSystem {
           float fade = smoothstep(0.0, 0.14, uProg) * (1.0 - smoothstep(0.72, 1.0, uProg));
           if (mask * fade < 0.02) discard;
 
-          gl_FragColor = vec4(uColor * 1.08, mask * fade * 0.64);
+          gl_FragColor = vec4(uColor * 0.92, mask * fade * 0.34);
         }
       `,
     });
@@ -383,11 +407,19 @@ export class VfxSystem {
    * (y >= 11m) with rotating golden/azure Bagua-rune rings and vortex sparks.
    */
   spawnSkySwordGate(pos: THREE.Vector3, radius: number, color: THREE.Color, duration = 1.6): void {
-    const gateY = pos.y >= 11.0 && pos.y <= 14.5 ? pos.y : clamp(11.6 + Math.min(2.6, radius * 0.25), 11.0, 14.5);
+    // Allow at most 1 overhead Sky Gate at once so overlapping sky curtains NEVER block the combat camera!
+    while (this.skyGates.length >= 1) {
+      const old = this.skyGates.shift()!;
+      this.group.remove(old.group);
+      for (const m of old.ownedMats) m.dispose();
+      for (const geo of old.ownedGeos) geo.dispose();
+    }
+    const clampedCol = this.clampVfxColor(color, 1.10);
+    const gateY = 15.4;
     const gateGroup = new THREE.Group();
     gateGroup.position.set(pos.x, gateY, pos.z);
     gateGroup.rotation.order = 'YXZ';
-    gateGroup.rotation.x = -Math.PI / 2 + 0.16;
+    gateGroup.rotation.x = -Math.PI / 2;
 
     const cloudMat = new THREE.ShaderMaterial({
       transparent: true,
@@ -397,7 +429,7 @@ export class VfxSystem {
       uniforms: {
         uTime: { value: 0 },
         uProg: { value: 0 },
-        uColor: { value: color.clone() },
+        uColor: { value: clampedCol.clone() },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -436,7 +468,7 @@ export class VfxSystem {
           vec3 voidCol = vec3(0.03, 0.05, 0.11);
           vec3 rimCol = mix(uColor * 0.72, vec3(1.15, 0.95, 0.48), 0.28);
           vec3 col = mix(voidCol, rimCol, clamp(rimGlow * 0.85 + swirl * 0.25, 0.0, 1.0));
-          float alpha = cloudMask * open * 0.82;
+          float alpha = cloudMask * open * 0.24;
           if (alpha < 0.02) discard;
           gl_FragColor = vec4(col, alpha);
         }
@@ -491,8 +523,8 @@ export class VfxSystem {
           if (mask * fade < 0.02) discard;
 
           vec3 goldTint = vec3(1.55, 1.22, 0.48);
-          vec3 col = mix(uColor * 1.15, goldTint, clamp(ring2 + trigrams * 0.5, 0.0, 0.65));
-          gl_FragColor = vec4(col, mask * fade * 0.78);
+          vec3 col = mix(uColor * 0.95, goldTint * 0.72, clamp(ring2 + trigrams * 0.5, 0.0, 0.65));
+          gl_FragColor = vec4(col, mask * fade * 0.36);
         }
       `,
     });
@@ -528,21 +560,21 @@ export class VfxSystem {
           float ring = smoothstep(0.045, 0.01, abs(r - 0.78));
           float eye = smoothstep(0.75, 0.0, r) * (0.45 + 0.55 * rays);
           float fade = smoothstep(0.0, 0.14, uProg) * (1.0 - smoothstep(0.74, 1.0, uProg));
-          float alpha = (ring + eye * 0.72) * fade * 0.7;
+          float alpha = (ring + eye * 0.55) * fade * 0.28;
           if (alpha < 0.02) discard;
-          gl_FragColor = vec4(uColor * 1.35, alpha);
+          gl_FragColor = vec4(uColor * 1.0, alpha);
         }
       `,
     });
 
     const cloudMesh = new THREE.Mesh(this.planeGeo, cloudMat);
-    cloudMesh.scale.setScalar(radius * 2.5);
+    cloudMesh.scale.setScalar(radius * 1.18);
     const runeMesh = new THREE.Mesh(this.planeGeo, runeMat);
     runeMesh.position.z = -0.04;
-    runeMesh.scale.setScalar(radius * 2.15);
+    runeMesh.scale.setScalar(radius * 1.12);
     const innerMesh = new THREE.Mesh(this.planeGeo, innerMat);
     innerMesh.position.z = -0.12;
-    innerMesh.scale.setScalar(radius * 1.35);
+    innerMesh.scale.setScalar(radius * 0.85);
 
     gateGroup.add(cloudMesh, runeMesh, innerMesh);
     this.group.add(gateGroup);
@@ -809,9 +841,9 @@ export class VfxSystem {
             * smoothstep(0.18, 0.35, r) * (1.0 - smoothstep(0.75, 0.95, r));
           float tick = step(0.72, cos(a * 4.0)) * smoothstep(0.09, 0.02, abs(r - 0.65));
           float mask = clamp(outerRing + lockRing * 1.2 + crossHair * 0.7 + tick * 0.5, 0.0, 1.3);
-          float alpha = mask * (0.45 + 0.55 * uProg);
+          float alpha = mask * (0.24 + 0.34 * uProg);
           if (alpha < 0.02) discard;
-          gl_FragColor = vec4(uColor * 1.2, alpha);
+          gl_FragColor = vec4(min(uColor, vec3(1.15)), alpha);
         }
       `,
     });
@@ -820,7 +852,7 @@ export class VfxSystem {
     const reticle = new THREE.Mesh(this.planeGeo, reticleMat);
     reticle.rotation.x = -Math.PI / 2;
     reticle.position.set(opts.targetPos.x, 0.055, opts.targetPos.z);
-    reticle.scale.setScalar(giant ? 5.6 : 1.9);
+    reticle.scale.setScalar(giant ? 3.8 : 1.18);
 
     g.visible = false;
     reticle.visible = false;
@@ -853,13 +885,19 @@ export class VfxSystem {
   }
 
   /** High-simulation cracked-stone & glowing molten-ember ground scorch decal on heavy impacts/skills. */
-  spawnGroundCrater(pos: THREE.Vector3, radius: number, color: THREE.Color, duration = 3.4): void {
+  spawnGroundCrater(pos: THREE.Vector3, radius: number, color: THREE.Color, duration = 2.0): void {
+    while (this.craters.length >= 5) {
+      const old = this.craters.shift()!;
+      this.group.remove(old.mesh);
+      old.mat.dispose();
+    }
+    const clampedCol = this.clampVfxColor(color, 1.05);
     const mat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       uniforms: {
         uProg: { value: 0 },
-        uColor: { value: color.clone() },
+        uColor: { value: clampedCol },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -884,8 +922,8 @@ export class VfxSystem {
           float emberGlow = pow(1.0 - clamp(uProg * 1.45, 0.0, 1.0), 1.6);
           float fadeOut = 1.0 - smoothstep(0.62, 1.0, uProg);
           vec3 scorchCol = vec3(0.05, 0.055, 0.07);
-          vec3 col = mix(scorchCol, uColor * 1.35, clamp(crack * (0.45 + emberGlow * 1.2), 0.0, 1.0));
-          float alpha = clamp(coreChar * 0.56 + crack * 0.85, 0.0, 0.92) * fadeOut;
+          vec3 col = mix(scorchCol, uColor * 0.95, clamp(crack * (0.40 + emberGlow * 0.78), 0.0, 1.0));
+          float alpha = clamp(coreChar * 0.30 + crack * 0.54, 0.0, 0.58) * fadeOut;
           if (alpha < 0.02) discard;
           gl_FragColor = vec4(col, alpha);
         }
@@ -980,14 +1018,20 @@ export class VfxSystem {
     endScale: number,
     duration: number,
   ): void {
+    while (this.rings.length >= 10) {
+      const old = this.rings.shift()!;
+      this.group.remove(old.mesh);
+      old.mat.dispose();
+    }
+    const clampedCol = this.clampVfxColor(color, 1.15);
     const mat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       uniforms: {
-        uColor: { value: color.clone() },
-        uOpacity: { value: 0.62 },
+        uColor: { value: clampedCol },
+        uOpacity: { value: 0.36 },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -1032,12 +1076,19 @@ export class VfxSystem {
     count = 12,
     rng: () => number = Math.random,
   ): void {
+    const clampedCol = this.clampVfxColor(color, 1.30);
+    const trimmedCount = Math.max(2, Math.min(12, Math.round(count * 0.58)));
+    while (this.sparks.length + trimmedCount > 48 && this.sparks.length > 0) {
+      const old = this.sparks.shift()!;
+      this.group.remove(old.mesh);
+      old.mat.dispose();
+    }
     const dir = tangentDir.lengthSq() > 1e-4 ? tangentDir.clone().normalize() : new THREE.Vector3(1, 0.2, 0);
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < trimmedCount; i++) {
       const mat = new THREE.MeshBasicMaterial({
-        color,
+        color: clampedCol,
         transparent: true,
-        opacity: 1,
+        opacity: 0.78,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
@@ -1067,17 +1118,23 @@ export class VfxSystem {
   spawnAfterimage(
     pos: THREE.Vector3,
     yaw: number,
-    color = new THREE.Color(0.35, 1.55, 1.85),
+    color = new THREE.Color(0.35, 1.25, 1.45),
     sourceRoot?: THREE.Object3D,
   ): void {
+    while (this.ghosts.length >= 3) {
+      const old = this.ghosts.shift()!;
+      this.group.remove(old.group);
+      old.mat.dispose();
+      for (const g of old.ownedGeos) g.dispose();
+    }
     const mat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.FrontSide,
       uniforms: {
-        uColor: { value: color.clone() },
-        uOpacity: { value: 0.68 },
+        uColor: { value: this.clampVfxColor(color, 1.15) },
+        uOpacity: { value: 0.34 },
       },
       vertexShader: /* glsl */ `
         varying vec3 vNormalV;
@@ -1196,15 +1253,17 @@ export class VfxSystem {
     sizeZ: number,
     color = new THREE.Color(1.9, 0.28, 0.34),
   ): TelegraphHandle {
+    // Crisp Honor-of-Kings NormalBlending danger telegraph: sharp warning rim + subtle translucent interior so hero & enemies stay 100% readable!
+    const clampedTeleCol = this.clampVfxColor(color, 1.0);
     const mat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       uniforms: {
         uProg: { value: 0 },
         uKind: { value: kind === 'circle' ? 0 : kind === 'fan' ? 1 : 2 },
-        uColor: { value: color.clone() },
+        uColor: { value: clampedTeleCol },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -1257,8 +1316,10 @@ export class VfxSystem {
             mask = clamp(border + front * 1.4 + fill, 0.0, 1.4);
           }
 
-          vec3 col = mix(uColor, vec3(2.4, 1.85, 1.1), smoothstep(0.75, 1.0, uProg));
-          gl_FragColor = vec4(col, mask * 0.68);
+          vec3 col = mix(uColor, vec3(1.0, 0.82, 0.45), smoothstep(0.75, 1.0, uProg));
+          float rimAlpha = clamp(border * 0.72 + (mask - fill) * 0.45, 0.0, 0.78);
+          float fillAlpha = clamp(fill * 0.48, 0.0, 0.24);
+          gl_FragColor = vec4(col, clamp(max(rimAlpha, fillAlpha), 0.0, 0.76));
         }
       `,
     });

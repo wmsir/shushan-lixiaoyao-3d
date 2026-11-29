@@ -1,4 +1,5 @@
 import iconYujian from '../assets/icon-yujian.jpg';
+import { getActivePlatformProfile } from '../platform/PlatformProfile';
 import iconWanjian from '../assets/icon-wanjian.jpg';
 import iconTianjian from '../assets/icon-tianjian.jpg';
 import iconHulu from '../assets/icon-hulu.jpg';
@@ -265,70 +266,7 @@ const SKILL_MAX_CD = {
   F: 1.5,
 };
 
-interface ComboCodexEntry {
-  num: string;
-  name: string;
-  descHtml: string;
-  isUlt?: boolean;
-}
-
-const COMBO_CODEX_ENTRIES: readonly ComboCodexEntry[] = [
-  {
-    num: '1',
-    name: '普攻四连',
-    descHtml: '左键 / J / 出剑 ×4 破霸体',
-  },
-  {
-    num: '2',
-    name: '踏剑追影',
-    descHtml: 'Q 命中挂印 → 再按 Q 瞬身追斩（<b>+20剑意 · -1.5s万剑CD</b>）',
-  },
-  {
-    num: '3',
-    name: '剑印引雷',
-    descHtml: 'Q 挂印 → E 万剑诀（额外 <b>+4</b> 追踪天剑 <b>+25%</b> 伤）',
-  },
-  {
-    num: '4',
-    name: '流云破势',
-    descHtml: 'Space 极限闪避 / K 弹反 → 普攻（<b>流云拔刀斩</b> / <b>破势处决</b>）',
-  },
-  {
-    num: '5',
-    name: '万剑归宗',
-    descHtml: '6秒内打满 <b>3种不同招印</b>（斩/御/万/身）→ 点金色 <b>万剑归宗</b> 或按 <b>R</b> <b>免费双大招</b>',
-    isUlt: true,
-  },
-];
-
-const COMBO_CODEX_ENTRIES_MOBILE: readonly ComboCodexEntry[] = [
-  {
-    num: '1',
-    name: '普攻四连',
-    descHtml: '连点「出剑」×4 触发剑气破霸体',
-  },
-  {
-    num: '2',
-    name: '踏剑追影',
-    descHtml: '点「御剑」命中挂印 → 再点「踏剑」瞬身追斩（<b>+20剑意 · -1.5s万剑CD</b>）',
-  },
-  {
-    num: '3',
-    name: '剑印引雷',
-    descHtml: '点「御剑」挂印 → 点「万剑」额外 <b>+4</b> 追踪天剑 <b>+25%</b> 伤',
-  },
-  {
-    num: '4',
-    name: '流云破势',
-    descHtml: '点「闪避」极限闪身 / 点「弹反」→ 点「出剑」触发 <b>流云斩 / 破势处决</b>',
-  },
-  {
-    num: '5',
-    name: '万剑归宗',
-    descHtml: '6秒内打满 <b>3种不同招印</b>（斩/御/万/身）→ 点金色 <b>万剑归宗</b> <b>免费双大招</b>',
-    isUlt: true,
-  },
-];
+// Combo codex entries are supplied exclusively by the active PlatformProfile (apps/mobile vs apps/desktop)
 
 const ARMOR_SWATCH_COLORS: Record<string, [string, string]> = {
   arm_qingshan: ['#8ea8b8', '#2a4a64'],
@@ -634,7 +572,20 @@ export class HudController {
   private readonly settingsPillBtns = Array.from(
     document.querySelectorAll<HTMLButtonElement>('#settings-overlay .settings-pill-btn[data-setting-group]'),
   );
+  private readonly mpModalOverlay = this.q('#mp-modal-overlay');
   private readonly mpLobbyDrawer = this.q('#mp-lobby-drawer');
+  private readonly mpConnLabel = this.q('#mp-conn-label');
+  private readonly mpActiveHeroChip = this.q('#mp-active-hero-chip');
+  private readonly mpStageLabel = this.q('#mp-stage-label');
+  private readonly mpPaneCreate = this.q('#mp-pane-create');
+  private readonly mpPaneJoin = this.q('#mp-pane-join');
+  private readonly mpTabBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.mp-tab-btn'));
+  private readonly mpRecentPeersEl = this.q('#mp-recent-peers');
+  private readonly mpRoomCodeBox = this.q('#mp-room-code-box');
+  private readonly mpRoomCodeVal = this.q('#mp-room-code-val');
+  private readonly mpCopyCodeBtn = this.q('#btn-mp-copy-code');
+  private readonly mpPartySlotsEl = this.q('#mp-party-slots');
+  private activeMpRoomCode = '';
 
   private readonly shopPreviewStage = this.q('#shop-preview-stage');
   private readonly shopEquippedSlotsEl = this.q('#shop-equipped-slots');
@@ -956,15 +907,69 @@ export class HudController {
       const muted = this.callbacks.onToggleMute();
       this.syncMuteButtons(muted);
     });
+    const toggleMpModal = (open: boolean) => {
+      this.mpModalOverlay.classList.toggle('visible', open);
+      this.mpLobbyDrawer.classList.toggle('mp-drawer-open', open);
+      this.titleOverlay.classList.toggle('mp-drawer-open', open);
+      if (open) {
+        this.refreshMpModalContext();
+      }
+    };
     this.q('#btn-open-mp-drawer').addEventListener('click', (e) => {
       e.stopPropagation();
-      const open = this.mpLobbyDrawer.classList.toggle('mp-drawer-open');
-      this.titleOverlay.classList.toggle('mp-drawer-open', open);
+      toggleMpModal(!this.mpModalOverlay.classList.contains('visible'));
+    });
+    const mpEntryCard = document.querySelector<HTMLElement>('#btn-open-mp-card');
+    mpEntryCard?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleMpModal(true);
     });
     this.q('#btn-close-mp-drawer').addEventListener('click', (e) => {
       e.stopPropagation();
-      this.mpLobbyDrawer.classList.remove('mp-drawer-open');
-      this.titleOverlay.classList.remove('mp-drawer-open');
+      toggleMpModal(false);
+    });
+    this.mpModalOverlay.addEventListener('click', (e) => {
+      if (e.target === this.mpModalOverlay) {
+        toggleMpModal(false);
+      }
+    });
+    for (const tabBtn of this.mpTabBtns) {
+      tabBtn.addEventListener('click', () => {
+        const tab = tabBtn.dataset.mpTab === 'join' ? 'join' : 'create';
+        this.switchMpTab(tab);
+      });
+    }
+    this.q('#btn-mp-stage-prev').addEventListener('click', () => {
+      const next = this.selectedStage <= 1 ? CAMPAIGN_STAGES.length : this.selectedStage - 1;
+      this.selectedStage = next;
+      this.updateSelectedStageLabels();
+      this.refreshMpModalContext();
+    });
+    this.q('#btn-mp-stage-next').addEventListener('click', () => {
+      const next = this.selectedStage >= CAMPAIGN_STAGES.length ? 1 : this.selectedStage + 1;
+      this.selectedStage = next;
+      this.updateSelectedStageLabels();
+      this.refreshMpModalContext();
+    });
+    this.mpCopyCodeBtn.addEventListener('click', () => {
+      if (!this.activeMpRoomCode) return;
+      const copyDone = () => {
+        this.mpCopyCodeBtn.textContent = '✓ 已复制';
+        window.setTimeout(() => {
+          this.mpCopyCodeBtn.textContent = '📋 复制';
+        }, 1800);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(this.activeMpRoomCode).then(copyDone).catch(copyDone);
+      } else {
+        copyDone();
+      }
+    });
+    this.mpCodeInput.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.q('#btn-mp-join').click();
+      }
     });
     this.q('#btn-open-dungeon').addEventListener('click', () => this.openTrialsHub());
     this.q('#btn-open-campaign').addEventListener('click', () => this.openCampaignMap());
@@ -1482,6 +1487,11 @@ export class HudController {
         this.setShopPreviewFullscreen(false);
         return;
       }
+      if (e.code === 'Escape' && this.mpModalOverlay.classList.contains('visible')) {
+        e.preventDefault();
+        this.closeMpLobby();
+        return;
+      }
       if (e.code === 'Escape' && this.settingsOverlay.classList.contains('visible')) {
         e.preventDefault();
         this.closeSettings();
@@ -1646,7 +1656,7 @@ export class HudController {
     this.tGlyphTEl.textContent = def.glyph;
     this.nameTEl.textContent = def.name;
     this.tLblTEl.textContent = def.shortName;
-    this.slotT.title = `${def.name}：${def.desc}（快捷键 T）`;
+    this.slotT.title = getActivePlatformProfile().talismanSlotTitle(def.name, def.desc);
     this.titleTalismanPill.textContent = `法宝·${def.name}`;
   }
 
@@ -1747,7 +1757,7 @@ export class HudController {
       tog.type = 'button';
       tog.className = `inrun-toggle-pill${on ? '' : ' off'}`;
       tog.textContent = on ? '局内升级:开' : '局内升级:关';
-      tog.title = '开启后每关击杀妖魔可升至 Lv.8，每级三选一强化 Q/E/R 技能';
+      tog.title = getActivePlatformProfile().inRunToggleTooltip;
       tog.addEventListener('click', () => {
         this.callbacks.onToggleInRunLevel?.(!on);
       });
@@ -1806,8 +1816,59 @@ export class HudController {
   }
 
   openMpLobby(): void {
+    this.mpModalOverlay.classList.add('visible');
     this.mpLobbyDrawer.classList.add('mp-drawer-open');
     this.titleOverlay.classList.add('mp-drawer-open');
+    this.refreshMpModalContext();
+  }
+
+  closeMpLobby(): void {
+    this.mpModalOverlay.classList.remove('visible');
+    this.mpLobbyDrawer.classList.remove('mp-drawer-open');
+    this.titleOverlay.classList.remove('mp-drawer-open');
+  }
+
+  private switchMpTab(tab: 'create' | 'join'): void {
+    for (const btn of this.mpTabBtns) {
+      btn.classList.toggle('active', btn.dataset.mpTab === tab);
+    }
+    this.mpPaneCreate.classList.toggle('active', tab === 'create');
+    this.mpPaneJoin.classList.toggle('active', tab === 'join');
+    if (tab === 'join') {
+      this.renderMpRecentPeers();
+      window.setTimeout(() => this.mpCodeInput.focus(), 40);
+    }
+  }
+
+  private refreshMpModalContext(): void {
+    const st = getStageDef(this.selectedStage);
+    this.mpStageLabel.textContent = `第 ${st.id} 关 · ${st.name}`;
+    const heroId = this.saveStore?.getActiveHeroId() ?? 'xiaoyao';
+    const heroDef = PLAYABLE_HEROES.find((h) => h.id === heroId) ?? PLAYABLE_HEROES[0];
+    this.mpActiveHeroChip.textContent = `出战：${heroDef.name}`;
+    this.renderMpRecentPeers();
+  }
+
+  private renderMpRecentPeers(): void {
+    const peers = this.saveStore?.getSocialPlayers() ?? [];
+    if (peers.length === 0) {
+      this.mpRecentPeersEl.innerHTML =
+        '<span class="mp-recent-empty">暂无近期同门记录 · 创建房间后分享 4 位房间码即可邀请好友跨端联机</span>';
+      return;
+    }
+    this.mpRecentPeersEl.innerHTML = '';
+    for (const p of peers.slice(0, 6)) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'mp-peer-chip';
+      const modeLbl = p.mode === 'solo' ? '1v1' : '组队';
+      chip.innerHTML = `<span class="mp-peer-name">${p.name}</span><span class="mp-peer-meta">${modeLbl} · ${p.lastRoomCode}</span>`;
+      chip.addEventListener('click', () => {
+        this.mpCodeInput.value = p.lastRoomCode;
+        this.mpCodeInput.focus();
+      });
+      this.mpRecentPeersEl.appendChild(chip);
+    }
   }
 
   isInRunLevelUpOpen(): boolean {
@@ -2477,11 +2538,7 @@ export class HudController {
   }
 
   isMobileUi(): boolean {
-    return (
-      window.matchMedia('(pointer: coarse)').matches ||
-      window.innerWidth <= 960 ||
-      this.appRoot.classList.contains('mobile-mode')
-    );
+    return getActivePlatformProfile().isMobile;
   }
 
   getActiveShopCategory(): EquipCategory | 'bag' {
@@ -3399,18 +3456,18 @@ export class HudController {
   }
 
   applyMobileMode(enabled: boolean): void {
-    this.appRoot.classList.toggle('mobile-mode', enabled);
+    const plat = getActivePlatformProfile();
+    const effectiveMobile = plat.isMobile || enabled;
+    this.appRoot.classList.toggle('mobile-mode', effectiveMobile);
     this.pauseDesc.textContent = '暂歇剑势，随时继续试剑。';
     this.lastMobileCodexState = this.isMobileUi();
     this.populateComboCodex(this.q('#title-combo-codex'));
     this.populateComboCodex(this.q('#pause-combo-codex'));
     this.syncShopPreviewButtonLabels();
-    if (enabled) {
+    if (effectiveMobile) {
       this.setWheelForced(true);
-      this.titleTagline.textContent = '写实 3D 仙侠五章二十五关闯关 · 三星评星与剑道境界养成 · 手机双摇杆王者轮盘 · 跨端双人联机。';
-    } else {
-      this.titleTagline.textContent = '写实 3D 仙侠五章二十五关闯关 · 三星评星与剑道境界养成 · 电脑联盟鼠标 / 手机王者轮盘 · 跨端双人联机。';
     }
+    this.titleTagline.textContent = plat.titleTagline;
   }
 
   setWheelForced(enabled: boolean): void {
@@ -3424,8 +3481,41 @@ export class HudController {
     this.heroTitleName.textContent = name;
   }
 
-  setMpLobbyStatus(text: string, connected: boolean, showLeave = false): void {
+  setMpLobbyStatus(
+    text: string,
+    connected: boolean,
+    showLeave = false,
+    roomMeta?: { roomCode?: string; mode?: 'coop' | 'solo'; members?: Array<{ name: string; role: 'host' | 'guest' }> },
+  ): void {
     this.mpConnDot.classList.toggle('online', connected);
+    this.mpConnLabel.textContent = showLeave ? '房间等待中' : connected ? '已连通联机阁' : '联机就绪';
+
+    if (roomMeta?.roomCode) {
+      this.activeMpRoomCode = roomMeta.roomCode;
+      this.mpRoomCodeVal.textContent = roomMeta.roomCode.split('').join(' ');
+      this.mpRoomCodeBox.style.display = 'inline-flex';
+      const maxSeats = roomMeta.mode === 'solo' ? 2 : 4;
+      const members = roomMeta.members ?? [];
+      const seatsHtml: string[] = [];
+      for (let i = 0; i < maxSeats; i++) {
+        const m = members[i];
+        if (m) {
+          seatsHtml.push(
+            `<div class="mp-seat filled"><span class="mp-seat-role">${m.role === 'host' ? '房主' : '同门'}</span><span class="mp-seat-name">${m.name}</span></div>`,
+          );
+        } else {
+          seatsHtml.push(`<div class="mp-seat waiting"><span class="mp-seat-dot"></span><span>等待同门...</span></div>`);
+        }
+      }
+      this.mpPartySlotsEl.innerHTML = seatsHtml.join('');
+      this.mpPartySlotsEl.style.display = 'grid';
+    } else if (!showLeave) {
+      this.activeMpRoomCode = '';
+      this.mpRoomCodeBox.style.display = 'none';
+      this.mpPartySlotsEl.innerHTML = '';
+      this.mpPartySlotsEl.style.display = 'none';
+    }
+
     if (!text) {
       this.mpStatusBar.classList.remove('visible');
       this.mpStatusText.textContent = '';
@@ -3474,6 +3564,7 @@ export class HudController {
     if (mode !== 'title') {
       this.campaignOverlay.classList.remove('visible');
       this.codexOverlay.classList.remove('visible');
+      this.mpModalOverlay.classList.remove('visible');
       this.mpLobbyDrawer.classList.remove('mp-drawer-open');
       this.titleOverlay.classList.remove('mp-drawer-open');
     }
@@ -4022,7 +4113,7 @@ export class HudController {
   }
 
   private populateComboCodex(container: HTMLElement): void {
-    const entries = this.isMobileUi() ? COMBO_CODEX_ENTRIES_MOBILE : COMBO_CODEX_ENTRIES;
+    const entries = getActivePlatformProfile().comboCodex;
     const rowsHtml = entries.map(
       (entry) => `
       <div class="combo-codex-row${entry.isUlt ? ' is-ult' : ''}">
@@ -5126,9 +5217,25 @@ export class HudController {
     ctx.restore();
   }
 
+  private detachedStubs?: Map<string, HTMLElement>;
+
   private q(sel: string): HTMLElement {
     const el = document.querySelector<HTMLElement>(sel);
-    if (!el) throw new Error(`Missing HUD element: ${sel}`);
-    return el;
+    if (el) return el;
+    // Platform-separated HTML cleanly omits opposite-platform controls (desktop medallions on mobile, touch wheel on desktop)
+    const isPlatformOptional =
+      /^#(?:touch-controls|btn-skill-[qer]|btn-heal|btn-talisman|btn-attack|btn-dodge|btn-block|btn-lol-toggle|btn-wheel-toggle|btn-world-mute|btn-camp-mute|t-sweep-[qerft]|t-cd-[qert]|t-glyph-t|t-lbl-t|t-gourd-count|t-atk-lbl|t-img-|slot-[qerft]|sweep-[qerft]|cd-[qert]|glyph-t|name-t|gourd-count|img-)/.test(
+        sel,
+      );
+    if (isPlatformOptional) {
+      if (!this.detachedStubs) this.detachedStubs = new Map();
+      let stub = this.detachedStubs.get(sel);
+      if (!stub) {
+        stub = document.createElement(sel.includes('img-') ? 'img' : 'div');
+        this.detachedStubs.set(sel, stub);
+      }
+      return stub;
+    }
+    throw new Error(`Missing HUD element: ${sel}`);
   }
 }

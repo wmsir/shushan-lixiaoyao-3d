@@ -1,4 +1,5 @@
 import './retention-overlay.css';
+import { getActivePlatformProfile } from '../platform/PlatformProfile';
 import type { CampaignSaveStore } from '../game/CampaignData';
 import {
   ACHIEVEMENTS,
@@ -531,10 +532,11 @@ export class RetentionOverlay {
 
   private renderTalismans(store: CampaignSaveStore): void {
     const equippedId = store.getEquippedTalisman();
+    const plat = getActivePlatformProfile();
     this.bodyEl.innerHTML = `
       <div class="checkin-banner" style="margin-bottom:14px;">
         <div>
-          <strong style="color:#ffe29a;font-size:15px;">随身法宝 · 召唤师技能（快捷键 T / 手游轮盘小键）</strong>
+          <strong style="color:#ffe29a;font-size:15px;">${plat.talismanSectionTitle}</strong>
           <div style="font-size:12px;color:#c2d4e4;margin-top:3px;">择一随身法宝入阵，战前备战弹窗亦可随时二选一或切换！</div>
         </div>
       </div>
@@ -561,7 +563,7 @@ export class RetentionOverlay {
       `;
       card.addEventListener('click', () => {
         this.callbacks.onSelectTalisman(t.id);
-        this.showToast(`已装备随身法宝【${t.name}】（快捷键 T）`, true);
+        this.showToast(plat.talismanEquippedToast(t.name), true);
         this.render();
       });
       grid.appendChild(card);

@@ -1,0 +1,22 @@
+/* ==========================================================================
+ * @shushan/desktop — Pure Desktop / Web Browser Stylesheet
+ * Evolves independently from @shushan/mobile.
+ * Zero touch joystick, zero mobile wheel clutter, refined widescreen PC layout.
+ * ========================================================================== */
+
+html[data-platform='desktop'] .mobile-only,
+html[data-platform='desktop'] .mobile-drawer-only,
+html[data-platform='desktop'] #touch-controls {
+  display: none !important;
+}
+
+/* Always show the top-right Multiplayer Entry Pill cleanly on Desktop */
+html[data-platform='desktop'] #btn-open-mp-drawer.title-util-pill.mp-pill {
+  display: inline-flex !important;
+}
+
+/* Desktop Centered Multiplayer Modal sizing */
+html[data-platform='desktop'] #mp-lobby-drawer.mp-modal-shell {
+  width: min(92vw, 540px);
+  max-height: min(86vh, 660px);
+}

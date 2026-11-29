@@ -1,4 +1,4 @@
-name: Build & Release Android APK + iOS IPA
+name: Build & Release Mobile (Android APK + iOS IPA) & Desktop Web
 
 on:
   push:
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   build-android:
-    name: Build Capacitor Android APK
+    name: Build Capacitor Android APK (@shushan/mobile)
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -44,8 +44,8 @@ jobs:
       - name: Install Node dependencies
         run: npm ci
 
-      - name: Build production Three.js WebGL2 bundle
-        run: npm run build
+      - name: Build pure Mobile WebGL2 bundle (@shushan/mobile)
+        run: npm run build:mobile
 
       - name: Sync Capacitor Android assets & plugins
         run: npx cap sync android
@@ -84,7 +84,7 @@ jobs:
 
       - name: Collect & rename APK deliverables
         run: |
-          APP_VER=$(node -e "const s=require('fs').readFileSync('src/version.ts','utf8');const m=s.match(/APP_VERSION\s*=\s*'([^']+)'/);console.log(m?m[1]:'1.53');")
+          APP_VER=$(node -e "const s=require('fs').readFileSync('packages/core/src/version.ts','utf8');const m=s.match(/APP_VERSION\s*=\s*'([^']+)'/);console.log(m?m[1]:'1.73');")
           mkdir -p apk-out
           cp android/app/build/outputs/apk/release/app-release.apk "apk-out/lixiaoyao-3d-v${APP_VER}-release.apk"
           cp android/app/build/outputs/apk/debug/app-debug.apk "apk-out/lixiaoyao-3d-v${APP_VER}-debug.apk"
@@ -98,7 +98,7 @@ jobs:
           retention-days: 30
 
   build-ios:
-    name: Build Capacitor iOS Unsigned IPA
+    name: Build Capacitor iOS Unsigned IPA (@shushan/mobile)
     runs-on: macos-15-intel
     timeout-minutes: 35
 
@@ -115,8 +115,8 @@ jobs:
       - name: Install Node dependencies
         run: npm ci
 
-      - name: Build production Three.js WebGL2 bundle
-        run: npm run build
+      - name: Build pure Mobile WebGL2 bundle (@shushan/mobile)
+        run: npm run build:mobile
 
       - name: Sync Capacitor iOS project
         run: npx cap sync ios
@@ -163,7 +163,7 @@ jobs:
             echo "ERROR: App.app not found at $APP_PATH"
             exit 1
           fi
-          APP_VER=$(node -e "const s=require('fs').readFileSync('src/version.ts','utf8');const m=s.match(/APP_VERSION\s*=\s*'([^']+)'/);console.log(m?m[1]:'1.53');")
+          APP_VER=$(node -e "const s=require('fs').readFileSync('packages/core/src/version.ts','utf8');const m=s.match(/APP_VERSION\s*=\s*'([^']+)'/);console.log(m?m[1]:'1.73');")
           IPA_FILE="ipa-out/li-xiaoyao-shushan-3d-v${APP_VER}-unsigned.ipa"
           mkdir -p ipa-out Payload
           cp -R "$APP_PATH" Payload/App.app
@@ -199,8 +199,8 @@ jobs:
       - name: Install Node dependencies
         run: npm ci
 
-      - name: Build production Three.js WebGL2 bundle
-        run: npm run build
+      - name: Build pure Mobile WebGL2 bundle (@shushan/mobile)
+        run: npm run build:mobile
 
       - name: Sync Capacitor iOS project
         run: npx cap sync ios
@@ -247,7 +247,7 @@ jobs:
             echo "ERROR: App.app not found at $APP_PATH"
             exit 1
           fi
-          APP_VER=$(node -e "const s=require('fs').readFileSync('src/version.ts','utf8');const m=s.match(/APP_VERSION\s*=\s*'([^']+)'/);console.log(m?m[1]:'1.53');")
+          APP_VER=$(node -e "const s=require('fs').readFileSync('packages/core/src/version.ts','utf8');const m=s.match(/APP_VERSION\s*=\s*'([^']+)'/);console.log(m?m[1]:'1.73');")
           IPA_FILE="ipa-out/li-xiaoyao-shushan-3d-v${APP_VER}-unsigned.ipa"
           mkdir -p ipa-out Payload
           cp -R "$APP_PATH" Payload/App.app
@@ -263,10 +263,45 @@ jobs:
           path: ipa-out/*.ipa
           retention-days: 30
 
+  build-desktop-web:
+    name: Build Desktop / Browser Web Bundle (@shushan/desktop)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Build pure Desktop Web bundle (@shushan/desktop)
+        run: npm run build:desktop
+
+      - name: Package Desktop Web ZIP
+        run: |
+          APP_VER=$(node -e "const s=require('fs').readFileSync('packages/core/src/version.ts','utf8');const m=s.match(/APP_VERSION\s*=\s*'([^']+)'/);console.log(m?m[1]:'1.73');")
+          mkdir -p web-out
+          (cd apps/desktop/dist && zip -qry "../../../web-out/lixiaoyao-3d-v${APP_VER}-desktop-web.zip" .)
+          ls -lh web-out
+
+      - name: Upload Desktop Web Artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: lixiaoyao-desktop-web
+          path: web-out/*.zip
+          retention-days: 30
+
   publish-release:
     name: Publish GitHub Release
-    needs: [build-android, build-ios, build-ios-fallback]
-    if: ${{ always() && needs.build-android.result == 'success' && (needs.build-ios.result == 'success' || needs.build-ios-fallback.result == 'success') }}
+    needs: [build-android, build-ios, build-ios-fallback, build-desktop-web]
+    if: ${{ always() && needs.build-android.result == 'success' && needs.build-desktop-web.result == 'success' && (needs.build-ios.result == 'success' || needs.build-ios-fallback.result == 'success') }}
     runs-on: ubuntu-latest
 
     steps:
@@ -285,15 +320,22 @@ jobs:
           name: lixiaoyao-ios-ipa
           path: release-assets
 
+      - name: Download Desktop Web ZIP
+        uses: actions/download-artifact@v7
+        with:
+          name: lixiaoyao-desktop-web
+          path: release-assets
+
       - name: Prepare release tag & verify assets
         id: meta
         run: |
           ls -lh release-assets
-          APP_VER=$(node -e "const s=require('fs').readFileSync('src/version.ts','utf8');const m=s.match(/APP_VERSION\s*=\s*'([^']+)'/);console.log(m?m[1]:'1.53');")
+          APP_VER=$(node -e "const s=require('fs').readFileSync('packages/core/src/version.ts','utf8');const m=s.match(/APP_VERSION\s*=\s*'([^']+)'/);console.log(m?m[1]:'1.73');")
           echo "ver=${APP_VER}" >> "$GITHUB_OUTPUT"
           test -s "release-assets/lixiaoyao-3d-v${APP_VER}-release.apk"
           test -s "release-assets/lixiaoyao-3d-v${APP_VER}-debug.apk"
           test -s "release-assets/li-xiaoyao-shushan-3d-v${APP_VER}-unsigned.ipa"
+          test -s "release-assets/lixiaoyao-3d-v${APP_VER}-desktop-web.zip"
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG_NAME="${GITHUB_REF_NAME}"
           elif git ls-remote --tags origin "refs/tags/v${APP_VER}" | grep -q "refs/tags/v${APP_VER}"; then
@@ -305,21 +347,22 @@ jobs:
 
           COMMIT_MSG="$(git log -1 --pretty=%B)"
           {
-            echo "### 仙剑 · 锁妖剑台 ${TAG_NAME}（Android APK + iOS IPA 自动发版）"
+            echo "### 仙剑 · 锁妖剑台 ${TAG_NAME}（手机端 Android/iOS + 电脑浏览器端独立工程自动发版）"
             echo ""
             echo "#### 本次更新"
             echo "${COMMIT_MSG}"
             echo ""
-            echo "#### 安装说明"
-            echo "- **Android 手机**：直接下载 \`lixiaoyao-3d-v${APP_VER}-release.apk\` 安装即可（\`-debug.apk\` 为调试包）。"
-            echo "- **iPhone (iOS)**：下载 \`li-xiaoyao-shushan-3d-v${APP_VER}-unsigned.ipa\`，在电脑端用 **Sideloadly / AltStore / 爱思助手** 登录 Apple ID 侧载安装（巨魔 TrollStore 可直接安装）。"
+            echo "#### 分端交付物"
+            echo "- **Android 手机端（\`@shushan/mobile\`）**：下载 \`lixiaoyao-3d-v${APP_VER}-release.apk\` 安装（\`-debug.apk\` 为调试包，纯净手游体验零电脑提示）。"
+            echo "- **iPhone iOS 端（\`@shushan/mobile\`）**：下载 \`li-xiaoyao-shushan-3d-v${APP_VER}-unsigned.ipa\`，用 **Sideloadly / AltStore / 爱思助手** 侧载安装（TrollStore 可直装）。"
+            echo "- **电脑 / 浏览器端（\`@shushan/desktop\`）**：下载 \`lixiaoyao-3d-v${APP_VER}-desktop-web.zip\` 解压部署至任意静态 Web 服务器即可游玩。"
           } > release-notes.md
 
-      - name: Publish GitHub Release with Android APK & iOS IPA
+      - name: Publish GitHub Release with Mobile & Desktop Assets
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: "仙剑·锁妖剑台 ${{ steps.meta.outputs.tag }} (Android + iOS)"
+          name: "仙剑·锁妖剑台 ${{ steps.meta.outputs.tag }} (Mobile + Desktop)"
           make_latest: true
           generate_release_notes: true
           body_path: release-notes.md

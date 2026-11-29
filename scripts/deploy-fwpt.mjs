@@ -65,9 +65,9 @@ if (cfg.single) {
     stdio: 'inherit',
   });
 } else {
-  const distDir = path.resolve('dist');
+  const distDir = path.resolve('apps/desktop/dist');
   if (!fs.existsSync(path.join(distDir, 'index.html'))) {
-    throw new Error('dist/index.html not found. Run npm run build first.');
+    throw new Error('apps/desktop/dist/index.html not found. Run npm run build:desktop first.');
   }
   console.log(`Uploading dist/ static bundle to ${target}:${cfg.remotePath}/ ...`);
   execFileSync('scp', [...scpArgs, '-r', path.join(distDir, 'index.html'), path.join(distDir, 'assets'), `${target}:${cfg.remotePath}/`], {
