@@ -22,6 +22,7 @@ import {
   createLacquerWoodTexture,
   createLavaCrustMaps,
   createOpenWorldTerrainMaps,
+  createPaintedFoliageTexture,
   createShushanSkyDome,
   createSoftParticleTexture,
   createStreamStoneMaps,
@@ -491,9 +492,9 @@ export class ShushanArena {
       bumpMap: stoneMaps.bumpMap,
       bumpScale: 0.11,
       roughnessMap: stoneMaps.roughnessMap,
-      roughness: 0.9,
+      roughness: 0.86,
       metalness: 0.04,
-      color: new THREE.Color('#9fb2c7'),
+      color: new THREE.Color('#dce6ec'),
     });
 
     const terrace = new THREE.Mesh(new THREE.CylinderGeometry(19.6, 20.8, 1.4, 32), this.floorMat);
@@ -502,7 +503,7 @@ export class ShushanArena {
     this.terraceMesh = terrace;
     this.group.add(terrace);
 
-    this.cliffMat = new THREE.MeshStandardMaterial({ color: '#1b2430', roughness: 0.96, metalness: 0.02 });
+    this.cliffMat = new THREE.MeshStandardMaterial({ color: '#587886', roughness: 0.92, metalness: 0.02 });
     const cliff = new THREE.Mesh(
       new THREE.CylinderGeometry(20.6, 13.0, 22, 16),
       this.cliffMat,
@@ -513,8 +514,8 @@ export class ShushanArena {
 
     const trimMat = new THREE.MeshStandardMaterial({
       map: carvedTex,
-      color: '#8493a6',
-      roughness: 0.82,
+      color: '#dce4ec',
+      roughness: 0.78,
       metalness: 0.08,
     });
     this.trimMat = trimMat;
@@ -596,11 +597,11 @@ export class ShushanArena {
           );
           float pulse = 0.82 + 0.18 * sin(uTime * 1.8 - r * 4.5);
 
-          vec3 jadeGold = mix(vec3(0.22, 0.76, 0.80), vec3(0.92, 0.74, 0.34), smoothstep(0.38, 0.94, r));
-          vec3 bossCrimson = mix(vec3(0.90, 0.24, 0.34), vec3(0.84, 0.52, 0.26), smoothstep(0.25, 0.9, r));
+          vec3 jadeGold = mix(vec3(0.24, 0.88, 0.86), vec3(1.0, 0.82, 0.36), smoothstep(0.38, 0.94, r));
+          vec3 bossCrimson = mix(vec3(0.98, 0.28, 0.36), vec3(0.96, 0.62, 0.28), smoothstep(0.25, 0.9, r));
           vec3 col = mix(jadeGold, bossCrimson, uBossIntensity);
 
-          float alpha = pattern * pulse * (0.42 + uBossIntensity * 0.16);
+          float alpha = pattern * pulse * (0.58 + uBossIntensity * 0.22);
           gl_FragColor = vec4(col, alpha);
         }
       `,
@@ -750,25 +751,27 @@ export class ShushanArena {
     });
     const stoneBaseMat = new THREE.MeshStandardMaterial({
       map: carvedTex,
-      color: '#8897aa',
-      roughness: 0.82,
+      color: '#d8e4ec',
+      roughness: 0.78,
       metalness: 0.06,
       transparent: true,
       opacity: 1,
     });
     const roofMat = new THREE.MeshStandardMaterial({
-      color: '#1b2b3b',
-      roughness: 0.58,
-      metalness: 0.2,
+      color: '#2c7084',
+      emissive: new THREE.Color('#10303c'),
+      emissiveIntensity: 0.24,
+      roughness: 0.48,
+      metalness: 0.24,
       transparent: true,
       opacity: 1,
     });
     const goldMat = new THREE.MeshStandardMaterial({
-      color: '#d4af5e',
-      roughness: 0.36,
-      metalness: 0.72,
-      emissive: new THREE.Color('#3b2a0b'),
-      emissiveIntensity: 0.35,
+      color: '#f0cc74',
+      roughness: 0.30,
+      metalness: 0.78,
+      emissive: new THREE.Color('#5a3e10'),
+      emissiveIntensity: 0.38,
       transparent: true,
       opacity: 1,
     });
@@ -909,8 +912,8 @@ export class ShushanArena {
 
       const matStone = new THREE.MeshStandardMaterial({
         map: carvedTex,
-        color: '#8899ad',
-        roughness: 0.8,
+        color: '#d4e2ec',
+        roughness: 0.76,
         metalness: 0.08,
         transparent: true,
         opacity: 1,
@@ -981,8 +984,8 @@ export class ShushanArena {
     // Perimeter balustrades using InstancedMesh (1 draw call, 2 geometries total!)
     const railStoneMat = new THREE.MeshStandardMaterial({
       map: carvedTex,
-      color: '#6e7e92',
-      roughness: 0.86,
+      color: '#c8d6e2',
+      roughness: 0.80,
       metalness: 0.06,
     });
     const postGeo = new THREE.BoxGeometry(0.42, 1.15, 0.42);
@@ -1019,20 +1022,20 @@ export class ShushanArena {
     const lCapGeo = new THREE.ConeGeometry(0.66, 0.48, 6);
     const lanternStoneMat = new THREE.MeshStandardMaterial({
       map: carvedTex,
-      color: '#7a8a9c',
-      roughness: 0.84,
+      color: '#cfdce6',
+      roughness: 0.78,
     });
     const lanternBronzeMat = new THREE.MeshStandardMaterial({
-      color: '#b88444',
-      emissive: new THREE.Color('#472909'),
-      emissiveIntensity: 0.32,
-      roughness: 0.38,
-      metalness: 0.65,
+      color: '#e4ba64',
+      emissive: new THREE.Color('#644010'),
+      emissiveIntensity: 0.36,
+      roughness: 0.34,
+      metalness: 0.72,
     });
     const roofCapMat = new THREE.MeshStandardMaterial({
       map: lacquerTex,
-      color: '#4f3834',
-      roughness: 0.68,
+      color: '#b4483a',
+      roughness: 0.56,
     });
     const flameMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 1.15, 0.42) });
 
@@ -1093,16 +1096,28 @@ export class ShushanArena {
   }
 
   private buildPinesAndRocks(carvedTex: THREE.CanvasTexture): void {
-    const barkMat = new THREE.MeshStandardMaterial({ color: '#3b2d26', roughness: 0.94 });
-    const needleMat = new THREE.MeshStandardMaterial({
-      color: '#1b473c',
+    const pineFoliageTex = createPaintedFoliageTexture('pine');
+    this.sharedTextures.add(pineFoliageTex);
+    const barkMat = new THREE.MeshStandardMaterial({
+      color: '#84583e',
+      emissive: new THREE.Color('#24140a'),
+      emissiveIntensity: 0.16,
       roughness: 0.88,
+    });
+    const needleMat = new THREE.MeshStandardMaterial({
+      map: pineFoliageTex,
+      color: '#6ec47e',
+      emissive: new THREE.Color('#1c4c2c'),
+      emissiveIntensity: 0.28,
+      roughness: 0.78,
       metalness: 0.02,
     });
     const rockMat = new THREE.MeshStandardMaterial({
       map: carvedTex,
-      color: '#445263',
-      roughness: 0.92,
+      color: '#9cb2be',
+      emissive: new THREE.Color('#1a2c34'),
+      emissiveIntensity: 0.14,
+      roughness: 0.86,
       metalness: 0.04,
       flatShading: true,
     });
@@ -1254,24 +1269,23 @@ export class ShushanArena {
         varying float vEdge;
         varying float vDist;
         void main() {
-          // Multi-band Chinese ink-wash gradation: misty teal-gold valley -> luminous ink-teal flank -> moonlit jade-gold crest
+          // Honor-of-Kings Qinglv-Shanshui (青绿山水) sunlit turquoise-jade & warm golden mist ridges!
           float farMix = smoothstep(66.0, 112.0, vDist);
-          vec3 inkCore = mix(vec3(0.14, 0.26, 0.36), vec3(0.20, 0.35, 0.45), farMix);
-          vec3 valleyMist = mix(uFogColor * 1.5 + vec3(0.12, 0.22, 0.28), vec3(0.36, 0.54, 0.60), 0.38);
-          vec3 warmHaze = vec3(0.80, 0.68, 0.48);
+          vec3 inkCore = mix(vec3(0.28, 0.54, 0.58), vec3(0.40, 0.64, 0.72), farMix);
+          vec3 valleyMist = mix(uFogColor * 1.15 + vec3(0.18, 0.24, 0.24), vec3(0.76, 0.88, 0.88), 0.52);
+          vec3 warmHaze = vec3(1.0, 0.88, 0.66);
 
-          // Layered horizontal valley mist bands drifting across lower slopes
           float mistBand = 0.5 + 0.5 * sin(vWorldY * 0.42 + uTime * 0.18 + vEdge * 3.0);
-          float lowerMist = (1.0 - smoothstep(0.06, 0.60, vH)) * (0.65 + 0.35 * mistBand);
-          vec3 col = mix(inkCore, valleyMist, clamp(lowerMist + farMix * 0.28, 0.0, 0.88));
+          float lowerMist = (1.0 - smoothstep(0.06, 0.62, vH)) * (0.68 + 0.32 * mistBand);
+          vec3 col = mix(inkCore, valleyMist, clamp(lowerMist + farMix * 0.34, 0.0, 0.90));
 
-          // Luminous cyan-gold atmospheric horizon rim along upper karst silhouette
-          float crestRim = smoothstep(0.68, 0.98, vH);
-          vec3 rimCol = mix(vec3(0.42, 0.76, 0.84), warmHaze, 0.42 + 0.25 * farMix);
-          col += rimCol * crestRim * (0.30 + 0.14 * farMix);
+          // Sunlit golden-jade crest rim along upper karst silhouette
+          float crestRim = smoothstep(0.64, 0.98, vH);
+          vec3 rimCol = mix(vec3(0.58, 0.90, 0.82), warmHaze, 0.52 + 0.22 * farMix);
+          col += rimCol * crestRim * (0.34 + 0.16 * farMix);
 
           float edgeFade = 1.0 - smoothstep(0.74, 1.0, vEdge);
-          float alpha = smoothstep(-15.0, -2.5, vWorldY) * edgeFade * mix(0.68, 0.50, farMix);
+          float alpha = smoothstep(-15.0, -2.5, vWorldY) * edgeFade * mix(0.72, 0.54, farMix);
           if (alpha < 0.01) discard;
           gl_FragColor = vec4(col, alpha);
         }
@@ -1345,10 +1359,10 @@ export class ShushanArena {
         varying float vH;
         varying float vTint;
         void main() {
-          vec3 rootCol = vec3(0.06, 0.13, 0.11);
-          vec3 tipCol = mix(vec3(0.14, 0.27, 0.22), vec3(0.21, 0.33, 0.25), vTint);
+          vec3 rootCol = vec3(0.18, 0.44, 0.28);
+          vec3 tipCol = mix(vec3(0.44, 0.76, 0.42), vec3(0.62, 0.84, 0.44), vTint);
           vec3 col = mix(rootCol, tipCol, smoothstep(0.0, 1.0, vH));
-          col += vec3(0.05, 0.09, 0.11) * pow(vH, 2.5);
+          col += vec3(0.14, 0.18, 0.08) * pow(vH, 2.2);
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -1537,37 +1551,36 @@ export class ShushanArena {
   }
 
   private buildFloatingImmortalPeaks(carvedTex: THREE.CanvasTexture, lacquerTex: THREE.CanvasTexture): void {
-    // Sculpted moonlit slate-granite floating immortal mountain crags with jade spirit-vein crystals,
-    // animated silver-cyan waterfall curtains + bottom mist plumes, warm golden-lit Daoist pavilions,
-    // and drifting cloud rings encircling each floating peak (all shared geometries/materials!).
+    // Sculpted Honor-of-Kings sunlit celadon-limestone floating immortal crags, emerald moss caps,
+    // turquoise-glazed imperial Daoist pavilions, golden finials, and luminous cloud-sea rings!
     const rockMat = new THREE.MeshStandardMaterial({
       map: carvedTex,
-      color: '#344b60',
-      emissive: new THREE.Color('#0f2230'),
-      emissiveIntensity: 0.30,
-      roughness: 0.88,
-      metalness: 0.06,
+      color: '#8eb2c2',
+      emissive: new THREE.Color('#2c4e60'),
+      emissiveIntensity: 0.42,
+      roughness: 0.82,
+      metalness: 0.05,
     });
     const capMat = new THREE.MeshStandardMaterial({
       map: carvedTex,
-      color: '#2b4749',
-      emissive: new THREE.Color('#0e2324'),
-      emissiveIntensity: 0.24,
-      roughness: 0.9,
+      color: '#5ea872',
+      emissive: new THREE.Color('#225236'),
+      emissiveIntensity: 0.36,
+      roughness: 0.84,
     });
     const roofMat = new THREE.MeshStandardMaterial({
       map: lacquerTex,
-      color: '#2d5768',
-      emissive: new THREE.Color('#15333f'),
-      emissiveIntensity: 0.38,
-      roughness: 0.52,
-      metalness: 0.32,
+      color: '#4298ae',
+      emissive: new THREE.Color('#1d586e'),
+      emissiveIntensity: 0.46,
+      roughness: 0.46,
+      metalness: 0.28,
     });
     const goldMat = new THREE.MeshStandardMaterial({
-      color: '#e0bc6c',
-      emissive: new THREE.Color('#7a5116'),
-      emissiveIntensity: 0.54,
-      roughness: 0.30,
+      color: '#f4d27c',
+      emissive: new THREE.Color('#96681c'),
+      emissiveIntensity: 0.62,
+      roughness: 0.26,
       metalness: 0.84,
     });
     const warmWindowMat = new THREE.MeshBasicMaterial({
@@ -2359,8 +2372,13 @@ export class ShushanArena {
     const spireGeo = new THREE.DodecahedronGeometry(1.0, 1);
     const trunkGeo = new THREE.CylinderGeometry(0.24, 0.38, 2.4, 6);
     const padGeo = new THREE.DodecahedronGeometry(1.0, 1);
-    const cliffBarkMat = new THREE.MeshStandardMaterial({ color: '#3b2d26', roughness: 0.94 });
-    const cliffNeedleMat = new THREE.MeshStandardMaterial({ color: '#1b4a3e', roughness: 0.88 });
+    const cliffBarkMat = new THREE.MeshStandardMaterial({ color: '#84583e', roughness: 0.88 });
+    const cliffNeedleMat = new THREE.MeshStandardMaterial({
+      color: '#4ea868',
+      emissive: new THREE.Color('#184428'),
+      emissiveIntensity: 0.24,
+      roughness: 0.78,
+    });
 
     for (const sp of cliffSpecs) {
       const cliffGroup = new THREE.Group();
@@ -2552,8 +2570,8 @@ export class ShushanArena {
         varying float vH;
         void main() {
           float node = smoothstep(0.08, 0.0, abs(fract(vH * 7.0) - 0.5));
-          vec3 col = mix(vec3(0.08, 0.28, 0.20), vec3(0.20, 0.52, 0.34), vH);
-          col = mix(col, vec3(0.45, 0.68, 0.42), node * 0.45);
+          vec3 col = mix(vec3(0.22, 0.54, 0.34), vec3(0.46, 0.80, 0.44), vH);
+          col = mix(col, vec3(0.76, 0.90, 0.56), node * 0.50);
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -2578,7 +2596,7 @@ export class ShushanArena {
       fragmentShader: /* glsl */ `
         varying float vH;
         void main() {
-          vec3 col = mix(vec3(0.09, 0.32, 0.24), vec3(0.24, 0.58, 0.38), vH);
+          vec3 col = mix(vec3(0.24, 0.58, 0.38), vec3(0.56, 0.86, 0.48), vH);
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -3121,8 +3139,8 @@ export class ShushanArena {
       pGroup.position.set(px, 0, pz);
       const matStone = new THREE.MeshStandardMaterial({
         map: carvedTex,
-        color: '#8899ad',
-        roughness: 0.8,
+        color: '#d4e2ec',
+        roughness: 0.76,
         metalness: 0.08,
         transparent: true,
         opacity: 1,
@@ -3386,21 +3404,26 @@ export class ShushanArena {
     },
   ): THREE.Group {
     const campWoodTex = this.getCampWoodTexture();
+    const peachTex = createPaintedFoliageTexture('peach');
+    this.sharedTextures.add(peachTex);
     const peachBarkMat =
       mats?.bark ??
       new THREE.MeshStandardMaterial({
         map: campWoodTex,
-        color: '#4c322c',
-        roughness: 0.9,
+        color: '#885842',
+        emissive: new THREE.Color('#24120c'),
+        emissiveIntensity: 0.14,
+        roughness: 0.86,
         transparent: true,
         opacity: 1,
       });
     const peachBlossomMat =
       mats?.blossom ??
       new THREE.MeshStandardMaterial({
-        color: '#ff96bc',
-        emissive: new THREE.Color('#5a1d34'),
-        emissiveIntensity: 0.38,
+        map: peachTex,
+        color: '#ffa8c8',
+        emissive: new THREE.Color('#6a2844'),
+        emissiveIntensity: 0.32,
         roughness: 0.72,
         transparent: true,
         opacity: 1,
@@ -3408,9 +3431,10 @@ export class ShushanArena {
     const peachBlossomLightMat =
       mats?.blossomLight ??
       new THREE.MeshStandardMaterial({
-        color: '#ffc6dc',
-        emissive: new THREE.Color('#6a2740'),
-        emissiveIntensity: 0.42,
+        map: peachTex,
+        color: '#ffd6e6',
+        emissive: new THREE.Color('#7a3250'),
+        emissiveIntensity: 0.34,
         roughness: 0.68,
         transparent: true,
         opacity: 1,
@@ -3419,8 +3443,8 @@ export class ShushanArena {
       mats?.rock ??
       new THREE.MeshStandardMaterial({
         map: this.carvedTex,
-        color: '#3b4e52',
-        roughness: 0.9,
+        color: '#8fa8b2',
+        roughness: 0.86,
         flatShading: true,
       });
     const pTrunkGeo = geos?.trunk ?? new THREE.CylinderGeometry(0.24, 0.42, 3.2, 7);
@@ -6790,8 +6814,8 @@ export class ShushanArena {
     // 3. Biome-specific stone, cliff, sky, mist, and particle palettes
     const ch =
       this.lastStageNum <= 5 ? 1 : this.lastStageNum <= 10 ? 2 : this.lastStageNum <= 15 ? 3 : this.lastStageNum <= 20 ? 4 : 5;
-    const stageSkyTint = ch === 5 ? '#9ac6ff' : ch === 4 ? '#c46c86' : ch === 3 ? '#d88b68' : ch === 2 ? '#a88ce0' : '#ffffff';
-    const stageFloorHex = ch === 5 ? '#6c7ba8' : ch === 4 ? '#927488' : ch === 3 ? '#ab8879' : ch === 2 ? '#8e86b2' : '#9fb2c7';
+    const stageSkyTint = ch === 5 ? '#c6dcff' : ch === 4 ? '#f0b8c8' : ch === 3 ? '#f4cca8' : ch === 2 ? '#d6c8f6' : '#ffffff';
+    const stageFloorHex = ch === 5 ? '#96aad0' : ch === 4 ? '#b8a4b0' : ch === 3 ? '#c4b09e' : ch === 2 ? '#ada8c8' : '#b4c2be';
 
     const palette: Record<WorldBiome, {
       floor: string;
@@ -6811,115 +6835,115 @@ export class ShushanArena {
     }> = {
       bamboo_canyon: {
         floor: stageFloorHex,
-        cliff: '#1b2430',
-        trim: '#8493a6',
-        canyonCliff: '#6b8896',
-        cliffCrest: '#2c4a48',
-        streamBed: '#5a868d',
-        slab: '#4e6c73',
-        bridgeDeck: '#7f9aa8',
+        cliff: '#5e7e8c',
+        trim: '#d8e4ec',
+        canyonCliff: '#9ab8c4',
+        cliffCrest: '#5ea474',
+        streamBed: '#74a8b0',
+        slab: '#96b4bc',
+        bridgeDeck: '#d6e6ee',
         skyTint: stageSkyTint,
-        skyAdd: '#000000',
-        mist: '#ffffff',
-        fogMountain: '#132334',
-        petal: '#ffe0eb',
-        orb: '#e0ffea',
+        skyAdd: '#081822',
+        mist: '#f6fcff',
+        fogMountain: '#6ea8bc',
+        petal: '#ffe4ee',
+        orb: '#e8ffef',
       },
       peach_shrine: {
-        floor: '#bca6b8',
-        cliff: '#281d2c',
-        trim: '#a48d9e',
-        canyonCliff: '#827386',
-        cliffCrest: '#4f3a4a',
-        streamBed: '#6d5e6b',
-        slab: '#70606f',
-        bridgeDeck: '#9e889b',
-        skyTint: '#f4bfd2',
-        skyAdd: '#2c0e1c',
-        mist: '#f8aec8',
-        fogMountain: '#2d1828',
-        petal: '#ffb4d0',
-        orb: '#ffd8b0',
+        floor: '#c8b6c2',
+        cliff: '#7c647e',
+        trim: '#e2d2dc',
+        canyonCliff: '#b6a4b8',
+        cliffCrest: '#8c6882',
+        streamBed: '#9e8c9c',
+        slab: '#b6a4b4',
+        bridgeDeck: '#e4d6e0',
+        skyTint: '#ffdae8',
+        skyAdd: '#2c1420',
+        mist: '#ffd0e2',
+        fogMountain: '#a87c9a',
+        petal: '#ffbdd6',
+        orb: '#ffe4bc',
       },
       sword_graveyard: {
-        floor: '#7f7d9c',
-        cliff: '#151522',
-        trim: '#6e6d88',
-        canyonCliff: '#52566e',
-        cliffCrest: '#2a2e3e',
-        streamBed: '#3c3c54',
-        slab: '#404258',
-        bridgeDeck: '#686b86',
-        skyTint: '#aa96d8',
-        skyAdd: '#130b24',
-        mist: '#9482c4',
-        fogMountain: '#17132a',
-        petal: '#b8a8dc',
-        orb: '#b488ff',
+        floor: '#b8bad4',
+        cliff: '#4a4e70',
+        trim: '#b2b4d0',
+        canyonCliff: '#868ca8',
+        cliffCrest: '#5e6688',
+        streamBed: '#707498',
+        slab: '#8288a8',
+        bridgeDeck: '#b8bce0',
+        skyTint: '#cfc2f0',
+        skyAdd: '#181430',
+        mist: '#b8a8e4',
+        fogMountain: '#666a96',
+        petal: '#cfc0ee',
+        orb: '#c69eff',
       },
       lava_abyss: {
-        floor: '#48383d',
-        cliff: '#120b0d',
-        trim: '#4a383c',
-        canyonCliff: '#362629',
-        cliffCrest: '#261414',
-        streamBed: '#2d1e20',
-        slab: '#221a1d',
-        bridgeDeck: '#4a3639',
-        skyTint: '#e27c5e',
-        skyAdd: '#3c1004',
-        mist: '#d8663c',
-        fogMountain: '#2c100a',
-        petal: '#ff7b2a',
-        orb: '#ffc44d',
+        floor: '#9a7c78',
+        cliff: '#583834',
+        trim: '#a4827c',
+        canyonCliff: '#845e56',
+        cliffCrest: '#6c3e32',
+        streamBed: '#724a44',
+        slab: '#7a5852',
+        bridgeDeck: '#a2807a',
+        skyTint: '#f4a886',
+        skyAdd: '#461808',
+        mist: '#ee8858',
+        fogMountain: '#8a4634',
+        petal: '#ff9044',
+        orb: '#ffd468',
       },
       celestial_sanctum: {
-        floor: '#dceef6',
-        cliff: '#20384e',
-        trim: '#c8e0ec',
-        canyonCliff: '#84a6be',
-        cliffCrest: '#628aa6',
-        streamBed: '#82b6cc',
-        slab: '#b6d8e6',
-        bridgeDeck: '#cce4f0',
-        skyTint: '#ccecff',
-        skyAdd: '#0e283c',
-        mist: '#9ee6ff',
-        fogMountain: '#16324a',
-        petal: '#dff6ff',
-        orb: '#ffe88a',
+        floor: '#eaf6fc',
+        cliff: '#628aa6',
+        trim: '#e4f2f8',
+        canyonCliff: '#a4c8dc',
+        cliffCrest: '#7eb2ce',
+        streamBed: '#98cce0',
+        slab: '#cce6f2',
+        bridgeDeck: '#e6f4fa',
+        skyTint: '#def4ff',
+        skyAdd: '#143248',
+        mist: '#ccf0ff',
+        fogMountain: '#76b0d0',
+        petal: '#ebfbff',
+        orb: '#fff0a4',
       },
       astral_void: {
-        floor: '#6c7ba8',
-        cliff: '#141936',
-        trim: '#7898c8',
-        canyonCliff: '#4d6090',
-        cliffCrest: '#2a3c68',
-        streamBed: '#384c7c',
-        slab: '#4a5f8e',
-        bridgeDeck: '#6e86b8',
-        skyTint: '#9ac6ff',
-        skyAdd: '#101438',
-        mist: '#7ad4ff',
-        fogMountain: '#111632',
-        petal: '#82f2ff',
-        orb: '#ffdf88',
+        floor: '#a8b8e0',
+        cliff: '#3e4c80',
+        trim: '#b2c8ee',
+        canyonCliff: '#7c90c2',
+        cliffCrest: '#5a72ae',
+        streamBed: '#647cb6',
+        slab: '#7e94c8',
+        bridgeDeck: '#a8bce6',
+        skyTint: '#bcd8ff',
+        skyAdd: '#141e4c',
+        mist: '#9ee2ff',
+        fogMountain: '#4c62a0',
+        petal: '#9af6ff',
+        orb: '#ffe69c',
       },
       haven_camp: {
-        floor: '#a8b0bc',
-        cliff: '#1f2632',
-        trim: '#8f94a0',
-        canyonCliff: '#6b8896',
-        cliffCrest: '#344c4a',
-        streamBed: '#5a868d',
-        slab: '#566d74',
-        bridgeDeck: '#859aa6',
-        skyTint: '#f2d4c2',
-        skyAdd: '#1d110a',
-        mist: '#f2cfa8',
-        fogMountain: '#221c28',
-        petal: '#ffc8da',
-        orb: '#ffd47e',
+        floor: '#bcc4be',
+        cliff: '#647e88',
+        trim: '#dce0dc',
+        canyonCliff: '#9cb6be',
+        cliffCrest: '#629e74',
+        streamBed: '#7aa6ae',
+        slab: '#9cb6bc',
+        bridgeDeck: '#dae4e6',
+        skyTint: '#ffe8d4',
+        skyAdd: '#22180e',
+        mist: '#fae2c4',
+        fogMountain: '#849aa8',
+        petal: '#ffd2e2',
+        orb: '#ffe094',
       },
     };
 

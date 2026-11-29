@@ -43,18 +43,18 @@ const ATMOSPHERE_PRESETS: Record<
   AtmosphereThemeId,
   { tint: [number, number, number]; exposure: number; contrast: number; vignette: number }
 > = {
-  moonlit: { tint: [0.98, 1.01, 1.05], exposure: 1.06, contrast: 1.055, vignette: 0.16 },
-  ink_frost: { tint: [0.93, 1.02, 1.12], exposure: 1.08, contrast: 1.075, vignette: 0.19 },
-  golden_dawn: { tint: [1.10, 1.02, 0.90], exposure: 1.12, contrast: 1.045, vignette: 0.14 },
-  astral_violet: { tint: [1.04, 0.96, 1.14], exposure: 1.05, contrast: 1.065, vignette: 0.20 },
+  moonlit: { tint: [1.01, 1.01, 1.02], exposure: 1.03, contrast: 1.075, vignette: 0.10 },
+  ink_frost: { tint: [0.95, 1.02, 1.09], exposure: 1.04, contrast: 1.08, vignette: 0.12 },
+  golden_dawn: { tint: [1.08, 1.02, 0.92], exposure: 1.06, contrast: 1.065, vignette: 0.09 },
+  astral_violet: { tint: [1.04, 0.97, 1.11], exposure: 1.02, contrast: 1.075, vignette: 0.13 },
 };
 
 const FilmicGradeShader = {
   uniforms: {
     tDiffuse: { value: null },
-    uContrast: { value: 1.055 },
-    uVignette: { value: 0.16 },
-    uTintColor: { value: new THREE.Vector3(1, 1, 1) },
+    uContrast: { value: 1.075 },
+    uVignette: { value: 0.10 },
+    uTintColor: { value: new THREE.Vector3(1.01, 1.01, 1.02) },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -74,15 +74,19 @@ const FilmicGradeShader = {
       vec4 tex = texture2D(tDiffuse, vUv);
       vec3 col = tex.rgb;
       float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      // Subtle Xianxia split-toning: cool moonlight slate shadows, warm golden-jade highlights
-      vec3 shadowTint = vec3(0.95, 1.01, 1.07);
-      vec3 highTint = vec3(1.04, 1.01, 0.96);
-      col *= mix(shadowTint, highTint, smoothstep(0.12, 0.72, lum));
+      // Honor-of-Kings painterly daylight split-toning: luminous cool-jade shadow lift + sunlit golden highlights (ZERO black crush!)
+      vec3 shadowTint = vec3(0.96, 1.03, 1.08);
+      vec3 highTint = vec3(1.06, 1.02, 0.95);
+      col *= mix(shadowTint, highTint, smoothstep(0.14, 0.76, lum));
+      col += vec3(0.012, 0.022, 0.028) * (1.0 - smoothstep(0.0, 0.24, lum));
+      // Crisp HoK painter vibrance lift (+12% saturation on midtones so foliage, lacquer, jade & hero armor pop!)
+      float l2 = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(l2), col, 1.12);
       col *= uTintColor;
       col = (col - 0.5) * uContrast + 0.5;
       col = max(col, vec3(0.0));
       float d = length(vUv - vec2(0.5));
-      float vig = smoothstep(0.92, 0.32, d);
+      float vig = smoothstep(0.98, 0.38, d);
       col *= mix(1.0 - uVignette, 1.0, vig);
       gl_FragColor = vec4(col, tex.a);
     }
@@ -185,11 +189,12 @@ export class RenderPipeline {
         varying vec3 vPos;
         void main() {
           vec3 d = normalize(vPos);
-          vec3 zenith = vec3(0.08, 0.16, 0.34);
-          vec3 horizon = vec3(0.28, 0.46, 0.62);
-          vec3 ground = vec3(0.11, 0.14, 0.18);
+          // Radiant Honor-of-Kings sunlit azure sky + warm sunlit cloud horizon + vibrant jade-stone ground bounce
+          vec3 zenith = vec3(0.32, 0.62, 0.94);
+          vec3 horizon = vec3(0.86, 0.93, 0.89);
+          vec3 ground = vec3(0.36, 0.54, 0.48);
           vec3 col = d.y >= 0.0
-            ? mix(horizon, zenith, smoothstep(0.0, 0.65, d.y))
+            ? mix(horizon, zenith, smoothstep(0.0, 0.68, d.y))
             : mix(horizon, ground, smoothstep(0.0, -0.45, d.y));
           gl_FragColor = vec4(col, 1.0);
         }
@@ -198,20 +203,20 @@ export class RenderPipeline {
     const skyMesh = new THREE.Mesh(skyGeo, skyMat);
     envScene.add(skyMesh);
 
-    const panelGeo = new THREE.PlaneGeometry(10, 6);
-    const moonMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 2.8, 3.4), side: THREE.DoubleSide });
+    const panelGeo = new THREE.PlaneGeometry(12, 7);
+    const moonMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.4, 2.9, 2.15), side: THREE.DoubleSide });
     const moonPanel = new THREE.Mesh(panelGeo, moonMat);
-    moonPanel.position.set(-10, 12, -12);
+    moonPanel.position.set(12, 14, 12);
     moonPanel.lookAt(0, 0, 0);
 
-    const warmMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.55, 0.92), side: THREE.DoubleSide });
+    const warmMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 2.55, 3.2), side: THREE.DoubleSide });
     const warmPanel = new THREE.Mesh(panelGeo, warmMat);
-    warmPanel.position.set(11, 6, 10);
+    warmPanel.position.set(-12, 10, -12);
     warmPanel.lookAt(0, 0, 0);
 
-    const jadeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.55, 1.85, 1.75), side: THREE.DoubleSide });
+    const jadeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.95, 1.85, 1.65), side: THREE.DoubleSide });
     const jadePanel = new THREE.Mesh(panelGeo, jadeMat);
-    jadePanel.position.set(0, -6, 12);
+    jadePanel.position.set(0, -7, 10);
     jadePanel.lookAt(0, 0, 0);
 
     envScene.add(moonPanel, warmPanel, jadePanel);

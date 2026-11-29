@@ -1180,22 +1180,24 @@ export class Game {
   }
 
   private setupLighting(): void {
-    this.scene.background = new THREE.Color('#0c1522');
-    this.scene.fog = new THREE.FogExp2('#101d2c', 0.0138);
+    // Honor-of-Kings radiant golden-azure sunlit Xianxia atmosphere with linear distance fog (ZERO foreground milkiness!)
+    this.scene.background = new THREE.Color('#66a0be');
+    this.scene.fog = new THREE.Fog('#88bfd0', 44, 175);
     this.scene.environment = this.pipeline.buildMoonlitEnvironment();
-    this.scene.environmentIntensity = 0.72;
+    this.scene.environmentIntensity = 0.82;
 
-    const hemi = new THREE.HemisphereLight('#8fb4d8', '#232026', 1.15);
+    const hemi = new THREE.HemisphereLight('#b6e0fc', '#4a6a5e', 1.24);
     this.scene.add(hemi);
 
-    const moonKey = new THREE.DirectionalLight('#d6e6fa', 2.45);
-    moonKey.position.set(-15, 24, -18);
+    // 3/4 Front-Right Elevated Golden Sunlight Key (rich sunlit relief + crisp soft shadows!)
+    const moonKey = new THREE.DirectionalLight('#fff0d2', 2.34);
+    moonKey.position.set(18, 30, 20);
     moonKey.castShadow = true;
     moonKey.shadow.mapSize.set(2048, 2048);
-    moonKey.shadow.radius = 2.6;
+    moonKey.shadow.radius = 2.8;
     moonKey.shadow.camera.near = 2;
-    moonKey.shadow.camera.far = 68;
-    const sc = 22;
+    moonKey.shadow.camera.far = 76;
+    const sc = 24;
     moonKey.shadow.camera.left = -sc;
     moonKey.shadow.camera.right = sc;
     moonKey.shadow.camera.top = sc;
@@ -1206,12 +1208,13 @@ export class Game {
     this.scene.add(moonKey.target);
     this.moonKeyLight = moonKey;
 
-    const warmFill = new THREE.DirectionalLight('#ffcf9e', 0.92);
-    warmFill.position.set(11, 10, 15);
+    // Cool sky-cyan rim backlight for crisp Honor-of-Kings character/boss silhouette separation
+    const warmFill = new THREE.DirectionalLight('#9ad6fa', 0.96);
+    warmFill.position.set(-16, 18, -20);
     this.scene.add(warmFill);
 
     // Gentle front portrait fill light active only in Title Lobby so stylized 3D anime porcelain skin & eyes shine cleanly without highlight clipping
-    const titleFill = new THREE.DirectionalLight('#fff4e8', 1.08);
+    const titleFill = new THREE.DirectionalLight('#fff5e6', 0.72);
     titleFill.position.set(1.6, 2.7, 6.2);
     titleFill.visible = false;
     this.scene.add(titleFill);
@@ -2367,10 +2370,10 @@ export class Game {
 
   private syncMoonKeyLightToHero(): void {
     if (!this.moonKeyLight) return;
-    const texel = 44 / 2048;
+    const texel = 48 / 2048;
     const sx = Math.round(this.hero.pos.x / texel) * texel;
     const sz = Math.round(this.hero.pos.z / texel) * texel;
-    this.moonKeyLight.position.set(sx - 15, 24, sz - 18);
+    this.moonKeyLight.position.set(sx + 18, 30, sz + 20);
     this.moonKeyLight.target.position.set(sx, 0, sz);
     this.moonKeyLight.target.updateMatrixWorld();
   }
@@ -2378,54 +2381,61 @@ export class Game {
   private applyBiomeAtmosphere(biome: WorldBiome, chDef?: ChapterDef): void {
     this.lastBiomeApplied = biome;
     this.lastChapterApplied = chDef;
-    let bgHex = '#0c1522';
-    let fogHex = '#101d2c';
-    let fogDensity = 0.0138;
+    // Honor-of-Kings luminous atmospheric perspective (never black-crushed smog!)
+    let bgHex = '#6ea8c4';
+    let fogHex = '#8ec4d4';
+    let fogDensity = 0.0052;
     if (biome === 'haven_camp') {
-      bgHex = '#191522';
-      fogHex = '#221b2c';
-      fogDensity = 0.0115;
+      bgHex = '#84a8c0';
+      fogHex = '#c2c8b8';
+      fogDensity = 0.0046;
     } else if (biome === 'peach_shrine') {
-      bgHex = '#161124';
-      fogHex = '#21172f';
-      fogDensity = 0.0128;
+      bgHex = '#a884aa';
+      fogHex = '#dbb4ca';
+      fogDensity = 0.0052;
     } else if (biome === 'sword_graveyard') {
-      bgHex = '#100d1f';
-      fogHex = '#18132d';
-      fogDensity = 0.0132;
+      bgHex = '#565c86';
+      fogHex = '#7c84b0';
+      fogDensity = 0.0060;
     } else if (biome === 'lava_abyss') {
-      bgHex = '#1d0c0c';
-      fogHex = '#2c1210';
-      fogDensity = 0.013;
+      bgHex = '#6e362c';
+      fogHex = '#a45238';
+      fogDensity = 0.0062;
     } else if (biome === 'celestial_sanctum') {
-      bgHex = '#0a1224';
-      fogHex = '#101c36';
-      fogDensity = 0.0124;
+      bgHex = '#7ebce0';
+      fogHex = '#bce4f6';
+      fogDensity = 0.0044;
     } else if (biome === 'astral_void') {
-      bgHex = '#090d22';
-      fogHex = '#101736';
-      fogDensity = 0.0118;
+      bgHex = '#384c88';
+      fogHex = '#5874b6';
+      fogDensity = 0.0054;
     } else if (chDef) {
-      bgHex = chDef.bgHex;
-      fogHex = chDef.fogHex;
-      fogDensity = 0.0138;
+      // Blend chapter mood with luminous Honor-of-Kings sunlit horizon so vistas stay vivid
+      const cBg = new THREE.Color(chDef.bgHex).lerp(new THREE.Color('#6ea8c4'), 0.68);
+      const cFog = new THREE.Color(chDef.fogHex).lerp(new THREE.Color('#8ec4d4'), 0.72);
+      bgHex = '#' + cBg.getHexString();
+      fogHex = '#' + cFog.getHexString();
+      fogDensity = 0.0052;
     }
 
     const bgColor = new THREE.Color(bgHex);
     const fogColor = new THREE.Color(fogHex);
     const theme = this.visualSettings.atmosphereTheme;
     if (theme === 'ink_frost') {
-      bgColor.lerp(new THREE.Color('#162638'), 0.34);
-      fogColor.lerp(new THREE.Color('#1f3448'), 0.36);
+      bgColor.lerp(new THREE.Color('#5a86a8'), 0.34);
+      fogColor.lerp(new THREE.Color('#82b2cc'), 0.36);
     } else if (theme === 'golden_dawn') {
-      bgColor.lerp(new THREE.Color('#2c1c14'), 0.36);
-      fogColor.lerp(new THREE.Color('#3c2618'), 0.38);
+      bgColor.lerp(new THREE.Color('#c88c58'), 0.36);
+      fogColor.lerp(new THREE.Color('#e2b67c'), 0.38);
     } else if (theme === 'astral_violet') {
-      bgColor.lerp(new THREE.Color('#1b1134'), 0.38);
-      fogColor.lerp(new THREE.Color('#271848'), 0.4);
+      bgColor.lerp(new THREE.Color('#5a4698'), 0.38);
+      fogColor.lerp(new THREE.Color('#826ec4'), 0.4);
     }
     this.scene.background = bgColor;
-    this.scene.fog = new THREE.FogExp2(fogColor, fogDensity);
+    // Linear distance fog starting at 44m keeps hero, lobby, enemies, bosses & courtyard 100% razor-crisp
+    // while giving distant mountains & sky vistas dreamy Honor-of-Kings atmospheric depth!
+    const fogFar = Math.round(clamp(0.92 / Math.max(0.004, fogDensity), 145, 200));
+    this.scene.fog = new THREE.Fog(fogColor, 44, fogFar);
   }
 
   private syncLiveHeroCapsFromLoadout(): void {
@@ -7414,12 +7424,12 @@ export class Game {
     const wineRig = new CharacterRig('xiaoyao');
     wineRig.applyHeroAppearance(
       {
-        primaryHex: '#3c2a1e',
-        robeInnerHex: '#e8dcc2',
-        secondaryHex: '#a8762c',
-        accentHex: '#8d2424',
+        primaryHex: '#f4ead4',
+        robeInnerHex: '#f4ead4',
+        secondaryHex: '#c28436',
+        accentHex: '#b22e2a',
         trimHex: '#d8b464',
-        bronzeHex: '#d4a84e',
+        bronzeHex: '#ecc464',
         sheenHex: '#f6d68a',
       },
       {
@@ -7429,6 +7439,9 @@ export class Game {
         trailCore: [2, 1.6, 0.8],
         trailEdge: [1.5, 0.9, 0.2],
       },
+      undefined,
+      undefined,
+      'npc_wine_master',
     );
     wineRig.setWeaponDrawn(false);
     const winePos = new THREE.Vector3(3.65, 0, -0.95);
@@ -10418,6 +10431,44 @@ export class Game {
           return item.name;
         }
         return false;
+      },
+      getAllRigGlbAudit: () => {
+        const enemies = this.enemies.map((e) => ({
+          name: e.name,
+          kind: e.kind,
+          bossArchetype: e.bossArchetype ?? null,
+          glb: e.rig.getGlbStats(),
+        }));
+        const npcs = [
+          this.campNpcWineMaster ? { label: this.campNpcWineMaster.label, glb: this.campNpcWineMaster.rig.getGlbStats() } : null,
+          this.campNpcXuanying ? { label: this.campNpcXuanying.label, glb: this.campNpcXuanying.rig.getGlbStats() } : null,
+        ].filter(Boolean);
+        return {
+          hero: { id: this.saveStore.getActiveHeroId(), glb: this.hero.rig.getGlbStats() },
+          npcs,
+          enemies,
+          allLoaded:
+            this.hero.rig.getGlbStats().loaded &&
+            enemies.every((e) => e.glb.loaded) &&
+            npcs.every((n) => (n as { glb: { loaded: boolean } }).glb.loaded),
+        };
+      },
+      spawnBossShowcase: (variant: 'titan' | 'phantom' | 'inferno' | 'celestial' | 'astral' = 'titan') => {
+        for (const old of this.enemies) {
+          this.scene.remove(old.rig.root);
+        }
+        this.enemies.length = 0;
+        const pos = this.hero.pos.clone().add(new THREE.Vector3(0, 0, -5.2));
+        const boss = createEnemy(999, 'boss', pos, this.rng, {
+          name: `首领试炼 · ${variant}`,
+          bossArchetype: variant,
+          hpMult: 1.5,
+        });
+        boss.yaw = 0;
+        boss.rig.root.rotation.y = 0;
+        this.scene.add(boss.rig.root);
+        this.enemies.push(boss);
+        return boss.rig.getGlbStats();
       },
       getV171DebugState: () => {
         const pet = this.saveStore.getSpiritPetBonuses();

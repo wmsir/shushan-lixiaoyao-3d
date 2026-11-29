@@ -4,6 +4,17 @@ import type { HeroSkinVisual } from '../game/EquipmentData';
 import { clamp, damp, easeOutQuart, lerp, smoothstep, solveTwoBoneIK } from '../utils/math';
 import { applySilhouetteRim, type SilhouetteRimHandle } from './HumanSculpt';
 import type { PoseName } from './CharacterRig';
+import shanwenUrl from '../assets/shanwen-armor.jpg';
+import ironArmorUrl from '../assets/iron-armor.jpg';
+import hanfuBrocadeUrl from '../assets/hanfu-brocade.jpg';
+
+export type GlbBodyBuild =
+  | 'hero_male'
+  | 'hero_female'
+  | 'elder_master'
+  | 'armored_vanguard'
+  | 'heavy_general'
+  | 'sovereign_boss';
 
 export interface HeroGlbStats {
   loaded: boolean;
@@ -11,6 +22,8 @@ export interface HeroGlbStats {
   triangles: number;
   skinned: boolean;
   boneCount: number;
+  bodyBuild?: GlbBodyBuild;
+  skinId?: string;
 }
 
 export const HERO_BONE_NAMES = [
@@ -758,8 +771,25 @@ function computeAnatomicalSkinWeights(
 }
 
 // ============================================================================
-// Non-Destructive Skin-Tone-Preserving Canvas Albedo Variant Generator
+// Multi-Archetype 3D-Coordinate-Aware PBR Albedo + Normal Synthesis & Morphs
 // ============================================================================
+
+type PatternKind = 'none' | 'brocade' | 'iron' | 'shanwen';
+type FaceStyleMode =
+  | 'original'
+  | 'female_fair'
+  | 'female_warm'
+  | 'cool_hero'
+  | 'elder_warm'
+  | 'warrior_fierce'
+  | 'elder_mystic'
+  | 'demon_crimson'
+  | 'boss_sovereign'
+  | 'boss_titan'
+  | 'boss_phantom'
+  | 'boss_inferno'
+  | 'boss_celestial'
+  | 'boss_astral';
 
 interface SkinShaderPreset {
   rimHex: string;
@@ -773,6 +803,16 @@ interface SkinShaderPreset {
   darkTintRgb: [number, number, number];
   darkLift: number;
   saturationBoost: number;
+  hairRgb?: [number, number, number];
+  faceMode?: FaceStyleMode;
+  eyeRgb?: [number, number, number];
+  foreheadMarkRgb?: [number, number, number];
+  patternKind?: PatternKind;
+  patternStrength?: number;
+  roughness?: number;
+  metalness?: number;
+  envMapIntensity?: number;
+  hideGourd?: boolean;
 }
 
 function hexToRgb01(hex: string): [number, number, number] {
@@ -784,66 +824,436 @@ function getSkinShaderPreset(skinVisual: HeroSkinVisual, skinId: string): SkinSh
   if (skinId === 'skin_shuangxue') {
     return {
       rimHex: '#a4e4ff',
-      rimStrength: 0.22,
+      rimStrength: 0.24,
       emissiveHex: '#102e46',
-      emissiveIntensity: 0.09,
-      primaryRgb: hexToRgb01('#eef7ff'),
-      secondaryRgb: hexToRgb01('#7ac4f4'),
-      accentRgb: hexToRgb01('#32a8e0'),
-      metalRgb: hexToRgb01('#dce9f8'),
-      darkTintRgb: hexToRgb01('#3d5d82'),
-      darkLift: 0.16,
+      emissiveIntensity: 0.08,
+      primaryRgb: hexToRgb01('#f2f9ff'),
+      secondaryRgb: hexToRgb01('#7ac8f8'),
+      accentRgb: hexToRgb01('#38b4ec'),
+      metalRgb: hexToRgb01('#e4f0fc'),
+      darkTintRgb: hexToRgb01('#3d5f88'),
+      hairRgb: hexToRgb01('#dce8f6'),
+      darkLift: 0.18,
       saturationBoost: 1.08,
+      patternKind: 'brocade',
+      patternStrength: 0.16,
+      roughness: 0.62,
+      metalness: 0.10,
+      envMapIntensity: 0.68,
     };
   }
   if (skinId === 'skin_chiyan') {
     return {
-      rimHex: '#ff643e',
-      rimStrength: 0.26,
-      emissiveHex: '#340906',
-      emissiveIntensity: 0.11,
-      primaryRgb: hexToRgb01('#30262c'),
-      secondaryRgb: hexToRgb01('#b42024'),
-      accentRgb: hexToRgb01('#ff4e22'),
-      metalRgb: hexToRgb01('#f0a23a'),
-      darkTintRgb: hexToRgb01('#281418'),
-      darkLift: -0.02,
+      rimHex: '#ff7048',
+      rimStrength: 0.28,
+      emissiveHex: '#340b06',
+      emissiveIntensity: 0.10,
+      primaryRgb: hexToRgb01('#483238'),
+      secondaryRgb: hexToRgb01('#cc2a2e'),
+      accentRgb: hexToRgb01('#ff5828'),
+      metalRgb: hexToRgb01('#f6b448'),
+      darkTintRgb: hexToRgb01('#361b20'),
+      hairRgb: hexToRgb01('#2a151c'),
+      darkLift: 0.06,
       saturationBoost: 1.18,
+      patternKind: 'brocade',
+      patternStrength: 0.18,
+      roughness: 0.58,
+      metalness: 0.14,
+      envMapIntensity: 0.70,
     };
   }
   if (skinId === 'skin_zixiao') {
     return {
-      rimHex: '#c288ff',
-      rimStrength: 0.24,
-      emissiveHex: '#1c0c3a',
-      emissiveIntensity: 0.10,
-      primaryRgb: hexToRgb01('#e8e0fa'),
-      secondaryRgb: hexToRgb01('#7648cc'),
-      accentRgb: hexToRgb01('#a664ff'),
-      metalRgb: hexToRgb01('#ebd074'),
-      darkTintRgb: hexToRgb01('#2a1c4e'),
-      darkLift: 0.04,
+      rimHex: '#c892ff',
+      rimStrength: 0.26,
+      emissiveHex: '#1e0e3e',
+      emissiveIntensity: 0.09,
+      primaryRgb: hexToRgb01('#efe8fc'),
+      secondaryRgb: hexToRgb01('#7e50d6'),
+      accentRgb: hexToRgb01('#b06eff'),
+      metalRgb: hexToRgb01('#f2d67c'),
+      darkTintRgb: hexToRgb01('#36245e'),
+      hairRgb: hexToRgb01('#261c46'),
+      darkLift: 0.08,
       saturationBoost: 1.15,
+      patternKind: 'brocade',
+      patternStrength: 0.18,
+      roughness: 0.60,
+      metalness: 0.12,
+      envMapIntensity: 0.68,
     };
   }
   if (skinId === 'skin_jinwu') {
     return {
-      rimHex: '#ffe070',
-      rimStrength: 0.26,
-      emissiveHex: '#301d04',
-      emissiveIntensity: 0.11,
-      primaryRgb: hexToRgb01('#242736'),
-      secondaryRgb: hexToRgb01('#e4a828'),
-      accentRgb: hexToRgb01('#ffb828'),
-      metalRgb: hexToRgb01('#ffe680'),
-      darkTintRgb: hexToRgb01('#221c12'),
-      darkLift: -0.01,
+      rimHex: '#ffe478',
+      rimStrength: 0.28,
+      emissiveHex: '#342006',
+      emissiveIntensity: 0.10,
+      primaryRgb: hexToRgb01('#34384c'),
+      secondaryRgb: hexToRgb01('#eca82c'),
+      accentRgb: hexToRgb01('#ffc438'),
+      metalRgb: hexToRgb01('#ffea8c'),
+      darkTintRgb: hexToRgb01('#302618'),
+      hairRgb: hexToRgb01('#2c2216'),
+      darkLift: 0.06,
       saturationBoost: 1.18,
+      patternKind: 'brocade',
+      patternStrength: 0.20,
+      roughness: 0.54,
+      metalness: 0.22,
+      envMapIntensity: 0.74,
+    };
+  }
+  if (skinId === 'skin_taixu_xian') {
+    return {
+      rimHex: '#7ef6ff',
+      rimStrength: 0.30,
+      emissiveHex: '#14264e',
+      emissiveIntensity: 0.11,
+      primaryRgb: hexToRgb01('#f4f8ff'),
+      secondaryRgb: hexToRgb01('#6a7ef0'),
+      accentRgb: hexToRgb01('#54ecff'),
+      metalRgb: hexToRgb01('#ffe488'),
+      darkTintRgb: hexToRgb01('#344478'),
+      hairRgb: hexToRgb01('#e8f0ff'),
+      faceMode: 'cool_hero',
+      eyeRgb: hexToRgb01('#5ceeff'),
+      foreheadMarkRgb: hexToRgb01('#7cf8ff'),
+      darkLift: 0.14,
+      saturationBoost: 1.16,
+      patternKind: 'brocade',
+      patternStrength: 0.22,
+      roughness: 0.54,
+      metalness: 0.18,
+      envMapIntensity: 0.75,
+    };
+  }
+  if (skinId === 'hero_linger') {
+    return {
+      rimHex: '#8ceaff',
+      rimStrength: 0.24,
+      emissiveHex: '#0e283c',
+      emissiveIntensity: 0.06,
+      primaryRgb: hexToRgb01('#f8fcff'),
+      secondaryRgb: hexToRgb01('#64c8f8'),
+      accentRgb: hexToRgb01('#46e6d4'),
+      metalRgb: hexToRgb01('#f6d884'),
+      darkTintRgb: hexToRgb01('#365a80'),
+      hairRgb: hexToRgb01('#1b2236'),
+      faceMode: 'female_fair',
+      eyeRgb: hexToRgb01('#32b8ff'),
+      foreheadMarkRgb: hexToRgb01('#76f2ff'),
+      darkLift: 0.18,
+      saturationBoost: 1.14,
+      patternKind: 'brocade',
+      patternStrength: 0.18,
+      roughness: 0.62,
+      metalness: 0.08,
+      envMapIntensity: 0.70,
+      hideGourd: true,
+    };
+  }
+  if (skinId === 'hero_yueru') {
+    return {
+      rimHex: '#ff96b8',
+      rimStrength: 0.26,
+      emissiveHex: '#2c0d18',
+      emissiveIntensity: 0.07,
+      primaryRgb: hexToRgb01('#fff4f6'),
+      secondaryRgb: hexToRgb01('#de486c'),
+      accentRgb: hexToRgb01('#ff7490'),
+      metalRgb: hexToRgb01('#f8cc64'),
+      darkTintRgb: hexToRgb01('#5c2438'),
+      hairRgb: hexToRgb01('#2c1a1e'),
+      faceMode: 'female_warm',
+      eyeRgb: hexToRgb01('#d85042'),
+      foreheadMarkRgb: hexToRgb01('#ff6886'),
+      darkLift: 0.14,
+      saturationBoost: 1.16,
+      patternKind: 'brocade',
+      patternStrength: 0.20,
+      roughness: 0.60,
+      metalness: 0.10,
+      envMapIntensity: 0.70,
+      hideGourd: true,
+    };
+  }
+  if (skinId === 'hero_xuanying' || skinId === 'ally') {
+    return {
+      rimHex: '#66f0c8',
+      rimStrength: 0.24,
+      emissiveHex: '#0b2622',
+      emissiveIntensity: 0.07,
+      primaryRgb: hexToRgb01('#e4f2ee'),
+      secondaryRgb: hexToRgb01('#2e7c78'),
+      accentRgb: hexToRgb01('#4ae6ba'),
+      metalRgb: hexToRgb01('#d4e2de'),
+      darkTintRgb: hexToRgb01('#27404a'),
+      hairRgb: hexToRgb01('#161e28'),
+      faceMode: 'cool_hero',
+      eyeRgb: hexToRgb01('#38d8a8'),
+      darkLift: 0.12,
+      saturationBoost: 1.12,
+      patternKind: 'brocade',
+      patternStrength: 0.18,
+      roughness: 0.62,
+      metalness: 0.12,
+      envMapIntensity: 0.68,
+      hideGourd: true,
+    };
+  }
+  if (skinId === 'npc_wine_master') {
+    return {
+      rimHex: '#f6d27a',
+      rimStrength: 0.22,
+      emissiveHex: '#241808',
+      emissiveIntensity: 0.06,
+      primaryRgb: hexToRgb01('#f4ead4'),
+      secondaryRgb: hexToRgb01('#c28436'),
+      accentRgb: hexToRgb01('#b22e2a'),
+      metalRgb: hexToRgb01('#ecc464'),
+      darkTintRgb: hexToRgb01('#4c3424'),
+      hairRgb: hexToRgb01('#bcc4d0'),
+      faceMode: 'elder_warm',
+      eyeRgb: hexToRgb01('#d8943a'),
+      darkLift: 0.14,
+      saturationBoost: 1.10,
+      patternKind: 'brocade',
+      patternStrength: 0.20,
+      roughness: 0.64,
+      metalness: 0.10,
+      envMapIntensity: 0.68,
+      hideGourd: false,
+    };
+  }
+  if (skinId === 'bladesman') {
+    return {
+      rimHex: '#ff8a58',
+      rimStrength: 0.34,
+      emissiveHex: '#22100a',
+      emissiveIntensity: 0.09,
+      primaryRgb: hexToRgb01('#8c96a8'),
+      secondaryRgb: hexToRgb01('#647082'),
+      accentRgb: hexToRgb01('#c8382c'),
+      metalRgb: hexToRgb01('#e4ba6a'),
+      darkTintRgb: hexToRgb01('#424856'),
+      hairRgb: hexToRgb01('#241c1c'),
+      faceMode: 'warrior_fierce',
+      eyeRgb: hexToRgb01('#ffb43a'),
+      darkLift: 0.18,
+      saturationBoost: 1.12,
+      patternKind: 'iron',
+      patternStrength: 0.42,
+      roughness: 0.46,
+      metalness: 0.28,
+      envMapIntensity: 0.84,
+      hideGourd: true,
+    };
+  }
+  if (skinId === 'caster') {
+    return {
+      rimHex: '#bc84ff',
+      rimStrength: 0.40,
+      emissiveHex: '#1c1038',
+      emissiveIntensity: 0.12,
+      primaryRgb: hexToRgb01('#e4def6'),
+      secondaryRgb: hexToRgb01('#664ea6'),
+      accentRgb: hexToRgb01('#9c62f4'),
+      metalRgb: hexToRgb01('#ecc870'),
+      darkTintRgb: hexToRgb01('#3c325a'),
+      hairRgb: hexToRgb01('#e0e6f4'),
+      faceMode: 'elder_mystic',
+      eyeRgb: hexToRgb01('#c282ff'),
+      foreheadMarkRgb: hexToRgb01('#ff4468'),
+      darkLift: 0.16,
+      saturationBoost: 1.16,
+      patternKind: 'brocade',
+      patternStrength: 0.32,
+      roughness: 0.56,
+      metalness: 0.14,
+      envMapIntensity: 0.76,
+      hideGourd: true,
+    };
+  }
+  if (skinId === 'elite') {
+    return {
+      rimHex: '#ff644c',
+      rimStrength: 0.46,
+      emissiveHex: '#2e0a0e',
+      emissiveIntensity: 0.14,
+      primaryRgb: hexToRgb01('#b84a54'),
+      secondaryRgb: hexToRgb01('#862c38'),
+      accentRgb: hexToRgb01('#e83c3e'),
+      metalRgb: hexToRgb01('#f2c064'),
+      darkTintRgb: hexToRgb01('#46242c'),
+      hairRgb: hexToRgb01('#321c24'),
+      faceMode: 'demon_crimson',
+      eyeRgb: hexToRgb01('#ff4438'),
+      foreheadMarkRgb: hexToRgb01('#ff3a2e'),
+      darkLift: 0.16,
+      saturationBoost: 1.22,
+      patternKind: 'iron',
+      patternStrength: 0.46,
+      roughness: 0.42,
+      metalness: 0.34,
+      envMapIntensity: 0.88,
+      hideGourd: true,
+    };
+  }
+  if (skinId === 'boss_titan') {
+    return {
+      rimHex: '#ffc85c',
+      rimStrength: 0.48,
+      emissiveHex: '#2e1c06',
+      emissiveIntensity: 0.14,
+      primaryRgb: hexToRgb01('#d6b478'),
+      secondaryRgb: hexToRgb01('#9c703a'),
+      accentRgb: hexToRgb01('#f29c2c'),
+      metalRgb: hexToRgb01('#ffe68c'),
+      darkTintRgb: hexToRgb01('#4e3c26'),
+      hairRgb: hexToRgb01('#dcd0b4'),
+      faceMode: 'boss_titan',
+      eyeRgb: hexToRgb01('#ffd448'),
+      foreheadMarkRgb: hexToRgb01('#ffb832'),
+      darkLift: 0.18,
+      saturationBoost: 1.18,
+      patternKind: 'shanwen',
+      patternStrength: 0.52,
+      roughness: 0.40,
+      metalness: 0.36,
+      envMapIntensity: 0.92,
+      hideGourd: true,
+    };
+  }
+  if (skinId === 'boss_phantom') {
+    return {
+      rimHex: '#c480ff',
+      rimStrength: 0.50,
+      emissiveHex: '#1e103c',
+      emissiveIntensity: 0.16,
+      primaryRgb: hexToRgb01('#989cd4'),
+      secondaryRgb: hexToRgb01('#544498'),
+      accentRgb: hexToRgb01('#ac66ff'),
+      metalRgb: hexToRgb01('#e2e6ff'),
+      darkTintRgb: hexToRgb01('#342e5c'),
+      hairRgb: hexToRgb01('#e2dcf8'),
+      faceMode: 'boss_phantom',
+      eyeRgb: hexToRgb01('#d07aff'),
+      foreheadMarkRgb: hexToRgb01('#b866ff'),
+      darkLift: 0.16,
+      saturationBoost: 1.20,
+      patternKind: 'shanwen',
+      patternStrength: 0.48,
+      roughness: 0.42,
+      metalness: 0.30,
+      envMapIntensity: 0.88,
+      hideGourd: true,
+    };
+  }
+  if (skinId === 'boss_inferno') {
+    return {
+      rimHex: '#ff7a38',
+      rimStrength: 0.52,
+      emissiveHex: '#381006',
+      emissiveIntensity: 0.18,
+      primaryRgb: hexToRgb01('#b05a4c'),
+      secondaryRgb: hexToRgb01('#cc3c24'),
+      accentRgb: hexToRgb01('#ff7228'),
+      metalRgb: hexToRgb01('#ffc654'),
+      darkTintRgb: hexToRgb01('#48221e'),
+      hairRgb: hexToRgb01('#f2c4a4'),
+      faceMode: 'boss_inferno',
+      eyeRgb: hexToRgb01('#ff9c2a'),
+      foreheadMarkRgb: hexToRgb01('#ff561a'),
+      darkLift: 0.16,
+      saturationBoost: 1.24,
+      patternKind: 'shanwen',
+      patternStrength: 0.52,
+      roughness: 0.42,
+      metalness: 0.32,
+      envMapIntensity: 0.90,
+      hideGourd: true,
+    };
+  }
+  if (skinId === 'boss_celestial') {
+    return {
+      rimHex: '#ff6ea0',
+      rimStrength: 0.48,
+      emissiveHex: '#2c1026',
+      emissiveIntensity: 0.14,
+      primaryRgb: hexToRgb01('#dcd0ec'),
+      secondaryRgb: hexToRgb01('#86427e'),
+      accentRgb: hexToRgb01('#f24c82'),
+      metalRgb: hexToRgb01('#f8cca2'),
+      darkTintRgb: hexToRgb01('#482a4e'),
+      hairRgb: hexToRgb01('#eeeaf8'),
+      faceMode: 'boss_celestial',
+      eyeRgb: hexToRgb01('#ff588e'),
+      foreheadMarkRgb: hexToRgb01('#ff447a'),
+      darkLift: 0.18,
+      saturationBoost: 1.18,
+      patternKind: 'shanwen',
+      patternStrength: 0.46,
+      roughness: 0.44,
+      metalness: 0.30,
+      envMapIntensity: 0.88,
+      hideGourd: true,
+    };
+  }
+  if (skinId === 'boss_astral') {
+    return {
+      rimHex: '#6cf8ff',
+      rimStrength: 0.52,
+      emissiveHex: '#0e2246',
+      emissiveIntensity: 0.16,
+      primaryRgb: hexToRgb01('#c8e2ff'),
+      secondaryRgb: hexToRgb01('#486eb8'),
+      accentRgb: hexToRgb01('#5cf0ff'),
+      metalRgb: hexToRgb01('#ffe896'),
+      darkTintRgb: hexToRgb01('#2e4274'),
+      hairRgb: hexToRgb01('#f2f8ff'),
+      faceMode: 'boss_astral',
+      eyeRgb: hexToRgb01('#68f8ff'),
+      foreheadMarkRgb: hexToRgb01('#7cf8ff'),
+      darkLift: 0.20,
+      saturationBoost: 1.18,
+      patternKind: 'shanwen',
+      patternStrength: 0.46,
+      roughness: 0.40,
+      metalness: 0.34,
+      envMapIntensity: 0.92,
+      hideGourd: true,
+    };
+  }
+  if (skinId === 'boss') {
+    return {
+      rimHex: '#ff5268',
+      rimStrength: 0.46,
+      emissiveHex: '#280b12',
+      emissiveIntensity: 0.14,
+      primaryRgb: hexToRgb01('#a898b0'),
+      secondaryRgb: hexToRgb01('#8c2c3c'),
+      accentRgb: hexToRgb01('#da3244'),
+      metalRgb: hexToRgb01('#f4c86c'),
+      darkTintRgb: hexToRgb01('#402838'),
+      hairRgb: hexToRgb01('#dce2f0'),
+      faceMode: 'boss_sovereign',
+      eyeRgb: hexToRgb01('#ff4458'),
+      foreheadMarkRgb: hexToRgb01('#ff3850'),
+      darkLift: 0.16,
+      saturationBoost: 1.20,
+      patternKind: 'shanwen',
+      patternStrength: 0.50,
+      roughness: 0.42,
+      metalness: 0.34,
+      envMapIntensity: 0.90,
+      hideGourd: true,
     };
   }
   return {
-    rimHex: '#a4dce6',
-    rimStrength: 0.11,
+    rimHex: '#b4ecfa',
+    rimStrength: 0.14,
     emissiveHex: '#000000',
     emissiveIntensity: 0.0,
     primaryRgb: hexToRgb01(skinVisual.primaryHex),
@@ -851,17 +1261,183 @@ function getSkinShaderPreset(skinVisual: HeroSkinVisual, skinId: string): SkinSh
     accentRgb: hexToRgb01(skinVisual.accentHex),
     metalRgb: hexToRgb01(skinVisual.bronzeHex),
     darkTintRgb: hexToRgb01(skinVisual.trimHex),
-    darkLift: 0,
+    darkLift: 0.04,
     saturationBoost: 1.0,
+    roughness: 0.64,
+    metalness: 0.08,
+    envMapIntensity: 0.68,
   };
 }
 
+// ============================================================================
+// Detail Pattern Preloader (Shanwen / Iron / Brocade) & UV-to-3D Position Atlas
+// ============================================================================
+
+interface DetailPatternBuffer {
+  size: number;
+  luma: Float32Array;
+  gradX: Float32Array;
+  gradY: Float32Array;
+}
+
+const DETAIL_PATTERNS: Partial<Record<Exclude<PatternKind, 'none'>, DetailPatternBuffer>> = {};
+let DETAIL_PATTERNS_PROMISE: Promise<void> | null = null;
+
+function loadImageToPatternBuffer(url: string, size = 256): Promise<DetailPatternBuffer | null> {
+  if (typeof document === 'undefined' || typeof Image === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const c = document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, size, size);
+        const px = ctx.getImageData(0, 0, size, size).data;
+        const luma = new Float32Array(size * size);
+        for (let i = 0; i < size * size; i++) {
+          luma[i] = (0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2]) / 255;
+        }
+        const gradX = new Float32Array(size * size);
+        const gradY = new Float32Array(size * size);
+        for (let y = 0; y < size; y++) {
+          const ym = (y - 1 + size) % size;
+          const yp = (y + 1) % size;
+          for (let x = 0; x < size; x++) {
+            const xm = (x - 1 + size) % size;
+            const xp = (x + 1) % size;
+            gradX[y * size + x] = luma[y * size + xp] - luma[y * size + xm];
+            gradY[y * size + x] = luma[yp * size + x] - luma[ym * size + x];
+          }
+        }
+        resolve({ size, luma, gradX, gradY });
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
+function ensureDetailPatternsLoaded(): Promise<void> {
+  if (DETAIL_PATTERNS_PROMISE) return DETAIL_PATTERNS_PROMISE;
+  DETAIL_PATTERNS_PROMISE = Promise.all([
+    loadImageToPatternBuffer(shanwenUrl, 256).then((b) => {
+      if (b) DETAIL_PATTERNS.shanwen = b;
+    }),
+    loadImageToPatternBuffer(ironArmorUrl, 256).then((b) => {
+      if (b) DETAIL_PATTERNS.iron = b;
+    }),
+    loadImageToPatternBuffer(hanfuBrocadeUrl, 256).then((b) => {
+      if (b) DETAIL_PATTERNS.brocade = b;
+    }),
+  ]).then(() => {});
+  return DETAIL_PATTERNS_PROMISE;
+}
+
+interface UvPositionAtlas {
+  size: number;
+  data: Float32Array; // [x, y, z, valid] * size * size
+}
+
+function buildUvPositionAtlas(geo: THREE.BufferGeometry, flipY: boolean, size = 512): UvPositionAtlas {
+  const data = new Float32Array(size * size * 4);
+  const pos = geo.attributes.position as THREE.BufferAttribute | undefined;
+  const uv = geo.attributes.uv as THREE.BufferAttribute | undefined;
+  if (!pos || !uv) return { size, data };
+
+  const idx = geo.index;
+  const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
+  const maxIdx = size - 1;
+
+  for (let t = 0; t < triCount; t++) {
+    const i0 = idx ? idx.getX(t * 3) : t * 3;
+    const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+
+    const u0 = uv.getX(i0) * maxIdx;
+    const v0 = (flipY ? 1 - uv.getY(i0) : uv.getY(i0)) * maxIdx;
+    const u1 = uv.getX(i1) * maxIdx;
+    const v1 = (flipY ? 1 - uv.getY(i1) : uv.getY(i1)) * maxIdx;
+    const u2 = uv.getX(i2) * maxIdx;
+    const v2 = (flipY ? 1 - uv.getY(i2) : uv.getY(i2)) * maxIdx;
+
+    const minX = Math.max(0, Math.floor(Math.min(u0, u1, u2)));
+    const maxX = Math.min(maxIdx, Math.ceil(Math.max(u0, u1, u2)));
+    const minY = Math.max(0, Math.floor(Math.min(v0, v1, v2)));
+    const maxY = Math.min(maxIdx, Math.ceil(Math.max(v0, v1, v2)));
+
+    const denom = (v1 - v2) * (u0 - u2) + (u2 - u1) * (v0 - v2);
+    if (Math.abs(denom) < 1e-6) continue;
+    const invD = 1 / denom;
+
+    const x0 = pos.getX(i0), y0 = pos.getY(i0), z0 = pos.getZ(i0);
+    const x1 = pos.getX(i1), y1 = pos.getY(i1), z1 = pos.getZ(i1);
+    const x2 = pos.getX(i2), y2 = pos.getY(i2), z2 = pos.getZ(i2);
+
+    for (let py = minY; py <= maxY; py++) {
+      for (let px = minX; px <= maxX; px++) {
+        const w0 = ((v1 - v2) * (px - u2) + (u2 - u1) * (py - v2)) * invD;
+        const w1 = ((v2 - v0) * (px - u2) + (u0 - u2) * (py - v2)) * invD;
+        const w2 = 1 - w0 - w1;
+        if (w0 >= -0.02 && w1 >= -0.02 && w2 >= -0.02) {
+          const off = (py * size + px) * 4;
+          data[off] = w0 * x0 + w1 * x1 + w2 * x2;
+          data[off + 1] = w0 * y0 + w1 * y1 + w2 * y2;
+          data[off + 2] = w0 * z0 + w1 * z1 + w2 * z2;
+          data[off + 3] = 1;
+        }
+      }
+    }
+  }
+
+  // 2 passes of 4-neighbor dilation to cover UV seam gutter texels cleanly
+  const scratch = new Float32Array(data.length);
+  for (let pass = 0; pass < 2; pass++) {
+    scratch.set(data);
+    for (let y = 1; y < size - 1; y++) {
+      for (let x = 1; x < size - 1; x++) {
+        const off = (y * size + x) * 4;
+        if (data[off + 3] > 0.5) continue;
+        let sx = 0, sy = 0, sz = 0, cnt = 0;
+        const nbs = [off - 4, off + 4, off - size * 4, off + size * 4];
+        for (const n of nbs) {
+          if (data[n + 3] > 0.5) {
+            sx += data[n];
+            sy += data[n + 1];
+            sz += data[n + 2];
+            cnt++;
+          }
+        }
+        if (cnt > 0) {
+          scratch[off] = sx / cnt;
+          scratch[off + 1] = sy / cnt;
+          scratch[off + 2] = sz / cnt;
+          scratch[off + 3] = 1;
+        }
+      }
+    }
+    data.set(scratch);
+  }
+
+  return { size, data };
+}
+
 const TINTED_ALBEDO_CACHE = new Map<string, THREE.CanvasTexture>();
+const PATTERN_NORMAL_CACHE = new Map<string, THREE.CanvasTexture>();
 
 function getOrCreateTintedAlbedo(
   baseTex: THREE.Texture,
   skinVisual: HeroSkinVisual,
   skinId: string,
+  posAtlas: UvPositionAtlas | null,
 ): THREE.Texture {
   if (skinId === 'skin_xiaoyao') return baseTex;
 
@@ -897,125 +1473,294 @@ function getOrCreateTintedAlbedo(
   const [aR, aG, aB] = preset.accentRgb;
   const [mR, mG, mB] = preset.metalRgb;
   const [dR, dG, dB] = preset.darkTintRgb;
+  const hairRgb = preset.hairRgb;
+  const eyeRgb = preset.eyeRgb;
+  const markRgb = preset.foreheadMarkRgb;
+  const faceMode = preset.faceMode ?? 'original';
+  const patKind = preset.patternKind ?? 'none';
+  const patBuf = patKind !== 'none' ? DETAIL_PATTERNS[patKind] ?? null : null;
+  const patStrength = preset.patternStrength ?? 0;
+  const patRepeat = patKind === 'shanwen' ? 11.5 : patKind === 'iron' ? 9.5 : 7.5;
+  const hideGourd = preset.hideGourd ?? false;
 
-  for (let i = 0; i < data.length; i += 4) {
-    const r = data[i] / 255;
-    const g = data[i + 1] / 255;
-    const b = data[i + 2] / 255;
+  const aSize = posAtlas ? posAtlas.size : 0;
+  const aData = posAtlas ? posAtlas.data : null;
 
-    const maxC = Math.max(r, g, b);
-    const minC = Math.min(r, g, b);
-    const delta = maxC - minC;
-    const v = maxC;
-    const s = maxC > 1e-4 ? delta / maxC : 0;
+  for (let py = 0; py < h; py++) {
+    const ay = aSize > 0 ? Math.min(aSize - 1, Math.floor((py / h) * aSize)) : 0;
+    for (let px = 0; px < w; px++) {
+      const i = (py * w + px) * 4;
+      const r = data[i] / 255;
+      const g = data[i + 1] / 255;
+      const b = data[i + 2] / 255;
 
-    let hue = 0;
-    if (delta > 1e-4) {
-      if (maxC === r) hue = 60 * (((g - b) / delta) % 6);
-      else if (maxC === g) hue = 60 * ((b - r) / delta + 2);
-      else hue = 60 * ((r - g) / delta + 4);
-      if (hue < 0) hue += 360;
+      const maxC = Math.max(r, g, b);
+      const minC = Math.min(r, g, b);
+      const delta = maxC - minC;
+      const v = maxC;
+      const s = maxC > 1e-4 ? delta / maxC : 0;
+
+      let hue = 0;
+      if (delta > 1e-4) {
+        if (maxC === r) hue = 60 * (((g - b) / delta) % 6);
+        else if (maxC === g) hue = 60 * ((b - r) / delta + 2);
+        else hue = 60 * ((r - g) / delta + 4);
+        if (hue < 0) hue += 360;
+      }
+
+      // Sample exact 3D body coordinates from baked UV-to-3D atlas!
+      let vx = 0, vy = 1.0, vz = 0, hasPos = false;
+      if (aData && aSize > 0) {
+        const ax = Math.min(aSize - 1, Math.floor((px / w) * aSize));
+        const off = (ay * aSize + ax) * 4;
+        if (aData[off + 3] > 0.5) {
+          vx = aData[off];
+          vy = aData[off + 1];
+          vz = aData[off + 2];
+          hasPos = true;
+        }
+      }
+
+      // 1. Detect anime/human peach skin pixels
+      const isWarmHue = hue >= 5 && hue <= 44;
+      const skinHueScore = isWarmHue
+        ? smoothstep(5, 13, hue) * (1 - smoothstep(32, 44, hue))
+        : 0;
+      const skinSatScore = smoothstep(0.09, 0.17, s) * (1 - smoothstep(0.46, 0.62, s));
+      const skinValScore = smoothstep(0.42, 0.56, v);
+      const rgOrderScore = r > g && g > b - 0.04 ? 1 : 0;
+      const skinMask = clamp(skinHueScore * skinSatScore * skinValScore * rgOrderScore, 0, 1);
+
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      const absX = Math.abs(vx);
+
+      // 3D anatomical zone flags
+      const inFaceZone = hasPos && vy >= 1.49 && vy <= 1.69 && vz > 0.012 && absX < 0.096;
+      const inEyeBand = hasPos && vy >= 1.576 && vy <= 1.616 && vz > 0.044 && absX >= 0.014 && absX <= 0.056;
+      const inForeheadMark = hasPos && vy >= 1.622 && vy <= 1.652 && vz > 0.052 && absX < 0.015;
+      const inHairZone =
+        hasPos &&
+        (vy > 1.662 ||
+          (vy > 1.24 && vy <= 1.68 && vz < -0.048 && absX < 0.15) ||
+          (vy > 1.52 && absX > 0.070 && vz < 0.036));
+      const inGourdZone = hasPos && hideGourd && vx < -0.135 && vy >= 0.78 && vy <= 1.07 && vz > -0.10;
+      const inBodyClothArmor = hasPos && vy >= 0.12 && vy <= 1.49 && skinMask < 0.35;
+
+      let outR = r;
+      let outG = g;
+      let outB = b;
+
+      // (A) Face / Eye / Forehead Seal customization (preserves crisp sculpted features!)
+      if (inFaceZone && (skinMask > 0.35 || inEyeBand || inForeheadMark)) {
+        if (inForeheadMark && markRgb) {
+          const dMark = Math.hypot(vx / 0.011, (vy - 1.637) / 0.012);
+          const mAlpha = clamp(1 - smoothstep(0.45, 1.0, dMark), 0, 1) * 0.85;
+          outR = lerp(outR, markRgb[0], mAlpha);
+          outG = lerp(outG, markRgb[1], mAlpha);
+          outB = lerp(outB, markRgb[2], mAlpha);
+        }
+        if (inEyeBand && eyeRgb && luma < 0.42 && skinMask < 0.35) {
+          // Tint dark iris pixels cleanly to vibrant glowing character/boss eye color!
+          const irisBlend = clamp((0.42 - luma) / 0.30, 0, 1) * 0.86;
+          outR = lerp(outR, eyeRgb[0], irisBlend);
+          outG = lerp(outG, eyeRgb[1], irisBlend);
+          outB = lerp(outB, eyeRgb[2], irisBlend);
+        } else if (skinMask > 0.35 && faceMode !== 'original') {
+          let tr = r, tg = g, tb = b;
+          if (faceMode === 'female_fair') {
+            tr = clamp(r * 1.07 + 0.035, 0, 1);
+            tg = clamp(g * 1.06 + 0.025, 0, 1);
+            tb = clamp(b * 1.09 + 0.040, 0, 1);
+            // Soft rosy cheek blush
+            if (vy >= 1.54 && vy <= 1.58 && absX >= 0.022 && absX <= 0.062) {
+              tr = clamp(tr + 0.045, 0, 1);
+              tg = clamp(tg - 0.01, 0, 1);
+            }
+          } else if (faceMode === 'female_warm') {
+            tr = clamp(r * 1.06 + 0.03, 0, 1);
+            tg = clamp(g * 1.04 + 0.015, 0, 1);
+            tb = clamp(b * 1.02 + 0.015, 0, 1);
+          } else if (faceMode === 'cool_hero') {
+            tr = clamp(r * 1.01 + 0.01, 0, 1);
+            tg = clamp(g * 1.03 + 0.015, 0, 1);
+            tb = clamp(b * 1.06 + 0.025, 0, 1);
+          } else if (faceMode === 'elder_warm') {
+            tr = clamp(r * 0.96, 0, 1);
+            tg = clamp(g * 0.91, 0, 1);
+            tb = clamp(b * 0.84, 0, 1);
+          } else if (faceMode === 'warrior_fierce') {
+            tr = clamp(r * 0.90, 0, 1);
+            tg = clamp(g * 0.82, 0, 1);
+            tb = clamp(b * 0.74, 0, 1);
+          } else if (faceMode === 'elder_mystic') {
+            tr = clamp(luma * 1.04 + 0.04, 0, 1);
+            tg = clamp(luma * 1.02 + 0.03, 0, 1);
+            tb = clamp(luma * 1.12 + 0.06, 0, 1);
+          } else if (faceMode === 'demon_crimson') {
+            tr = clamp(luma * 1.02 + 0.04, 0, 1);
+            tg = clamp(luma * 0.88, 0, 1);
+            tb = clamp(luma * 0.90, 0, 1);
+          } else if (faceMode === 'boss_titan') {
+            tr = clamp(luma * 1.04 + 0.02, 0, 1);
+            tg = clamp(luma * 0.94, 0, 1);
+            tb = clamp(luma * 0.78, 0, 1);
+          } else if (faceMode === 'boss_phantom') {
+            tr = clamp(luma * 0.94 + 0.03, 0, 1);
+            tg = clamp(luma * 0.96 + 0.04, 0, 1);
+            tb = clamp(luma * 1.18 + 0.08, 0, 1);
+          } else if (faceMode === 'boss_inferno') {
+            tr = clamp(luma * 1.06 + 0.05, 0, 1);
+            tg = clamp(luma * 0.82, 0, 1);
+            tb = clamp(luma * 0.72, 0, 1);
+          } else if (faceMode === 'boss_celestial' || faceMode === 'boss_astral') {
+            tr = clamp(luma * 1.05 + 0.06, 0, 1);
+            tg = clamp(luma * 1.06 + 0.06, 0, 1);
+            tb = clamp(luma * 1.14 + 0.09, 0, 1);
+          } else {
+            // boss_sovereign pale silver-violet visage
+            tr = clamp(luma * 0.98 + 0.03, 0, 1);
+            tg = clamp(luma * 0.94 + 0.02, 0, 1);
+            tb = clamp(luma * 1.06 + 0.05, 0, 1);
+          }
+          const k = clamp(skinMask * 0.92, 0, 1);
+          outR = lerp(outR, tr, k);
+          outG = lerp(outG, tg, k);
+          outB = lerp(outB, tb, k);
+        }
+        data[i] = Math.round(clamp(outR, 0, 1) * 255);
+        data[i + 1] = Math.round(clamp(outG, 0, 1) * 255);
+        data[i + 2] = Math.round(clamp(outB, 0, 1) * 255);
+        continue;
+      }
+
+      // Protect non-face skin (hands/neck) cleanly while harmonizing subtly
+      if (skinMask > 0.86) {
+        if (faceMode === 'female_fair') {
+          outR = clamp(r * 1.05 + 0.02, 0, 1);
+          outG = clamp(g * 1.04 + 0.02, 0, 1);
+          outB = clamp(b * 1.07 + 0.03, 0, 1);
+        } else if (faceMode === 'boss_sovereign' || faceMode === 'boss_phantom' || faceMode === 'demon_crimson') {
+          outR = lerp(r, luma * 0.98, 0.55);
+          outG = lerp(g, luma * 0.92, 0.55);
+          outB = lerp(b, luma * 1.02, 0.55);
+        }
+        data[i] = Math.round(clamp(outR, 0, 1) * 255);
+        data[i + 1] = Math.round(clamp(outG, 0, 1) * 255);
+        data[i + 2] = Math.round(clamp(outB, 0, 1) * 255);
+        continue;
+      }
+
+      // (B) Hair zone recoloring (silky silver-white / chestnut / indigo / obsidian!)
+      if (inHairZone && hairRgb && luma < 0.54 && skinMask < 0.25) {
+        const strandShade = clamp(0.48 + luma * 1.75, 0.34, 1.24);
+        outR = hairRgb[0] * strandShade;
+        outG = hairRgb[1] * strandShade;
+        outB = hairRgb[2] * strandShade;
+        data[i] = Math.round(clamp(outR, 0, 1) * 255);
+        data[i + 1] = Math.round(clamp(outG, 0, 1) * 255);
+        data[i + 2] = Math.round(clamp(outB, 0, 1) * 255);
+        continue;
+      }
+
+      // (C) Smoothly re-theme right-hip gourd into armored hip tasset / silk sash when hideGourd is active
+      if (inGourdZone && hue >= 18 && hue <= 62 && s > 0.22) {
+        const shade = clamp(0.42 + luma * 1.15, 0.28, 1.18);
+        outR = lerp(dR, sR, 0.55) * shade;
+        outG = lerp(dG, sG, 0.55) * shade;
+        outB = lerp(dB, sB, 0.55) * shade;
+      } else {
+        // (D) Classify original fabric / armor / trim pixels smoothly
+        const blueMask =
+          smoothstep(150, 178, hue) * (1 - smoothstep(238, 265, hue)) * smoothstep(0.11, 0.24, s);
+        const goldMask =
+          smoothstep(26, 36, hue) * (1 - smoothstep(54, 66, hue)) * smoothstep(0.24, 0.42, s) * (1 - skinMask);
+        const redHue = hue < 22 ? 1 - smoothstep(12, 22, hue) : smoothstep(330, 348, hue);
+        const redMask = redHue * smoothstep(0.28, 0.45, s) * (1 - skinMask);
+        const whiteMask = (1 - smoothstep(0.10, 0.24, s)) * smoothstep(0.46, 0.70, luma);
+        const darkMask = (1 - smoothstep(0.18, 0.38, luma)) * (1 - blueMask * 0.65);
+
+        const clothWeight = clamp(blueMask + goldMask + redMask + whiteMask + darkMask, 0, 1);
+        if (clothWeight > 1e-3) {
+          let tr = 0, tg = 0, tb = 0, wSum = 0;
+
+          if (blueMask > 1e-3) {
+            const shade = clamp(0.36 + luma * 1.34, 0.24, 1.32);
+            tr += sR * shade * blueMask;
+            tg += sG * shade * blueMask;
+            tb += sB * shade * blueMask;
+            wSum += blueMask;
+          }
+          if (goldMask > 1e-3) {
+            const shade = clamp(0.42 + luma * 1.24, 0.28, 1.36);
+            tr += mR * shade * goldMask;
+            tg += mG * shade * goldMask;
+            tb += mB * shade * goldMask;
+            wSum += goldMask;
+          }
+          if (redMask > 1e-3) {
+            const shade = clamp(0.36 + luma * 1.32, 0.24, 1.34);
+            tr += aR * shade * redMask;
+            tg += aG * shade * redMask;
+            tb += aB * shade * redMask;
+            wSum += redMask;
+          }
+          if (whiteMask > 1e-3) {
+            const foldShade = clamp(0.48 + (luma - 0.34) * 1.12, 0.38, 1.22);
+            tr += pR * foldShade * whiteMask;
+            tg += pG * foldShade * whiteMask;
+            tb += pB * foldShade * whiteMask;
+            wSum += whiteMask;
+          }
+          if (darkMask > 1e-3) {
+            const lifted = clamp(luma + preset.darkLift, 0.08, 0.68);
+            const shade = 0.44 + lifted * 1.38;
+            tr += dR * shade * darkMask;
+            tg += dG * shade * darkMask;
+            tb += dB * shade * darkMask;
+            wSum += darkMask;
+          }
+
+          if (wSum > 1e-4) {
+            const blend = clamp(clothWeight * 0.90, 0, 0.94) * (1 - skinMask);
+            outR = lerp(r, tr / wSum, blend);
+            outG = lerp(g, tg / wSum, blend);
+            outB = lerp(b, tb / wSum, blend);
+          }
+        } else {
+          const blend = 0.28 * (1 - skinMask);
+          const shade = clamp(0.42 + luma * 1.12, 0.24, 1.22);
+          outR = lerp(r, pR * shade, blend);
+          outG = lerp(g, pG * shade, blend);
+          outB = lerp(b, pB * shade, blend);
+        }
+      }
+
+      // (E) True 3D cylindrical-projected Shanwen Armor / Forged Iron / Hanfu Brocade micro-texture relief!
+      if (patBuf && patStrength > 0.01 && inBodyClothArmor) {
+        const theta = Math.atan2(vx, vz) / (Math.PI * 2) + 0.5;
+        const pu = ((theta * patRepeat) % 1 + 1) % 1;
+        const pv = ((vy * patRepeat * 0.68) % 1 + 1) % 1;
+        const pIdx =
+          Math.min(patBuf.size - 1, Math.floor(pv * patBuf.size)) * patBuf.size +
+          Math.min(patBuf.size - 1, Math.floor(pu * patBuf.size));
+        const patLuma = patBuf.luma[pIdx];
+        const mod = 1.0 + (patLuma - 0.5) * patStrength * 1.45;
+        outR *= mod;
+        outG *= mod;
+        outB *= mod;
+        // Subtle metallic specular edge gleam along raised mountain-scale / iron edges
+        if ((patKind === 'shanwen' || patKind === 'iron') && patLuma > 0.62) {
+          const glint = (patLuma - 0.62) * patStrength * 0.65;
+          outR += mR * glint;
+          outG += mG * glint;
+          outB += mB * glint;
+        }
+      }
+
+      data[i] = Math.round(clamp(outR, 0, 1) * 255);
+      data[i + 1] = Math.round(clamp(outG, 0, 1) * 255);
+      data[i + 2] = Math.round(clamp(outB, 0, 1) * 255);
     }
-
-    // 1. Protect anime/human peach skin tones on face, neck, ears, hands!
-    const isWarmHue = hue >= 5 && hue <= 44;
-    const skinHueScore = isWarmHue
-      ? smoothstep(5, 13, hue) * (1 - smoothstep(32, 44, hue))
-      : 0;
-    const skinSatScore = smoothstep(0.09, 0.17, s) * (1 - smoothstep(0.46, 0.62, s));
-    const skinValScore = smoothstep(0.44, 0.58, v);
-    const rgOrderScore = r > g && g > b - 0.04 ? 1 : 0;
-    const skinMask = clamp(skinHueScore * skinSatScore * skinValScore * rgOrderScore, 0, 1);
-
-    if (skinMask > 0.92) continue;
-
-    const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-    let outR = r;
-    let outG = g;
-    let outB = b;
-
-    // 2. Classify fabric / armor / trim / hair pixels smoothly
-    // Azure/Teal/Cyan/Blue primary Xianxia cloth (hue 155..258)
-    const blueMask =
-      smoothstep(150, 178, hue) * (1 - smoothstep(238, 265, hue)) * smoothstep(0.11, 0.24, s);
-
-    // Warm gold/bronze metal trims (hue 28..64, moderate-high sat)
-    const goldMask =
-      smoothstep(26, 36, hue) * (1 - smoothstep(54, 66, hue)) * smoothstep(0.24, 0.42, s) * (1 - skinMask);
-
-    // Crimson/red sash & ribbon accents (hue < 18 or > 330, vivid sat)
-    const redHue = hue < 22 ? 1 - smoothstep(12, 22, hue) : smoothstep(330, 348, hue);
-    const redMask = redHue * smoothstep(0.28, 0.45, s) * (1 - skinMask);
-
-    // Bright ivory/white inner robes (low sat, high luma)
-    const whiteMask = (1 - smoothstep(0.10, 0.24, s)) * smoothstep(0.46, 0.70, luma);
-
-    // Dark ink hair / boots / indigo belt (low luma)
-    const darkMask = (1 - smoothstep(0.18, 0.36, luma)) * (1 - blueMask * 0.65);
-
-    const clothWeight = clamp(blueMask + goldMask + redMask + whiteMask + darkMask, 0, 1);
-    if (clothWeight > 1e-3) {
-      let tr = 0;
-      let tg = 0;
-      let tb = 0;
-      let wSum = 0;
-
-      if (blueMask > 1e-3) {
-        const shade = clamp(0.32 + luma * 1.38, 0.18, 1.35);
-        tr += sR * shade * blueMask;
-        tg += sG * shade * blueMask;
-        tb += sB * shade * blueMask;
-        wSum += blueMask;
-      }
-      if (goldMask > 1e-3) {
-        const shade = clamp(0.36 + luma * 1.25, 0.22, 1.35);
-        tr += mR * shade * goldMask;
-        tg += mG * shade * goldMask;
-        tb += mB * shade * goldMask;
-        wSum += goldMask;
-      }
-      if (redMask > 1e-3) {
-        const shade = clamp(0.30 + luma * 1.35, 0.18, 1.35);
-        tr += aR * shade * redMask;
-        tg += aG * shade * redMask;
-        tb += aB * shade * redMask;
-        wSum += redMask;
-      }
-      if (whiteMask > 1e-3) {
-        // Preserve fine silk crease shading while shifting ivory robe to skin's primary color!
-        const foldShade = clamp(0.42 + (luma - 0.35) * 1.15, 0.35, 1.18);
-        tr += pR * foldShade * whiteMask;
-        tg += pG * foldShade * whiteMask;
-        tb += pB * foldShade * whiteMask;
-        wSum += whiteMask;
-      }
-      if (darkMask > 1e-3) {
-        const lifted = clamp(luma + preset.darkLift, 0.04, 0.62);
-        const shade = 0.38 + lifted * 1.45;
-        tr += dR * shade * darkMask;
-        tg += dG * shade * darkMask;
-        tb += dB * shade * darkMask;
-        wSum += darkMask;
-      }
-
-      if (wSum > 1e-4) {
-        const blend = clamp(clothWeight * 0.88, 0, 0.92) * (1 - skinMask);
-        outR = lerp(r, tr / wSum, blend);
-        outG = lerp(g, tg / wSum, blend);
-        outB = lerp(b, tb / wSum, blend);
-      }
-    } else {
-      // Subtle ambient harmony for neutral mid-tones
-      const blend = 0.22 * (1 - skinMask);
-      const shade = clamp(0.38 + luma * 1.15, 0.2, 1.2);
-      outR = lerp(r, pR * shade, blend);
-      outG = lerp(g, pG * shade, blend);
-      outB = lerp(b, pB * shade, blend);
-    }
-
-    data[i] = Math.round(clamp(outR, 0, 1) * 255);
-    data[i + 1] = Math.round(clamp(outG, 0, 1) * 255);
-    data[i + 2] = Math.round(clamp(outB, 0, 1) * 255);
   }
 
   ctx.putImageData(imageData, 0, 0);
@@ -1033,6 +1778,173 @@ function getOrCreateTintedAlbedo(
   return tex;
 }
 
+function getOrCreatePatternNormalMap(
+  baseNormal: THREE.Texture | null,
+  patternKind: PatternKind,
+  posAtlas: UvPositionAtlas | null,
+): THREE.Texture | null {
+  if (!baseNormal || patternKind === 'none' || !posAtlas) return baseNormal;
+  const patBuf = DETAIL_PATTERNS[patternKind];
+  if (!patBuf) return baseNormal;
+
+  const key = `${baseNormal.uuid}__nrm_${patternKind}`;
+  const cached = PATTERN_NORMAL_CACHE.get(key);
+  if (cached) return cached;
+
+  const img = baseNormal.image as HTMLImageElement | HTMLCanvasElement | ImageBitmap | undefined;
+  if (!img || typeof document === 'undefined') return baseNormal;
+  const rawW = 'width' in img ? img.width : 0;
+  const rawH = 'height' in img ? img.height : 0;
+  if (!rawW || !rawH) return baseNormal;
+
+  const w = Math.min(512, rawW);
+  const h = Math.min(512, rawH);
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return baseNormal;
+
+  ctx.drawImage(img as CanvasImageSource, 0, 0, w, h);
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+  const aSize = posAtlas.size;
+  const aData = posAtlas.data;
+  const patRepeat = patternKind === 'shanwen' ? 11.5 : patternKind === 'iron' ? 9.5 : 7.5;
+  const bumpGain = patternKind === 'shanwen' ? 1.55 : patternKind === 'iron' ? 1.35 : 0.72;
+
+  for (let py = 0; py < h; py++) {
+    const ay = Math.min(aSize - 1, Math.floor((py / h) * aSize));
+    for (let px = 0; px < w; px++) {
+      const ax = Math.min(aSize - 1, Math.floor((px / w) * aSize));
+      const aOff = (ay * aSize + ax) * 4;
+      if (aData[aOff + 3] < 0.5) continue;
+      const vx = aData[aOff];
+      const vy = aData[aOff + 1];
+      const vz = aData[aOff + 2];
+      if (vy < 0.12 || vy > 1.48) continue;
+
+      const theta = Math.atan2(vx, vz) / (Math.PI * 2) + 0.5;
+      const pu = ((theta * patRepeat) % 1 + 1) % 1;
+      const pv = ((vy * patRepeat * 0.68) % 1 + 1) % 1;
+      const pIdx =
+        Math.min(patBuf.size - 1, Math.floor(pv * patBuf.size)) * patBuf.size +
+        Math.min(patBuf.size - 1, Math.floor(pu * patBuf.size));
+
+      const i = (py * w + px) * 4;
+      const nx = d[i] / 127.5 - 1.0 + patBuf.gradX[pIdx] * bumpGain;
+      const ny = d[i + 1] / 127.5 - 1.0 + patBuf.gradY[pIdx] * bumpGain;
+      const nz = Math.max(0.25, d[i + 2] / 127.5 - 1.0);
+      const invLen = 1 / Math.hypot(nx, ny, nz);
+      d[i] = Math.round((nx * invLen * 0.5 + 0.5) * 255);
+      d[i + 1] = Math.round((ny * invLen * 0.5 + 0.5) * 255);
+      d[i + 2] = Math.round((nz * invLen * 0.5 + 0.5) * 255);
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.flipY = baseNormal.flipY;
+  tex.wrapS = baseNormal.wrapS;
+  tex.wrapT = baseNormal.wrapT;
+  tex.repeat.copy(baseNormal.repeat);
+  tex.offset.copy(baseNormal.offset);
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+
+  PATTERN_NORMAL_CACHE.set(key, tex);
+  return tex;
+}
+
+// ============================================================================
+// Cached 3D Anatomical Body-Build Morphing (Zero Per-Spawn Overhead!)
+// ============================================================================
+
+function morphGlbGeometryForBuild(
+  baseGeo: THREE.BufferGeometry,
+  build: GlbBodyBuild,
+  restPositions: Record<HeroBoneName, THREE.Vector3>,
+  landmarks: HeroGlbLandmarks,
+): THREE.BufferGeometry {
+  if (build === 'hero_male') return baseGeo;
+
+  const geo = baseGeo.clone();
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+    const absX = Math.abs(x);
+
+    // Smoothly tuck right-hip wine gourd on non-gourd builds (keep arms outside |x| > 0.27 untouched!)
+    const tuckGourd = build !== 'elder_master';
+    if (tuckGourd && x < -0.145 && x > -0.285 && y > 0.78 && y < 1.07 && z > -0.10) {
+      const gx = smoothstep(-0.145, -0.195, x) * (1 - smoothstep(-0.245, -0.285, x));
+      const gy = smoothstep(0.78, 0.86, y) * (1 - smoothstep(1.00, 1.07, y));
+      const gMask = gx * gy;
+      x = lerp(x, -0.152, gMask * 0.62);
+      z = lerp(z, z * 0.78, gMask * 0.50);
+    }
+
+    // Core torso mask keeps outer hands/wrists aligned with exact 19-bone IK hand sockets
+    const torsoCore = 1 - smoothstep(0.22, 0.34, absX);
+
+    if (build === 'hero_female') {
+      // Graceful Donghua heroine sculpt: slimmer shoulders, cinched waist, subtle feminine chest, flared fairy skirt!
+      const shBand = smoothstep(1.20, 1.32, y) * (1 - smoothstep(1.44, 1.52, y)) * torsoCore;
+      const waistBand = smoothstep(0.92, 1.04, y) * (1 - smoothstep(1.16, 1.28, y)) * torsoCore;
+      const skirtBand = smoothstep(0.14, 0.34, y) * (1 - smoothstep(0.76, 0.94, y));
+      const chestFront =
+        smoothstep(1.16, 1.24, y) *
+        (1 - smoothstep(1.30, 1.38, y)) *
+        smoothstep(0.02, 0.08, z) *
+        (1 - smoothstep(0.08, 0.15, absX));
+
+      x *= 1 - shBand * 0.11 - waistBand * 0.15 + skirtBand * 0.12;
+      z *= 1 - waistBand * 0.11 + skirtBand * 0.13;
+      z += chestFront * 0.016;
+      // Slightly soften jaw corner for delicate feminine anime face
+      if (y > 1.50 && y < 1.60 && z > 0.01 && absX < 0.09) {
+        x *= 0.95;
+      }
+    } else if (build === 'elder_master') {
+      // Dignified tall Daoist wide-sleeve & flowing long-robe silhouette
+      const skirtBand = smoothstep(0.10, 0.32, y) * (1 - smoothstep(0.78, 0.96, y));
+      const sleeveDrop = smoothstep(0.22, 0.32, absX) * smoothstep(0.92, 1.06, y) * (1 - smoothstep(1.24, 1.36, y));
+      x *= 1 + skirtBand * 0.09;
+      z *= 1 + skirtBand * 0.09;
+      y -= sleeveDrop * 0.028;
+    } else if (build === 'armored_vanguard') {
+      // Sturdy armored soldier torso, broader pauldrons & armored greaves
+      const upperBand = smoothstep(1.06, 1.26, y) * (1 - smoothstep(1.46, 1.54, y)) * torsoCore;
+      const lowerBand = smoothstep(0.06, 0.24, y) * (1 - smoothstep(0.76, 0.92, y));
+      x *= 1 + upperBand * 0.11 + lowerBand * 0.05;
+      z *= 1 + upperBand * 0.10 + lowerBand * 0.06;
+    } else if (build === 'heavy_general') {
+      // Heavy muscular Demon General V-taper & broad chestplate
+      const upperBand = smoothstep(1.04, 1.26, y) * (1 - smoothstep(1.48, 1.56, y)) * torsoCore;
+      const lowerBand = smoothstep(0.06, 0.24, y) * (1 - smoothstep(0.80, 0.96, y));
+      x *= 1 + upperBand * 0.17 + lowerBand * 0.08;
+      z *= 1 + upperBand * 0.15 + lowerBand * 0.09;
+    } else if (build === 'sovereign_boss') {
+      // Towering Demon Sovereign broad heroic chest, armored mantle & powerful stance
+      const upperBand = smoothstep(1.02, 1.26, y) * (1 - smoothstep(1.48, 1.56, y)) * torsoCore;
+      const mantleBand = smoothstep(0.08, 0.28, y) * (1 - smoothstep(0.82, 0.98, y));
+      x *= 1 + upperBand * 0.22 + mantleBand * 0.11;
+      z *= 1 + upperBand * 0.18 + mantleBand * 0.11;
+    }
+
+    pos.setXYZ(i, x, y, z);
+  }
+
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  computeAnatomicalSkinWeights(geo, restPositions, landmarks);
+  return geo;
+}
+
 // ============================================================================
 // Shared Async GLB Template Loader & Normalizer (Fetched Once Across Instances)
 // ============================================================================
@@ -1042,6 +1954,9 @@ interface HeroGlbTemplatePart {
   geometry: THREE.BufferGeometry;
   baseMaterial: THREE.MeshStandardMaterial;
   originalMap: THREE.Texture | null;
+  originalNormalMap: THREE.Texture | null;
+  posAtlas: UvPositionAtlas | null;
+  morphedByBuild: Partial<Record<GlbBodyBuild, THREE.BufferGeometry>>;
 }
 
 interface HeroGlbTemplate {
@@ -1070,152 +1985,159 @@ function loadHeroGlbTemplate(): Promise<HeroGlbTemplate> {
 
   const url = resolveHeroGlbUrl();
   const loader = new GLTFLoader();
+  const patternPreload = ensureDetailPatternsLoaded();
 
   SHARED_TEMPLATE_PROMISE = new Promise<HeroGlbTemplate>((resolve, reject) => {
     loader.load(
       url,
       (gltf) => {
-        try {
-          gltf.scene.updateMatrixWorld(true);
-          const rawParts: Array<{
-            name: string;
-            geometry: THREE.BufferGeometry;
-            material: THREE.Material;
-          }> = [];
+        patternPreload
+          .catch(() => {})
+          .finally(() => {
+            try {
+              gltf.scene.updateMatrixWorld(true);
+              const rawParts: Array<{
+                name: string;
+                geometry: THREE.BufferGeometry;
+                material: THREE.Material;
+              }> = [];
 
-          gltf.scene.traverse((obj) => {
-            if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
-            const geo = obj.geometry.clone();
-            geo.applyMatrix4(obj.matrixWorld);
-            const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
-            if (!mat) return;
-            rawParts.push({
-              name: obj.name || `hero_part_${rawParts.length}`,
-              geometry: geo,
-              material: mat,
-            });
-          });
+              gltf.scene.traverse((obj) => {
+                if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
+                const geo = obj.geometry.clone();
+                geo.applyMatrix4(obj.matrixWorld);
+                const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+                if (!mat) return;
+                rawParts.push({
+                  name: obj.name || `hero_part_${rawParts.length}`,
+                  geometry: geo,
+                  material: mat,
+                });
+              });
 
-          if (rawParts.length === 0) {
-            throw new Error('lixiaoyao.glb contains no meshes');
-          }
+              if (rawParts.length === 0) {
+                throw new Error('lixiaoyao.glb contains no meshes');
+              }
 
-          // Compute overall bounding box across all meshes
-          const box = new THREE.Box3();
-          const vTmp = new THREE.Vector3();
-          for (const part of rawParts) {
-            const pos = part.geometry.attributes.position as THREE.BufferAttribute;
-            for (let i = 0; i < pos.count; i++) {
-              vTmp.fromBufferAttribute(pos, i);
-              box.expandByPoint(vTmp);
-            }
-          }
-
-          const rawSize = new THREE.Vector3();
-          box.getSize(rawSize);
-          if (rawSize.y < 1e-4) {
-            throw new Error('lixiaoyao.glb has degenerate height');
-          }
-
-          // Check if GLB is already cleanly normalized (minY ≈ 0, height ≈ 1.82, centered near 0);
-          // defensively normalize if not!
-          const rawCenter = new THREE.Vector3();
-          box.getCenter(rawCenter);
-          const alreadyNormalized =
-            Math.abs(box.min.y) < 0.015 &&
-            Math.abs(rawSize.y - DEFAULT_HERO_GLB_LANDMARKS.targetHeight) < 0.025 &&
-            Math.abs(rawCenter.x) < 0.04 &&
-            Math.abs(rawCenter.z) < 0.04;
-
-          let normMatrix: THREE.Matrix4 | null = null;
-          if (!alreadyNormalized) {
-            const yLow = box.min.y + rawSize.y * 0.08;
-            const yHigh = box.min.y + rawSize.y * 0.72;
-            let sumX = 0;
-            let sumZ = 0;
-            let coreCount = 0;
-            for (const part of rawParts) {
-              const pos = part.geometry.attributes.position as THREE.BufferAttribute;
-              for (let i = 0; i < pos.count; i++) {
-                const py = pos.getY(i);
-                if (py >= yLow && py <= yHigh) {
-                  sumX += pos.getX(i);
-                  sumZ += pos.getZ(i);
-                  coreCount++;
+              // Compute overall bounding box across all meshes
+              const box = new THREE.Box3();
+              const vTmp = new THREE.Vector3();
+              for (const part of rawParts) {
+                const pos = part.geometry.attributes.position as THREE.BufferAttribute;
+                for (let i = 0; i < pos.count; i++) {
+                  vTmp.fromBufferAttribute(pos, i);
+                  box.expandByPoint(vTmp);
                 }
               }
+
+              const rawSize = new THREE.Vector3();
+              box.getSize(rawSize);
+              if (rawSize.y < 1e-4) {
+                throw new Error('lixiaoyao.glb has degenerate height');
+              }
+
+              const rawCenter = new THREE.Vector3();
+              box.getCenter(rawCenter);
+              const alreadyNormalized =
+                Math.abs(box.min.y) < 0.015 &&
+                Math.abs(rawSize.y - DEFAULT_HERO_GLB_LANDMARKS.targetHeight) < 0.025 &&
+                Math.abs(rawCenter.x) < 0.04 &&
+                Math.abs(rawCenter.z) < 0.04;
+
+              let normMatrix: THREE.Matrix4 | null = null;
+              if (!alreadyNormalized) {
+                const yLow = box.min.y + rawSize.y * 0.08;
+                const yHigh = box.min.y + rawSize.y * 0.72;
+                let sumX = 0;
+                let sumZ = 0;
+                let coreCount = 0;
+                for (const part of rawParts) {
+                  const pos = part.geometry.attributes.position as THREE.BufferAttribute;
+                  for (let i = 0; i < pos.count; i++) {
+                    const py = pos.getY(i);
+                    if (py >= yLow && py <= yHigh) {
+                      sumX += pos.getX(i);
+                      sumZ += pos.getZ(i);
+                      coreCount++;
+                    }
+                  }
+                }
+                const centerX = coreCount > 16 ? sumX / coreCount : rawCenter.x;
+                const centerZ = coreCount > 16 ? sumZ / coreCount : rawCenter.z;
+                const scaleFactor = DEFAULT_HERO_GLB_LANDMARKS.targetHeight / rawSize.y;
+                normMatrix = new THREE.Matrix4()
+                  .makeScale(scaleFactor, scaleFactor, scaleFactor)
+                  .multiply(new THREE.Matrix4().makeTranslation(-centerX, -box.min.y, -centerZ));
+              }
+
+              let triangles = 0;
+              const normalizedGeos: THREE.BufferGeometry[] = [];
+              for (const part of rawParts) {
+                if (normMatrix) {
+                  part.geometry.applyMatrix4(normMatrix);
+                }
+                if (!part.geometry.attributes.normal) {
+                  part.geometry.computeVertexNormals();
+                }
+                part.geometry.computeBoundingBox();
+                part.geometry.computeBoundingSphere();
+                normalizedGeos.push(part.geometry);
+                triangles += part.geometry.index
+                  ? Math.floor(part.geometry.index.count / 3)
+                  : Math.floor(part.geometry.attributes.position.count / 3);
+              }
+
+              const landmarks = resolveCalibratedLandmarks(normalizedGeos, DEFAULT_HERO_GLB_LANDMARKS);
+              const restPositions = buildRestPositions(landmarks);
+
+              const templateParts: HeroGlbTemplatePart[] = rawParts.map((part) => {
+                computeAnatomicalSkinWeights(part.geometry, restPositions, landmarks);
+                const srcMat = part.material as THREE.MeshStandardMaterial;
+                const stdMat =
+                  srcMat instanceof THREE.MeshStandardMaterial
+                    ? srcMat.clone()
+                    : new THREE.MeshStandardMaterial({
+                        map: 'map' in srcMat ? (srcMat as { map?: THREE.Texture | null }).map ?? null : null,
+                        color: '#ffffff',
+                        roughness: 0.55,
+                        metalness: 0.12,
+                      });
+
+                if (stdMat.map) {
+                  stdMat.map.colorSpace = THREE.SRGBColorSpace;
+                  stdMat.map.anisotropy = 8;
+                }
+                // Calibrated Honor-of-Kings luminous matte-silk PBR response (ZERO dark crush, ZERO glare washout!)
+                stdMat.envMapIntensity = 0.68;
+                stdMat.roughness = clamp(Math.max(0.64, stdMat.roughness ?? 0.64), 0.58, 0.88);
+                stdMat.metalness = clamp(stdMat.metalness ?? 0.08, 0.0, 0.14);
+                stdMat.side = THREE.FrontSide;
+                stdMat.needsUpdate = true;
+
+                const posAtlas = stdMat.map ? buildUvPositionAtlas(part.geometry, stdMat.map.flipY, 512) : null;
+
+                return {
+                  name: part.name,
+                  geometry: part.geometry,
+                  baseMaterial: stdMat,
+                  originalMap: stdMat.map ?? null,
+                  originalNormalMap: stdMat.normalMap ?? null,
+                  posAtlas,
+                  morphedByBuild: { hero_male: part.geometry },
+                };
+              });
+
+              resolve({
+                parts: templateParts,
+                triangles,
+                landmarks,
+                restPositions,
+              });
+            } catch (err) {
+              SHARED_TEMPLATE_FAILED = true;
+              reject(err);
             }
-            const centerX = coreCount > 16 ? sumX / coreCount : rawCenter.x;
-            const centerZ = coreCount > 16 ? sumZ / coreCount : rawCenter.z;
-            const scaleFactor = DEFAULT_HERO_GLB_LANDMARKS.targetHeight / rawSize.y;
-            normMatrix = new THREE.Matrix4()
-              .makeScale(scaleFactor, scaleFactor, scaleFactor)
-              .multiply(new THREE.Matrix4().makeTranslation(-centerX, -box.min.y, -centerZ));
-          }
-
-          let triangles = 0;
-          const normalizedGeos: THREE.BufferGeometry[] = [];
-          for (const part of rawParts) {
-            if (normMatrix) {
-              part.geometry.applyMatrix4(normMatrix);
-            }
-            if (!part.geometry.attributes.normal) {
-              part.geometry.computeVertexNormals();
-            }
-            part.geometry.computeBoundingBox();
-            part.geometry.computeBoundingSphere();
-            normalizedGeos.push(part.geometry);
-            triangles += part.geometry.index
-              ? Math.floor(part.geometry.index.count / 3)
-              : Math.floor(part.geometry.attributes.position.count / 3);
-          }
-
-          // Use calibrated landmarks for lixiaoyao.glb & compute 19-bone skin weights!
-          const landmarks = resolveCalibratedLandmarks(normalizedGeos, DEFAULT_HERO_GLB_LANDMARKS);
-          const restPositions = buildRestPositions(landmarks);
-
-          const templateParts: HeroGlbTemplatePart[] = rawParts.map((part) => {
-            computeAnatomicalSkinWeights(part.geometry, restPositions, landmarks);
-            const srcMat = part.material as THREE.MeshStandardMaterial;
-            const stdMat =
-              srcMat instanceof THREE.MeshStandardMaterial
-                ? srcMat.clone()
-                : new THREE.MeshStandardMaterial({
-                    map: 'map' in srcMat ? (srcMat as { map?: THREE.Texture | null }).map ?? null : null,
-                    color: '#ffffff',
-                    roughness: 0.55,
-                    metalness: 0.12,
-                  });
-
-            if (stdMat.map) {
-              stdMat.map.colorSpace = THREE.SRGBColorSpace;
-              stdMat.map.anisotropy = 8;
-            }
-            // Balanced matte-silk PBR response prevents back-shoulder & ponytail specular white-glare washout!
-            stdMat.envMapIntensity = 0.45;
-            stdMat.roughness = clamp(Math.max(0.68, stdMat.roughness ?? 0.68), 0.62, 0.90);
-            stdMat.metalness = clamp(stdMat.metalness ?? 0.06, 0.0, 0.10);
-            stdMat.side = THREE.FrontSide;
-            stdMat.needsUpdate = true;
-
-            return {
-              name: part.name,
-              geometry: part.geometry,
-              baseMaterial: stdMat,
-              originalMap: stdMat.map ?? null,
-            };
           });
-
-          resolve({
-            parts: templateParts,
-            triangles,
-            landmarks,
-            restPositions,
-          });
-        } catch (err) {
-          SHARED_TEMPLATE_FAILED = true;
-          reject(err);
-        }
       },
       undefined,
       (err) => {
@@ -1228,9 +2150,27 @@ function loadHeroGlbTemplate(): Promise<HeroGlbTemplate> {
   return SHARED_TEMPLATE_PROMISE;
 }
 
+function getGeometryForBuild(tpl: HeroGlbTemplate, part: HeroGlbTemplatePart, build: GlbBodyBuild): THREE.BufferGeometry {
+  const existing = part.morphedByBuild[build];
+  if (existing) return existing;
+  const morphed = morphGlbGeometryForBuild(part.geometry, build, tpl.restPositions, tpl.landmarks);
+  part.morphedByBuild[build] = morphed;
+  return morphed;
+}
+
 // ============================================================================
 // HeroGlbRig Instance: 19-Bone Skeleton, Sockets, Skin Theming & Pose Driver
 // ============================================================================
+
+const FALLBACK_SKIN_VISUAL: HeroSkinVisual = {
+  primaryHex: '#dce8f2',
+  robeInnerHex: '#eef4f8',
+  secondaryHex: '#2d5c84',
+  sheenHex: '#78d8e8',
+  accentHex: '#b8322e',
+  trimHex: '#253d56',
+  bronzeHex: '#cfa85a',
+};
 
 export class HeroGlbRig {
   readonly root = new THREE.Group();
@@ -1240,13 +2180,18 @@ export class HeroGlbRig {
   readonly rightHandSocket = new THREE.Group();
   readonly leftHandSocket = new THREE.Group();
   readonly headSocket = new THREE.Group();
+  readonly faceSocket = new THREE.Group();
   readonly backSocket = new THREE.Group();
+  readonly chestSocket = new THREE.Group();
+  readonly leftShoulderSocket = new THREE.Group();
+  readonly rightShoulderSocket = new THREE.Group();
   readonly hipSocket = new THREE.Group();
 
   private loaded = false;
   private failed = false;
   private triangles = 0;
 
+  private templateRef: HeroGlbTemplate | null = null;
   private landmarks: HeroGlbLandmarks = { ...DEFAULT_HERO_GLB_LANDMARKS };
   private restPositions: Record<HeroBoneName, THREE.Vector3> = buildRestPositions(DEFAULT_HERO_GLB_LANDMARKS);
   private restBoneDirs: Partial<Record<HeroBoneName, THREE.Vector3>> = {};
@@ -1260,14 +2205,22 @@ export class HeroGlbRig {
   private skinnedMeshes: THREE.SkinnedMesh[] = [];
   private materials: THREE.MeshStandardMaterial[] = [];
   private originalMaps: Array<THREE.Texture | null> = [];
+  private originalNormalMaps: Array<THREE.Texture | null> = [];
+  private posAtlases: Array<UvPositionAtlas | null> = [];
   private rimHandles: SilhouetteRimHandle[] = [];
 
+  private currentBodyBuild: GlbBodyBuild = 'hero_male';
   private currentSkinId = 'skin_xiaoyao';
   private currentSkinVisual: HeroSkinVisual | null = null;
+  private baseRimHex = '#b4ecfa';
+  private baseRimStrength = 0.14;
   private baseEmissiveColor = new THREE.Color('#000000');
   private baseEmissiveIntensity = 0;
+  private phase2Active = false;
   private currentOpacity = 1;
   private hasAppliedPose = false;
+  private aspectScale = new THREE.Vector3(1, 1, 1);
+  private baseRootScale = 1;
 
   // Smoothed animation state (prevents snapping between poses while staying razor-crisp in combat)
   private smPelvis = new THREE.Vector3();
@@ -1295,7 +2248,15 @@ export class HeroGlbRig {
   private readonly _qSword = new THREE.Quaternion();
   private readonly _mInvRoot = new THREE.Matrix4();
 
-  constructor(onReady?: () => void, onFail?: () => void) {
+  constructor(
+    onReady?: () => void,
+    onFail?: () => void,
+    initialBodyBuild: GlbBodyBuild = 'hero_male',
+    initialSkinId = 'skin_xiaoyao',
+  ) {
+    this.currentBodyBuild = initialBodyBuild;
+    this.currentSkinId = initialSkinId;
+
     this.root.name = 'HeroGlbRoot';
     this.skeletonRoot.name = 'Root';
     this.root.add(this.skeletonRoot);
@@ -1303,7 +2264,11 @@ export class HeroGlbRig {
     this.rightHandSocket.name = 'rightHandSocket';
     this.leftHandSocket.name = 'leftHandSocket';
     this.headSocket.name = 'headSocket';
+    this.faceSocket.name = 'faceSocket';
     this.backSocket.name = 'backSocket';
+    this.chestSocket.name = 'chestSocket';
+    this.leftShoulderSocket.name = 'leftShoulderSocket';
+    this.rightShoulderSocket.name = 'rightShoulderSocket';
     this.hipSocket.name = 'hipSocket';
 
     if (SHARED_TEMPLATE_FAILED) {
@@ -1315,7 +2280,6 @@ export class HeroGlbRig {
     loadHeroGlbTemplate()
       .then((tpl) => {
         this.buildFromTemplate(tpl);
-        this.loaded = true;
         onReady?.();
       })
       .catch((err) => {
@@ -1323,6 +2287,24 @@ export class HeroGlbRig {
         console.warn('[HeroGlbRig] Falling back to procedural rig:', err);
         onFail?.();
       });
+  }
+
+  setBaseRootScale(scale: number): void {
+    this.baseRootScale = scale;
+    this.root.scale.set(
+      this.baseRootScale * this.aspectScale.x,
+      this.baseRootScale * this.aspectScale.y,
+      this.baseRootScale * this.aspectScale.z,
+    );
+  }
+
+  setAspectScale(sx: number, sy: number, sz: number): void {
+    this.aspectScale.set(sx, sy, sz);
+    this.root.scale.set(
+      this.baseRootScale * sx,
+      this.baseRootScale * sy,
+      this.baseRootScale * sz,
+    );
   }
 
   isReady(): boolean {
@@ -1340,10 +2322,28 @@ export class HeroGlbRig {
       triangles: this.triangles,
       skinned: this.loaded && this.skinnedMeshes.length > 0 && this.skeleton !== null,
       boneCount: this.skeleton ? this.skeleton.bones.length : 0,
+      bodyBuild: this.currentBodyBuild,
+      skinId: this.currentSkinId,
     };
   }
 
+  setBodyBuild(build: GlbBodyBuild): void {
+    if (this.currentBodyBuild === build) return;
+    this.currentBodyBuild = build;
+    if (!this.loaded || !this.templateRef || !this.skeleton) return;
+    for (let i = 0; i < this.skinnedMeshes.length; i++) {
+      const part = this.templateRef.parts[i];
+      if (!part) continue;
+      const nextGeo = getGeometryForBuild(this.templateRef, part, build);
+      if (this.skinnedMeshes[i].geometry !== nextGeo) {
+        // Keep existing rest-pose skeleton binding & boneInverses (re-calling .bind() while posed snaps to A-pose!)
+        this.skinnedMeshes[i].geometry = nextGeo;
+      }
+    }
+  }
+
   private buildFromTemplate(tpl: HeroGlbTemplate): void {
+    this.templateRef = tpl;
     this.landmarks = { ...tpl.landmarks };
     this.restPositions = tpl.restPositions;
     this.triangles = tpl.triangles;
@@ -1399,8 +2399,20 @@ export class HeroGlbRig {
     this.headSocket.position.set(...this.landmarks.headCrownOffset);
     this.bones.Head.add(this.headSocket);
 
+    this.faceSocket.position.set(0, 0.032, 0.068);
+    this.bones.Head.add(this.faceSocket);
+
     this.backSocket.position.set(...this.landmarks.backSocketOffset);
     this.bones.Chest.add(this.backSocket);
+
+    this.chestSocket.position.set(0, 0.045, 0.132);
+    this.bones.Chest.add(this.chestSocket);
+
+    this.leftShoulderSocket.position.set(0.21, 0.11, -0.005);
+    this.bones.Chest.add(this.leftShoulderSocket);
+
+    this.rightShoulderSocket.position.set(-0.21, 0.11, -0.005);
+    this.bones.Chest.add(this.rightShoulderSocket);
 
     this.hipSocket.position.set(0, -0.02, 0);
     this.bones.Hips.add(this.hipSocket);
@@ -1411,11 +2423,14 @@ export class HeroGlbRig {
 
     for (const part of tpl.parts) {
       const mat = part.baseMaterial.clone();
-      applySilhouetteRim(mat, '#a4dce6', 0.11, 3.4, this.rimHandles);
+      applySilhouetteRim(mat, '#b4ecfa', 0.14, 3.2, this.rimHandles);
       this.materials.push(mat);
       this.originalMaps.push(part.originalMap);
+      this.originalNormalMaps.push(part.originalNormalMap);
+      this.posAtlases.push(part.posAtlas);
 
-      const skinnedMesh = new THREE.SkinnedMesh(part.geometry, mat);
+      const geo = getGeometryForBuild(tpl, part, this.currentBodyBuild);
+      const skinnedMesh = new THREE.SkinnedMesh(geo, mat);
       skinnedMesh.name = part.name;
       skinnedMesh.castShadow = true;
       skinnedMesh.receiveShadow = true;
@@ -1426,9 +2441,12 @@ export class HeroGlbRig {
       this.skinnedMeshes.push(skinnedMesh);
     }
 
-    // Re-apply any skin theme or opacity that was set while async GLB was loading
-    if (this.currentSkinVisual) {
-      this.applySkinTheme(this.currentSkinVisual, this.currentSkinId);
+    this.loaded = true;
+
+    // Immediately apply curated archetype / skin theme & opacity
+    this.applySkinTheme(this.currentSkinVisual ?? FALLBACK_SKIN_VISUAL, this.currentSkinId);
+    if (this.phase2Active) {
+      this.setPhase2(true);
     }
     if (this.currentOpacity < 0.999) {
       this.setOpacity(this.currentOpacity);
@@ -1436,9 +2454,10 @@ export class HeroGlbRig {
   }
 
   /**
-   * Non-destructive 5-skin visual differentiation:
+   * Non-destructive multi-character & boss PBR skin theming:
    * - `skin_xiaoyao`: preserves 100% original crisp azure-white-gold PBR texture!
-   * - Other 4 skins: cached skin-tone-preserving Canvas albedo variants + tailored rim/emissive accents!
+   * - All other heroes, NPCs, allies, enemies & 5 Bosses: cached 3D-coordinate-aware
+   *   1024px PBR Albedo + 3D cylindrical Shanwen/Iron/Brocade Normal Maps + calibrated rim glow!
    */
   applySkinTheme(skinVisual: HeroSkinVisual, skinId: string): void {
     this.currentSkinVisual = skinVisual;
@@ -1447,17 +2466,24 @@ export class HeroGlbRig {
     const preset = getSkinShaderPreset(skinVisual, skinId);
     this.baseEmissiveColor.set(preset.emissiveHex);
     this.baseEmissiveIntensity = preset.emissiveIntensity;
+    this.baseRimHex = preset.rimHex;
+    this.baseRimStrength = preset.rimStrength;
 
     if (!this.loaded) return;
+
+    const patKind = preset.patternKind ?? 'none';
 
     for (let i = 0; i < this.materials.length; i++) {
       const mat = this.materials[i];
       const origMap = this.originalMaps[i];
+      const origNrm = this.originalNormalMaps[i];
+      const posAtlas = this.posAtlases[i];
+
       if (origMap) {
         const nextMap =
           skinId === 'skin_xiaoyao'
             ? origMap
-            : getOrCreateTintedAlbedo(origMap, skinVisual, skinId);
+            : getOrCreateTintedAlbedo(origMap, skinVisual, skinId, posAtlas);
         if (mat.map !== nextMap) {
           mat.map = nextMap;
           mat.needsUpdate = true;
@@ -1466,13 +2492,40 @@ export class HeroGlbRig {
       } else {
         mat.color.set(skinId === 'skin_xiaoyao' ? '#ffffff' : skinVisual.secondaryHex);
       }
+
+      const nextNrm =
+        skinId === 'skin_xiaoyao' || patKind === 'none'
+          ? origNrm
+          : getOrCreatePatternNormalMap(origNrm, patKind, posAtlas);
+      if (mat.normalMap !== nextNrm) {
+        mat.normalMap = nextNrm;
+        mat.needsUpdate = true;
+      }
+
+      if (preset.roughness !== undefined) mat.roughness = preset.roughness;
+      if (preset.metalness !== undefined) mat.metalness = preset.metalness;
+      if (preset.envMapIntensity !== undefined) mat.envMapIntensity = preset.envMapIntensity;
+
       mat.emissive.copy(this.baseEmissiveColor);
-      mat.emissiveIntensity = this.baseEmissiveIntensity;
+      mat.emissiveIntensity = this.phase2Active ? Math.max(0.24, this.baseEmissiveIntensity * 1.7) : this.baseEmissiveIntensity;
     }
 
     for (const h of this.rimHandles) {
-      h.uRimColor.value.set(preset.rimHex);
-      h.uRimStrength.value = preset.rimStrength;
+      h.uRimColor.value.set(this.phase2Active ? '#ff5828' : this.baseRimHex);
+      h.uRimStrength.value = this.phase2Active ? Math.max(0.86, this.baseRimStrength * 1.65) : this.baseRimStrength;
+    }
+  }
+
+  setPhase2(active: boolean): void {
+    this.phase2Active = active;
+    if (!this.loaded) return;
+    for (const mat of this.materials) {
+      mat.emissive.copy(active ? new THREE.Color('#4a1014') : this.baseEmissiveColor);
+      mat.emissiveIntensity = active ? Math.max(0.24, this.baseEmissiveIntensity * 1.7) : this.baseEmissiveIntensity;
+    }
+    for (const h of this.rimHandles) {
+      h.uRimColor.value.set(active ? '#ff5828' : this.baseRimHex);
+      h.uRimStrength.value = active ? Math.max(0.86, this.baseRimStrength * 1.65) : this.baseRimStrength;
     }
   }
 
@@ -1485,8 +2538,8 @@ export class HeroGlbRig {
       }
     } else {
       for (const mat of this.materials) {
-        mat.emissive.copy(this.baseEmissiveColor);
-        mat.emissiveIntensity = this.baseEmissiveIntensity;
+        mat.emissive.copy(this.phase2Active ? new THREE.Color('#4a1014') : this.baseEmissiveColor);
+        mat.emissiveIntensity = this.phase2Active ? Math.max(0.24, this.baseEmissiveIntensity * 1.7) : this.baseEmissiveIntensity;
       }
     }
   }

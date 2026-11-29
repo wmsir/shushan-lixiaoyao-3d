@@ -6,8 +6,9 @@ function hash2(x: number, y: number): number {
 }
 
 /**
- * Generates weathered Shushan courtyard stone maps with matte-satin roughness (0.68-0.95)
- * so moonlight produces rich mineral variation WITHOUT blinding mirror-white specular glare.
+ * Generates Honor-of-Kings inspired sunlit carved celadon-limestone courtyard flagstones:
+ * warm sunlit limestone variation, mossy emerald-jade seams, subtle gold-stone highlights,
+ * and balanced matte-satin roughness so characters & VFX pop cleanly with ZERO black crush.
  */
 export function createCourtyardStoneMaps(): {
   map: THREE.CanvasTexture;
@@ -25,11 +26,12 @@ export function createCourtyardStoneMaps(): {
   const bCtx = bumpC.getContext('2d')!;
   const rCtx = roughC.getContext('2d')!;
 
-  aCtx.fillStyle = '#2d3642';
+  // Rich Honor-of-Kings mid-tone weathered slate-moss mortar base (crisp character-to-ground contrast!)
+  aCtx.fillStyle = '#485c66';
   aCtx.fillRect(0, 0, size, size);
   bCtx.fillStyle = '#888888';
   bCtx.fillRect(0, 0, size, size);
-  rCtx.fillStyle = '#d8d8d8';
+  rCtx.fillStyle = '#d4d4d4';
   rCtx.fillRect(0, 0, size, size);
 
   const rows = 8;
@@ -42,15 +44,20 @@ export function createCourtyardStoneMaps(): {
       const x = col * colW + offset;
       const y = row * rowH;
       const h = hash2(col + row * 7, row * 13 + 3);
-      const tone = Math.floor(36 + h * 22);
-      const green = Math.floor(tone * 1.12 + 4);
-      const blue = Math.floor(tone * 1.24 + 8);
+      // Warm sunlit sandstone-celadon slab gradient (grounded 52-64% HoK canyon value so heroes & VFX pop!)
+      const base = Math.floor(104 + h * 28);
+      const r = Math.floor(base * (h > 0.62 ? 1.07 : 0.96));
+      const g = Math.floor(base * 1.04 + 5);
+      const b = Math.floor(base * 0.99 + 6);
 
-      aCtx.fillStyle = `rgb(${tone},${green},${blue})`;
+      const grad = aCtx.createLinearGradient(x, y, x + colW, y + rowH);
+      grad.addColorStop(0, `rgb(${Math.min(210, r + 14)},${Math.min(214, g + 14)},${Math.min(210, b + 10)})`);
+      grad.addColorStop(1, `rgb(${Math.max(70, r - 10)},${Math.max(80, g - 8)},${Math.max(82, b - 6)})`);
+      aCtx.fillStyle = grad;
       aCtx.fillRect(x + 3, y + 3, colW - 6, rowH - 6);
 
-      // Crisp moonlight bevel highlight (top/left) & recessed shadow edge (bottom/right)
-      aCtx.strokeStyle = `rgba(156, 192, 214, ${(0.09 + h * 0.07).toFixed(3)})`;
+      // Sunlit warm bevel highlight (top/left) & soft cool-slate recessed edge (bottom/right)
+      aCtx.strokeStyle = `rgba(248, 242, 224, ${(0.24 + h * 0.14).toFixed(3)})`;
       aCtx.lineWidth = 2;
       aCtx.beginPath();
       aCtx.moveTo(x + 5, y + rowH - 6);
@@ -58,52 +65,56 @@ export function createCourtyardStoneMaps(): {
       aCtx.lineTo(x + colW - 6, y + 5);
       aCtx.stroke();
 
-      aCtx.strokeStyle = 'rgba(8, 13, 20, 0.42)';
+      aCtx.strokeStyle = 'rgba(58, 82, 98, 0.36)';
       aCtx.beginPath();
       aCtx.moveTo(x + colW - 5, y + 6);
       aCtx.lineTo(x + colW - 5, y + rowH - 5);
       aCtx.lineTo(x + 6, y + rowH - 5);
       aCtx.stroke();
 
-      const bVal = Math.floor(146 + h * 68);
+      const bVal = Math.floor(150 + h * 64);
       bCtx.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
       bCtx.fillRect(x + 3, y + 3, colW - 6, rowH - 6);
 
-      // Disciplined stone roughness (172..242 -> roughness 0.67..0.95) with subtle mineral flecks
-      const rVal = Math.floor(172 + h * 70);
+      const rVal = Math.floor(170 + h * 64);
       rCtx.fillStyle = `rgb(${rVal},${rVal},${rVal})`;
       rCtx.fillRect(x + 3, y + 3, colW - 6, rowH - 6);
 
-      if (h > 0.42) {
-        aCtx.strokeStyle = 'rgba(12, 18, 26, 0.36)';
-        aCtx.lineWidth = 1.3;
+      // Subtle weathered hairline mineral veins
+      if (h > 0.45) {
+        aCtx.strokeStyle = 'rgba(72, 96, 108, 0.24)';
+        aCtx.lineWidth = 1.2;
         aCtx.beginPath();
-        aCtx.moveTo(x + 12, y + rowH * (0.28 + (h * 0.35)));
+        aCtx.moveTo(x + 12, y + rowH * (0.28 + h * 0.35));
         aCtx.lineTo(x + colW * 0.56, y + rowH * 0.55);
         aCtx.lineTo(x + colW - 14, y + rowH * 0.72);
         aCtx.stroke();
       }
 
-      aCtx.strokeStyle = '#111720';
-      aCtx.lineWidth = 5;
+      // Soft slate-teal carved slab joint
+      aCtx.strokeStyle = '#58707e';
+      aCtx.lineWidth = 4;
       aCtx.strokeRect(x, y, colW, rowH);
-      bCtx.strokeStyle = '#181818';
-      bCtx.lineWidth = 5;
+      bCtx.strokeStyle = '#383838';
+      bCtx.lineWidth = 4;
       bCtx.strokeRect(x, y, colW, rowH);
 
-      if (h > 0.68) {
-        aCtx.fillStyle = 'rgba(30, 66, 54, 0.46)';
-        aCtx.fillRect(x + 2, y + rowH - 8, colW * 0.44, 7);
+      // Painted Honor-of-Kings emerald-jade moss tucked organically along stone seams
+      if (h > 0.56) {
+        aCtx.fillStyle = `rgba(74, 150, 92, ${(0.36 + (h - 0.56) * 0.65).toFixed(2)})`;
+        aCtx.beginPath();
+        aCtx.ellipse(x + colW * (0.25 + h * 0.4), y + rowH - 4, colW * 0.24, 5.5, 0, 0, Math.PI * 2);
+        aCtx.fill();
       }
     }
   }
 
-  for (let i = 0; i < 3200; i++) {
+  for (let i = 0; i < 2600; i++) {
     const px = hash2(i, 1.3) * size;
     const py = hash2(i, 9.7) * size;
     const r = 1 + hash2(i, 4.1) * 3.0;
-    const light = hash2(i, 6.2) > 0.5;
-    aCtx.fillStyle = light ? 'rgba(170,192,214,0.05)' : 'rgba(8,12,18,0.12)';
+    const light = hash2(i, 6.2) > 0.45;
+    aCtx.fillStyle = light ? 'rgba(255,248,232,0.07)' : 'rgba(64,92,108,0.08)';
     aCtx.fillRect(px, py, r, r);
   }
 
@@ -125,8 +136,7 @@ export function createCourtyardStoneMaps(): {
 }
 
 /**
- * Carved moonlit jade-stone bridge deck maps with subtle side key-fret inlays
- * and disciplined satin roughness (0.58-0.88) for corridor bridges.
+ * Carved sunlit white-jade & turquoise bridge deck maps with burnished gold side filigree.
  */
 export function createJadeBridgeDeckMaps(): {
   map: THREE.CanvasTexture;
@@ -145,11 +155,11 @@ export function createJadeBridgeDeckMaps(): {
   const bCtx = bumpC.getContext('2d')!;
   const rCtx = roughC.getContext('2d')!;
 
-  aCtx.fillStyle = '#334654';
+  aCtx.fillStyle = '#7ba8b4';
   aCtx.fillRect(0, 0, w, h);
   bCtx.fillStyle = '#868686';
   bCtx.fillRect(0, 0, w, h);
-  rCtx.fillStyle = '#c8c8c8';
+  rCtx.fillStyle = '#c4c4c4';
   rCtx.fillRect(0, 0, w, h);
 
   const rows = 8;
@@ -157,36 +167,34 @@ export function createJadeBridgeDeckMaps(): {
   for (let row = 0; row < rows; row++) {
     const y = row * rowH;
     const hVal = hash2(row * 5, 11.3);
-    const tone = Math.floor(54 + hVal * 18);
-    aCtx.fillStyle = `rgb(${tone},${Math.floor(tone * 1.28 + 10)},${Math.floor(tone * 1.38 + 16)})`;
+    const tone = Math.floor(148 + hVal * 28);
+    aCtx.fillStyle = `rgb(${tone},${Math.min(238, Math.floor(tone * 1.12 + 12))},${Math.min(242, Math.floor(tone * 1.14 + 14))})`;
     aCtx.fillRect(28, y + 3, w - 56, rowH - 6);
 
-    // Center spine stone seam & jade runner trim
-    aCtx.strokeStyle = 'rgba(14, 22, 30, 0.55)';
+    aCtx.strokeStyle = 'rgba(66, 100, 114, 0.45)';
     aCtx.lineWidth = 4;
     aCtx.strokeRect(28, y + 2, w - 56, rowH - 4);
-    aCtx.strokeStyle = 'rgba(130, 214, 212, 0.18)';
+    aCtx.strokeStyle = 'rgba(230, 250, 248, 0.34)';
     aCtx.lineWidth = 2;
     aCtx.strokeRect(34, y + 6, w - 68, rowH - 12);
 
     const bVal = Math.floor(156 + hVal * 52);
     bCtx.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
     bCtx.fillRect(28, y + 3, w - 56, rowH - 6);
-    bCtx.strokeStyle = '#202020';
+    bCtx.strokeStyle = '#3c3c3c';
     bCtx.lineWidth = 4;
     bCtx.strokeRect(28, y + 2, w - 56, rowH - 4);
 
-    const rVal = Math.floor(152 + hVal * 48);
+    const rVal = Math.floor(146 + hVal * 46);
     rCtx.fillStyle = `rgb(${rVal},${rVal},${rVal})`;
     rCtx.fillRect(28, y + 3, w - 56, rowH - 6);
   }
 
-  // Carved side border runners
   for (const bx of [0, w - 26]) {
-    aCtx.fillStyle = '#283644';
+    aCtx.fillStyle = '#628a9a';
     aCtx.fillRect(bx, 0, 26, h);
-    aCtx.strokeStyle = 'rgba(218, 184, 108, 0.42)';
-    aCtx.lineWidth = 2;
+    aCtx.strokeStyle = 'rgba(244, 210, 122, 0.72)';
+    aCtx.lineWidth = 2.5;
     aCtx.strokeRect(bx + 3, 2, 20, h - 4);
     bCtx.fillStyle = '#b4b4b4';
     bCtx.fillRect(bx, 0, 26, h);
@@ -194,10 +202,10 @@ export function createJadeBridgeDeckMaps(): {
     rCtx.fillRect(bx, 0, 26, h);
   }
 
-  for (let i = 0; i < 1800; i++) {
+  for (let i = 0; i < 1600; i++) {
     const px = hash2(i, 2.9) * w;
     const py = hash2(i, 7.3) * h;
-    aCtx.fillStyle = hash2(i, 4.7) > 0.5 ? 'rgba(190,235,235,0.04)' : 'rgba(8,14,20,0.10)';
+    aCtx.fillStyle = hash2(i, 4.7) > 0.5 ? 'rgba(255,252,240,0.08)' : 'rgba(54,88,102,0.08)';
     aCtx.fillRect(px, py, 2, 2);
   }
 
@@ -226,22 +234,22 @@ export function createCarvedStoneTexture(): THREE.CanvasTexture {
   c.height = h;
   const ctx = c.getContext('2d')!;
 
-  ctx.fillStyle = '#3a4656';
+  ctx.fillStyle = '#9db0bc';
   ctx.fillRect(0, 0, w, h);
 
   for (let y = 0; y < h; y += 64) {
-    const v = Math.floor(54 + hash2(y, 2.7) * 20);
-    ctx.fillStyle = `rgb(${v},${v + 8},${v + 18})`;
+    const v = Math.floor(148 + hash2(y, 2.7) * 26);
+    ctx.fillStyle = `rgb(${v},${v + 8},${v + 12})`;
     ctx.fillRect(0, y + 2, w, 60);
-    ctx.fillStyle = '#181e28';
+    ctx.fillStyle = '#5c7280';
     ctx.fillRect(0, y, w, 3);
   }
 
   const drawFret = (y0: number) => {
-    ctx.strokeStyle = 'rgba(14, 18, 24, 0.55)';
+    ctx.strokeStyle = 'rgba(58, 76, 88, 0.45)';
     ctx.lineWidth = 5;
     ctx.strokeRect(8, y0 + 2, w - 16, 42);
-    ctx.strokeStyle = 'rgba(222, 184, 108, 0.54)';
+    ctx.strokeStyle = 'rgba(240, 204, 118, 0.82)';
     ctx.lineWidth = 3;
     ctx.strokeRect(8, y0, w - 16, 42);
     for (let x = 18; x < w - 24; x += 28) {
@@ -255,7 +263,7 @@ export function createCarvedStoneTexture(): THREE.CanvasTexture {
   for (let i = 0; i < 1200; i++) {
     const px = hash2(i, 7.1) * w;
     const py = hash2(i, 12.3) * h;
-    ctx.fillStyle = hash2(i, 3.3) > 0.5 ? 'rgba(180,200,220,0.08)' : 'rgba(20,26,34,0.13)';
+    ctx.fillStyle = hash2(i, 3.3) > 0.5 ? 'rgba(255,250,236,0.10)' : 'rgba(66,86,98,0.09)';
     ctx.fillRect(px, py, 2, 2);
   }
 
@@ -271,18 +279,19 @@ export function createLacquerWoodTexture(): THREE.CanvasTexture {
   c.width = 256;
   c.height = 256;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#5a1e1f';
+  // Vibrant Honor-of-Kings imperial vermilion-cinnabar lacquer
+  ctx.fillStyle = '#a8342a';
   ctx.fillRect(0, 0, 256, 256);
 
   for (let i = 0; i < 90; i++) {
     const x = (i / 90) * 256;
-    const alpha = 0.04 + hash2(i, 5.1) * 0.08;
-    ctx.fillStyle = i % 2 === 0 ? `rgba(128,44,38,${alpha})` : `rgba(28,8,10,${alpha})`;
+    const alpha = 0.05 + hash2(i, 5.1) * 0.09;
+    ctx.fillStyle = i % 2 === 0 ? `rgba(204,78,56,${alpha})` : `rgba(82,18,16,${alpha})`;
     ctx.fillRect(x, 0, 3, 256);
   }
-  ctx.fillStyle = 'rgba(220, 180, 98, 0.6)';
-  ctx.fillRect(0, 14, 256, 5);
-  ctx.fillRect(0, 236, 256, 5);
+  ctx.fillStyle = 'rgba(246, 208, 114, 0.85)';
+  ctx.fillRect(0, 14, 256, 6);
+  ctx.fillRect(0, 236, 256, 6);
 
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
@@ -470,75 +479,68 @@ export function createShushanSkyDome(panoramaUrl?: string): THREE.Mesh {
       void main() {
         vec3 d = normalize(vDir);
 
-        // Luminous twilight Xianxia gradient fallback (never muddy dark)
-        vec3 zenith = vec3(0.045, 0.088, 0.195);
-        vec3 midSky = vec3(0.105, 0.225, 0.345);
-        vec3 horizon = vec3(0.275, 0.410, 0.465);
-        vec3 warmBand = vec3(0.76, 0.62, 0.42);
-        vec3 below = vec3(0.095, 0.195, 0.270);
+        // Radiant Honor-of-Kings golden-azure sunlit celestial sky (NEVER dark midnight!)
+        vec3 zenith = vec3(0.20, 0.44, 0.78);
+        vec3 midSky = vec3(0.38, 0.68, 0.88);
+        vec3 horizon = vec3(0.76, 0.89, 0.88);
+        vec3 warmBand = vec3(1.0, 0.86, 0.64);
+        vec3 below = vec3(0.34, 0.56, 0.68);
 
         vec3 baseSky = d.y >= 0.0
-          ? mix(horizon, mix(midSky, zenith, smoothstep(0.08, 0.72, d.y)), smoothstep(0.0, 0.40, d.y))
+          ? mix(horizon, mix(midSky, zenith, smoothstep(0.08, 0.72, d.y)), smoothstep(0.0, 0.42, d.y))
           : mix(horizon, below, smoothstep(0.0, -0.38, d.y));
 
-        // Warm golden-peach horizon atmospheric glow
-        float horizonGlow = exp(-abs(d.y - 0.02) * 9.5);
-        baseSky += warmBand * horizonGlow * 0.24;
+        // Warm sunlit golden-cream horizon atmospheric glow
+        float horizonGlow = exp(-abs(d.y - 0.02) * 8.0);
+        baseSky += warmBand * horizonGlow * 0.28;
 
-        // Subtle drifting luminous golden-cyan cloud wisps across mid/upper sky
+        // Luminous drifting sunlit Honor-of-Kings cloud sea wisps across mid/upper sky
         float cloudWisp = 0.0;
         if (d.y > -0.08) {
           vec2 cuv = d.xz / (max(d.y, 0.10) + 0.26) * 1.35 + vec2(uTime * 0.009, -uTime * 0.004);
           float cl1 = fbm(cuv * 1.55);
           float cl2 = fbm(cuv * 2.65 - vec2(uTime * 0.012, 0.0));
           float cl = cl1 * 0.65 + cl2 * 0.35;
-          cloudWisp = smoothstep(0.45, 0.80, cl) * smoothstep(-0.06, 0.18, d.y) * smoothstep(0.92, 0.16, d.y);
-          vec3 wispCol = mix(vec3(0.96, 0.82, 0.58), vec3(0.46, 0.86, 0.90), smoothstep(0.02, 0.36, d.y));
-          baseSky = mix(baseSky, wispCol, cloudWisp * 0.36);
+          cloudWisp = smoothstep(0.42, 0.78, cl) * smoothstep(-0.06, 0.18, d.y) * smoothstep(0.92, 0.16, d.y);
+          vec3 wispCol = mix(vec3(1.0, 0.94, 0.82), vec3(0.84, 0.96, 1.0), smoothstep(0.02, 0.36, d.y));
+          baseSky = mix(baseSky, wispCol, cloudWisp * 0.42);
         }
 
-        // Soft moon/sun celestial aura & disc
+        // Warm radiant solar/celestial corona & disc
         float mDot = max(dot(d, normalize(uMoonDir)), 0.0);
-        float moonCorona = pow(mDot, 10.0) * 0.32 + pow(mDot, 48.0) * 0.44;
-        float moonCore = pow(mDot, 220.0) * 0.55;
-        float moonDisc = smoothstep(0.9968, 0.9985, mDot);
+        float moonCorona = pow(mDot, 8.0) * 0.34 + pow(mDot, 42.0) * 0.48;
+        float moonCore = pow(mDot, 180.0) * 0.62;
+        float moonDisc = smoothstep(0.9965, 0.9985, mDot);
 
         vec3 col = baseSky;
         if (uHasPanorama > 0.5) {
           vec3 pano = texture2D(uPanorama, vUv).rgb;
-          // Crisp luminous clarity lift without blowing out highlights
-          vec3 crispPano = pano * 1.07 + vec3(0.012, 0.018, 0.024);
-          col = mix(baseSky, crispPano, 0.86);
+          // Sunlit Honor-of-Kings panorama clarity lift so painted clouds, waterfalls & golden pagodas shine!
+          vec3 crispPano = pano * 1.22 + vec3(0.045, 0.068, 0.084);
+          col = mix(baseSky, crispPano, 0.84);
 
-          // Blend subtle animated golden-cyan cloud wisps over the panorama so the sky feels alive
-          vec3 driftTint = mix(vec3(0.98, 0.84, 0.56), vec3(0.45, 0.90, 0.88), smoothstep(0.04, 0.34, d.y));
-          col += driftTint * cloudWisp * 0.11;
+          vec3 driftTint = mix(vec3(1.0, 0.92, 0.76), vec3(0.72, 0.96, 0.98), smoothstep(0.04, 0.34, d.y));
+          col += driftTint * cloudWisp * 0.14;
 
-          // Subtle animated emerald-gold twilight aurora veil
           float az = atan(d.z, d.x);
           float auroraWave = sin(az * 4.0 + uTime * 0.28 + sin(az * 7.0 - uTime * 0.18) * 0.7) * 0.5 + 0.5;
           float auroraMask = smoothstep(0.04, 0.20, d.y) * smoothstep(0.48, 0.18, d.y) * pow(auroraWave, 2.2);
-          vec3 auroraCol = mix(vec3(0.28, 0.86, 0.76), vec3(0.96, 0.80, 0.46), 0.5 + 0.5 * sin(az * 2.0 + uTime * 0.15));
-          col += auroraCol * auroraMask * 0.10;
+          vec3 auroraCol = mix(vec3(0.42, 0.94, 0.86), vec3(1.0, 0.88, 0.58), 0.5 + 0.5 * sin(az * 2.0 + uTime * 0.15));
+          col += auroraCol * auroraMask * 0.12;
 
-          // Soft warm atmospheric horizon haze & luminous moon/sun halo
-          col += vec3(0.92, 0.78, 0.54) * horizonGlow * 0.08;
-          col += vec3(0.68, 0.86, 0.96) * moonCorona * 0.28 + vec3(1.0, 0.95, 0.80) * moonCore * 0.30;
+          col += vec3(1.0, 0.90, 0.70) * horizonGlow * 0.14;
+          col += vec3(0.84, 0.94, 1.0) * moonCorona * 0.28 + vec3(1.0, 0.96, 0.84) * moonCore * 0.34;
         } else {
-          col += vec3(0.58, 0.82, 0.94) * moonCorona + vec3(1.0, 0.95, 0.82) * moonCore;
-          col = mix(col, vec3(1.08, 1.05, 0.94), moonDisc);
+          col += vec3(0.74, 0.92, 1.0) * moonCorona + vec3(1.0, 0.96, 0.84) * moonCore;
+          col = mix(col, vec3(1.10, 1.06, 0.96), moonDisc);
         }
 
-        // Shimmering celestial starlight in upper twilight dome
-        if (d.y > 0.14) {
-          float upperMask = smoothstep(0.14, 0.46, d.y);
+        if (d.y > 0.20) {
+          float upperMask = smoothstep(0.20, 0.55, d.y);
           vec2 starUv1 = floor(d.xz / (d.y + 0.36) * 96.0);
           float sh1 = hash(starUv1);
-          float s1 = smoothstep(0.9935, 0.9994, sh1) * (0.55 + 0.45 * sin(uTime * 2.4 + sh1 * 72.0));
-          vec2 starUv2 = floor(d.xz / (d.y + 0.42) * 148.0 + 17.3);
-          float sh2 = hash(starUv2);
-          float s2 = smoothstep(0.9955, 0.9997, sh2) * (0.5 + 0.5 * cos(uTime * 3.1 + sh2 * 54.0));
-          col += (vec3(0.84, 0.94, 1.08) * s1 + vec3(1.0, 0.92, 0.76) * s2 * 0.8) * upperMask * 0.85;
+          float s1 = smoothstep(0.9945, 0.9994, sh1) * (0.55 + 0.45 * sin(uTime * 2.4 + sh1 * 72.0));
+          col += vec3(0.92, 0.98, 1.08) * s1 * upperMask * 0.45;
         }
 
         gl_FragColor = vec4(col * uSkyTint + uSkyAdd * smoothstep(0.65, -0.18, d.y), 1.0);
@@ -589,7 +591,7 @@ export function createCanyonCliffMaps(): {
   const bCtx = bumpC.getContext('2d')!;
   const rCtx = roughC.getContext('2d')!;
 
-  aCtx.fillStyle = '#1f2d38';
+  aCtx.fillStyle = '#62808e';
   aCtx.fillRect(0, 0, size, size);
   bCtx.fillStyle = '#808080';
   bCtx.fillRect(0, 0, size, size);
@@ -599,20 +601,20 @@ export function createCanyonCliffMaps(): {
   for (let y = 0; y < size; y += 14) {
     const h = hash2(y, 3.7);
     const strataH = 8 + Math.floor(h * 10);
-    const base = Math.floor(28 + h * 26);
+    const base = Math.floor(94 + h * 44);
     const r = base;
-    const g = Math.floor(base * 1.24 + (h > 0.62 ? 12 : 4));
-    const b = Math.floor(base * 1.32 + 10);
+    const g = Math.min(230, Math.floor(base * 1.16 + (h > 0.62 ? 16 : 6)));
+    const b = Math.min(235, Math.floor(base * 1.20 + 10));
 
     aCtx.fillStyle = `rgb(${r},${g},${b})`;
     aCtx.fillRect(0, y, size, strataH);
 
-    aCtx.fillStyle = 'rgba(8, 14, 20, 0.55)';
+    aCtx.fillStyle = 'rgba(46, 68, 80, 0.42)';
     aCtx.fillRect(0, y + strataH - 2, size, 3);
 
-    if (h > 0.58) {
-      aCtx.fillStyle = `rgba(34, 88, 72, ${(0.28 + h * 0.25).toFixed(2)})`;
-      aCtx.fillRect(0, y, size, 4);
+    if (h > 0.52) {
+      aCtx.fillStyle = `rgba(74, 158, 102, ${(0.36 + h * 0.28).toFixed(2)})`;
+      aCtx.fillRect(0, y, size, 5);
     }
 
     const bVal = Math.floor(105 + h * 110);
@@ -688,7 +690,7 @@ export function createStreamStoneMaps(): {
   const bCtx = bumpC.getContext('2d')!;
   const rCtx = roughC.getContext('2d')!;
 
-  aCtx.fillStyle = '#18333a';
+  aCtx.fillStyle = '#3c7a82';
   aCtx.fillRect(0, 0, size, size);
   bCtx.fillStyle = '#686868';
   bCtx.fillRect(0, 0, size, size);
@@ -703,17 +705,17 @@ export function createStreamStoneMaps(): {
     const rot = hash2(i, 2.3) * Math.PI;
     const h = hash2(i, 7.7);
 
-    const tone = Math.floor(32 + h * 34);
+    const tone = Math.floor(92 + h * 54);
     aCtx.save();
     aCtx.translate(px, py);
     aCtx.rotate(rot);
     aCtx.fillStyle = h > 0.72
-      ? `rgb(${tone},${Math.floor(tone * 1.42)},${Math.floor(tone * 1.24)})`
-      : `rgb(${tone},${Math.floor(tone * 1.24)},${Math.floor(tone * 1.38)})`;
+      ? `rgb(${tone},${Math.min(230, Math.floor(tone * 1.26))},${Math.min(220, Math.floor(tone * 1.12))})`
+      : `rgb(${tone},${Math.min(225, Math.floor(tone * 1.14))},${Math.min(230, Math.floor(tone * 1.20))})`;
     aCtx.beginPath();
     aCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
     aCtx.fill();
-    aCtx.strokeStyle = 'rgba(10, 22, 28, 0.55)';
+    aCtx.strokeStyle = 'rgba(32, 68, 76, 0.42)';
     aCtx.lineWidth = 2;
     aCtx.stroke();
     aCtx.restore();
@@ -766,14 +768,14 @@ export function createCampWoodTexture(): THREE.CanvasTexture {
   c.height = size;
   const ctx = c.getContext('2d')!;
 
-  ctx.fillStyle = '#4e3121';
+  ctx.fillStyle = '#8b5c3c';
   ctx.fillRect(0, 0, size, size);
 
   for (let y = 0; y < size; y += 3) {
     const h = hash2(y, 4.3);
-    const r = Math.floor(68 + h * 26);
-    const g = Math.floor(42 + h * 18);
-    const b = Math.floor(26 + h * 12);
+    const r = Math.floor(124 + h * 36);
+    const g = Math.floor(82 + h * 26);
+    const b = Math.floor(52 + h * 18);
     ctx.fillStyle = `rgb(${r},${g},${b})`;
     ctx.fillRect(0, y, size, 3);
   }
@@ -781,7 +783,7 @@ export function createCampWoodTexture(): THREE.CanvasTexture {
     const px = hash2(i, 3.1) * size;
     const py = hash2(i, 8.7) * size;
     const len = 10 + hash2(i, 5.5) * 26;
-    ctx.fillStyle = hash2(i, 2.2) > 0.5 ? 'rgba(28, 15, 9, 0.28)' : 'rgba(138, 92, 60, 0.16)';
+    ctx.fillStyle = hash2(i, 2.2) > 0.5 ? 'rgba(64, 38, 22, 0.24)' : 'rgba(208, 158, 108, 0.22)';
     ctx.fillRect(px, py, len, 1.5);
   }
 
@@ -793,7 +795,52 @@ export function createCampWoodTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Mossy Shushan mountain soil, scattered alpine turf & pebble PBR maps for Open World Kyushu.
+ * Hand-painted Honor-of-Kings stylized leaf-cluster canopy texture (for pines & peach blossoms)
+ * so foliage reads like lush layered brushstrokes instead of smooth plastic spheres!
+ */
+export function createPaintedFoliageTexture(kind: 'pine' | 'peach'): THREE.CanvasTexture {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = kind === 'peach' ? '#f6a8c6' : '#3d8a5a';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < 460; i++) {
+    const px = hash2(i, 2.1) * size;
+    const py = hash2(i, 8.3) * size;
+    const rad = 7 + hash2(i, 5.7) * 14;
+    const tone = hash2(i, 11.4);
+    if (kind === 'peach') {
+      ctx.fillStyle =
+        tone > 0.66
+          ? 'rgba(255, 236, 244, 0.56)'
+          : tone > 0.30
+            ? 'rgba(252, 166, 200, 0.50)'
+            : 'rgba(218, 112, 154, 0.42)';
+    } else {
+      ctx.fillStyle =
+        tone > 0.68
+          ? 'rgba(138, 204, 116, 0.52)'
+          : tone > 0.32
+            ? 'rgba(66, 152, 98, 0.48)'
+            : 'rgba(34, 98, 72, 0.44)';
+    }
+    ctx.beginPath();
+    ctx.ellipse(px, py, rad, rad * 0.62, hash2(i, 3.9) * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Honor-of-Kings lush sunlit emerald-jade canyon turf, sunlit meadow patches & pale limestone pebbles.
  */
 export function createOpenWorldTerrainMaps(): {
   map: THREE.CanvasTexture;
@@ -811,11 +858,11 @@ export function createOpenWorldTerrainMaps(): {
   const bCtx = bumpC.getContext('2d')!;
   const rCtx = roughC.getContext('2d')!;
 
-  aCtx.fillStyle = '#253533';
+  aCtx.fillStyle = '#4e8c5c';
   aCtx.fillRect(0, 0, size, size);
   bCtx.fillStyle = '#7c7c7c';
   bCtx.fillRect(0, 0, size, size);
-  rCtx.fillStyle = '#e0e0e0';
+  rCtx.fillStyle = '#dcdcdc';
   rCtx.fillRect(0, 0, size, size);
 
   for (let i = 0; i < 650; i++) {
@@ -824,9 +871,11 @@ export function createOpenWorldTerrainMaps(): {
     const rad = 10 + hash2(i, 4.3) * 28;
     const moss = hash2(i, 9.1);
     aCtx.fillStyle =
-      moss > 0.52
-        ? `rgba(38, 68, 54, ${(0.24 + moss * 0.22).toFixed(2)})`
-        : `rgba(28, 39, 44, ${(0.22 + moss * 0.2).toFixed(2)})`;
+      moss > 0.56
+        ? `rgba(114, 178, 96, ${(0.28 + moss * 0.24).toFixed(2)})`
+        : moss > 0.25
+          ? `rgba(62, 134, 92, ${(0.26 + moss * 0.20).toFixed(2)})`
+          : `rgba(88, 126, 104, ${(0.22 + moss * 0.18).toFixed(2)})`;
     aCtx.beginPath();
     aCtx.arc(px, py, rad, 0, Math.PI * 2);
     aCtx.fill();
@@ -842,7 +891,7 @@ export function createOpenWorldTerrainMaps(): {
     const px = hash2(i, 2.5) * size;
     const py = hash2(i, 8.9) * size;
     const len = 3 + hash2(i, 5.1) * 7;
-    aCtx.strokeStyle = hash2(i, 7.2) > 0.5 ? 'rgba(66, 108, 78, 0.35)' : 'rgba(22, 34, 32, 0.38)';
+    aCtx.strokeStyle = hash2(i, 7.2) > 0.45 ? 'rgba(154, 214, 118, 0.45)' : 'rgba(42, 98, 68, 0.34)';
     aCtx.lineWidth = 1.4;
     aCtx.beginPath();
     aCtx.moveTo(px, py);
@@ -854,7 +903,7 @@ export function createOpenWorldTerrainMaps(): {
     const px = hash2(i, 12.1) * size;
     const py = hash2(i, 15.7) * size;
     const rx = 2 + hash2(i, 4.9) * 5;
-    aCtx.fillStyle = 'rgba(72, 86, 94, 0.55)';
+    aCtx.fillStyle = 'rgba(164, 178, 174, 0.62)';
     aCtx.beginPath();
     aCtx.ellipse(px, py, rx, rx * 0.72, hash2(i, 2.1) * Math.PI, 0, Math.PI * 2);
     aCtx.fill();

@@ -46,7 +46,7 @@ import {
   createSeamlessTorsoSkinnedMesh,
   solveContinuousLimbBones,
 } from './SkinnedHumanBody';
-import { HeroGlbRig, type HeroGlbStats } from './HeroGlbRig';
+import { HeroGlbRig, type GlbBodyBuild, type HeroGlbStats } from './HeroGlbRig';
 
 import shanwenUrl from '../assets/shanwen-armor.jpg';
 import shanwenNrmUrl from '../assets/shanwen-armor-nrm.jpg';
@@ -524,6 +524,12 @@ export class CharacterRig {
   private readonly gourdMesh?: THREE.Group;
   private readonly gourdHipMount?: THREE.Group;
   private heroGlbRig?: HeroGlbRig;
+  private glbBackBridge?: THREE.Group;
+  private glbFaceAccessories: Record<string, THREE.Group> = {};
+  private glbHeadAccessories: Record<string, THREE.Group> = {};
+  private glbBackAccessories: Record<string, THREE.Group> = {};
+  private glbBossEyeGlowMat?: THREE.MeshBasicMaterial;
+  private activeBossVariant: BossArchetype | null = null;
   private heroCrownMount?: THREE.Group;
   private lastSkinVisual?: HeroSkinVisual;
   private lastPoseArgs?: { pose: PoseName; t: number; elapsed: number; moveSpeed: number };
@@ -1122,9 +1128,337 @@ export class CharacterRig {
     this.setWeaponDrawn(true);
     this.applyPose('combatIdle', 0, 0, 0.016);
 
-    if (archetype === 'xiaoyao') {
-      this.heroGlbRig = new HeroGlbRig(() => this.onHeroGlbReady());
-      this.heroGlbRig.root.scale.setScalar(1 / this.scale);
+    // Unified Li-Xiaoyao-grade 37K-triangle sculpted 3D GLB pipeline for EVERY character, NPC, enemy & Boss!
+    const initialBodyBuild: GlbBodyBuild =
+      archetype === 'boss'
+        ? 'sovereign_boss'
+        : archetype === 'elite'
+          ? 'heavy_general'
+          : archetype === 'bladesman'
+            ? 'armored_vanguard'
+            : archetype === 'caster'
+              ? 'elder_master'
+              : 'hero_male';
+    const initialGlbSkinId = archetype === 'xiaoyao' ? 'skin_xiaoyao' : archetype;
+    const glbWorldScale =
+      archetype === 'boss'
+        ? 1.48
+        : archetype === 'elite'
+          ? 1.22
+          : archetype === 'bladesman'
+            ? 1.08
+            : archetype === 'caster'
+              ? 1.06
+              : archetype === 'ally'
+                ? 1.01
+                : 1.0;
+
+    this.heroGlbRig = new HeroGlbRig(
+      () => this.onHeroGlbReady(),
+      undefined,
+      initialBodyBuild,
+      initialGlbSkinId,
+    );
+    this.heroGlbRig.setBaseRootScale(glbWorldScale / this.scale);
+  }
+
+  private buildGlbSignatureAccessories(glb: HeroGlbRig, backBridge: THREE.Group): void {
+    const assets = getSharedAssets();
+    const bronzeMat = new THREE.MeshStandardMaterial({
+      color: '#e6c068',
+      emissive: new THREE.Color('#4a300c'),
+      emissiveIntensity: 0.22,
+      roughness: 0.26,
+      metalness: 0.86,
+    });
+    const steelMat = new THREE.MeshStandardMaterial({
+      map: assets.steelPbr.map,
+      color: '#cfd8e4',
+      roughness: 0.26,
+      metalness: 0.88,
+    });
+
+    const addFlushChestMirror = (radius: number, doubleMirror: boolean, accentHex: string) => {
+      const grp = new THREE.Group();
+      const accentMat = new THREE.MeshStandardMaterial({
+        color: accentHex,
+        emissive: new THREE.Color(accentHex),
+        emissiveIntensity: 0.35,
+        roughness: 0.32,
+        metalness: 0.55,
+      });
+      const makeOne = (ox: number, r: number) => {
+        const m = new THREE.Group();
+        m.position.set(ox, 0, 0);
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(r, r * 0.14, 8, 22), bronzeMat);
+        const disc = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.92, r * 0.96, 0.014, 18), steelMat);
+        disc.rotation.x = Math.PI / 2;
+        const boss = new THREE.Mesh(new THREE.OctahedronGeometry(r * 0.28, 0), accentMat);
+        boss.position.z = 0.01;
+        m.add(rim, disc, boss);
+        return m;
+      };
+      if (doubleMirror) {
+        grp.add(makeOne(-0.068, radius * 0.72), makeOne(0.068, radius * 0.72));
+      } else {
+        grp.add(makeOne(0, radius));
+      }
+      glb.chestSocket.add(grp);
+    };
+
+    const buildSilverBeard = (colorHex = '#d8dfec'): THREE.Group => {
+      const grp = new THREE.Group();
+      const mat = new THREE.MeshPhysicalMaterial({
+        color: colorHex,
+        roughness: 0.38,
+        metalness: 0.06,
+        sheen: 0.55,
+        sheenColor: new THREE.Color('#ffffff'),
+      });
+      const beard = new THREE.Mesh(assets.spikeBeardMain, mat);
+      beard.scale.setScalar(0.95);
+      beard.position.set(0, -0.095, 0.014);
+      beard.rotation.x = 0.08;
+      const mustL = new THREE.Mesh(assets.spikeMustacheL, mat);
+      mustL.scale.setScalar(0.92);
+      mustL.position.set(-0.014, -0.056, 0.022);
+      mustL.rotation.set(0.10, -0.25, -0.35);
+      const mustR = new THREE.Mesh(assets.spikeMustacheR, mat);
+      mustR.scale.setScalar(0.92);
+      mustR.position.set(0.014, -0.056, 0.022);
+      mustR.rotation.set(0.10, 0.25, 0.35);
+      grp.add(beard, mustL, mustR);
+      return grp;
+    };
+
+    if (this.archetype === 'xiaoyao' || this.archetype === 'ally') {
+      // 1. 赵灵儿 (hero_linger): Lotus-Jade Crown + twin floating Sky-Silk Fairy Ribbons (仙女披帛)!
+      const lingerCrown = new THREE.Group();
+      const jadeMat = new THREE.MeshPhysicalMaterial({
+        color: '#6ce8ff',
+        emissive: new THREE.Color('#2894cc'),
+        emissiveIntensity: 0.45,
+        roughness: 0.16,
+        clearcoat: 0.9,
+      });
+      const lotusBase = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.008, 8, 22), bronzeMat);
+      lotusBase.rotation.x = Math.PI / 2;
+      lotusBase.position.set(0, -0.01, 0.04);
+      lingerCrown.add(lotusBase);
+      for (let i = -2; i <= 2; i++) {
+        const petal = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.064, 5), i === 0 ? jadeMat : bronzeMat);
+        petal.position.set(i * 0.024, 0.018 - Math.abs(i) * 0.006, 0.082 - Math.abs(i) * 0.012);
+        petal.rotation.z = -i * 0.22;
+        petal.rotation.x = 0.16;
+        lingerCrown.add(petal);
+      }
+      lingerCrown.visible = false;
+      glb.headSocket.add(lingerCrown);
+      this.glbHeadAccessories.hero_linger = lingerCrown;
+
+      const lingerRibbons = new THREE.Group();
+      const skySilkMat = new THREE.MeshPhysicalMaterial({
+        color: '#6ad8f8',
+        emissive: new THREE.Color('#1c6a98'),
+        emissiveIntensity: 0.14,
+        roughness: 0.44,
+        sheen: 0.65,
+        sheenColor: new THREE.Color('#dff8ff'),
+        transparent: true,
+        opacity: 0.90,
+        side: THREE.DoubleSide,
+      });
+      const arcRibbonGeo = new THREE.TorusGeometry(0.28, 0.014, 6, 26, Math.PI * 0.92);
+      const arcRibbon = new THREE.Mesh(arcRibbonGeo, skySilkMat);
+      arcRibbon.position.set(0, 0.34, -0.18);
+      arcRibbon.rotation.set(0.28, 0, -0.12);
+      lingerRibbons.add(arcRibbon);
+      for (const s of [-1, 1]) {
+        const trail = new THREE.Mesh(assets.silkRibbonSeg, skySilkMat);
+        trail.scale.set(2.2, 5.2, 1.4);
+        trail.position.set(s * 0.24, 0.32, -0.17);
+        trail.rotation.set(0.18, s * 0.24, s * -0.16);
+        lingerRibbons.add(trail);
+      }
+      lingerRibbons.visible = false;
+      backBridge.add(lingerRibbons);
+      this.glbBackAccessories.hero_linger = lingerRibbons;
+
+      // 2. 林月如 (hero_yueru): Golden Phoenix Hairpin & Graceful Draped Crimson Ribbons!
+      const yueruCrown = new THREE.Group();
+      const roseMat = new THREE.MeshPhysicalMaterial({
+        color: '#e83e68',
+        emissive: new THREE.Color('#6a102a'),
+        emissiveIntensity: 0.18,
+        roughness: 0.36,
+        sheen: 0.55,
+        sheenColor: new THREE.Color('#ffc4d6'),
+        side: THREE.DoubleSide,
+      });
+      const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.22, 8), bronzeMat);
+      pin.rotation.z = Math.PI / 2 - 0.14;
+      pin.position.set(0, 0.015, 0.01);
+      const phoenixCrest = new THREE.Mesh(new THREE.OctahedronGeometry(0.026, 0), roseMat);
+      phoenixCrest.scale.set(1.2, 1.4, 0.55);
+      phoenixCrest.position.set(0, 0.032, 0.072);
+      yueruCrown.add(pin, phoenixCrest);
+      yueruCrown.visible = false;
+      glb.headSocket.add(yueruCrown);
+      this.glbHeadAccessories.hero_yueru = yueruCrown;
+
+      const yueruRibbons = new THREE.Group();
+      for (const s of [-1, 1]) {
+        const sash = new THREE.Mesh(assets.silkRibbonSeg, roseMat);
+        sash.scale.set(1.9, 4.6, 1.2);
+        sash.position.set(s * 0.15, 0.36, -0.16);
+        sash.rotation.set(0.24, s * 0.18, s * -0.14);
+        yueruRibbons.add(sash);
+      }
+      yueruRibbons.visible = false;
+      backBridge.add(yueruRibbons);
+      this.glbBackAccessories.hero_yueru = yueruRibbons;
+
+      // 3. 酒剑仙 (npc_wine_master): Sculpted Silver-Grey Daoist Beard & Antique Gold Hairpin!
+      const wineBeard = buildSilverBeard('#c8cfd8');
+      wineBeard.visible = false;
+      glb.faceSocket.add(wineBeard);
+      this.glbFaceAccessories.npc_wine_master = wineBeard;
+
+      const winePin = new THREE.Group();
+      const wPinBar = new THREE.Mesh(new THREE.CylinderGeometry(0.0055, 0.0055, 0.22, 8), bronzeMat);
+      wPinBar.rotation.z = Math.PI / 2;
+      wPinBar.position.set(0, 0.02, 0);
+      winePin.add(wPinBar);
+      winePin.visible = false;
+      glb.headSocket.add(winePin);
+      this.glbHeadAccessories.npc_wine_master = winePin;
+
+      // 4. 太虚仙尊袍 (skin_taixu_xian): Cosmic Starlight Back Halo!
+      const taixuHalo = new THREE.Group();
+      const starMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.55, 1.9, 2.3), transparent: true, opacity: 0.85 });
+      const haloRing = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.016, 8, 28), starMat);
+      haloRing.position.set(0, 0.44, -0.26);
+      taixuHalo.add(haloRing);
+      taixuHalo.visible = false;
+      backBridge.add(taixuHalo);
+      this.glbBackAccessories.skin_taixu_xian = taixuHalo;
+    } else if (this.archetype === 'bladesman') {
+      // Sculpted Iron War-Helm + Bronze Brim + Crimson Plume on GLB Head + Chest Heart-Mirror!
+      const helmGrp = new THREE.Group();
+      const helmMat = new THREE.MeshStandardMaterial({
+        map: assets.ironArmorTex,
+        normalMap: assets.ironArmorNrm,
+        color: '#8894a8',
+        roughness: 0.40,
+        metalness: 0.62,
+      });
+      const plumeMat = new THREE.MeshStandardMaterial({ color: '#c83428', roughness: 0.62 });
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.118, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.50), helmMat);
+      dome.scale.set(1.02, 0.96, 1.12);
+      dome.position.set(0, -0.055, 0.042);
+      const brim = new THREE.Mesh(new THREE.TorusGeometry(0.116, 0.013, 8, 24), bronzeMat);
+      brim.rotation.x = Math.PI / 2 - 0.14;
+      brim.scale.set(0.98, 1.10, 1);
+      brim.position.set(0, -0.042, 0.044);
+      const finial = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.024, 0.08, 10), bronzeMat);
+      finial.position.set(0, 0.052, 0.032);
+      const plume = new THREE.Mesh(assets.plumeShort, plumeMat);
+      plume.position.set(0, 0.086, 0.028);
+      helmGrp.add(dome, brim, finial, plume);
+      glb.headSocket.add(helmGrp);
+      addFlushChestMirror(0.088, false, '#e07a38');
+    } else if (this.archetype === 'caster') {
+      // Sculpted Silver Daoist Beard + Bronze Daoist Crown & Hairpin + 4 Orbiting Violet Talismans!
+      const casterBeard = buildSilverBeard('#e0e6f4');
+      glb.faceSocket.add(casterBeard);
+
+      const crownGrp = new THREE.Group();
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.052, 0.115, 12), bronzeMat);
+      crown.position.set(0, 0.022, 0.015);
+      const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.24, 8), bronzeMat);
+      pin.rotation.z = Math.PI / 2;
+      pin.position.set(0, 0.032, 0.015);
+      crownGrp.add(crown, pin);
+      glb.headSocket.add(crownGrp);
+
+      for (const tal of this.floatingOrbitals) {
+        backBridge.add(tal);
+      }
+    } else if (this.archetype === 'elite') {
+      // Crimson-Gold Demon War-Crown + Long Plume + Dual Chest Mirrors + Crimson War-Cape!
+      const crownGrp = new THREE.Group();
+      const plumeMat = new THREE.MeshStandardMaterial({ color: '#e03038', roughness: 0.56 });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.112, 0.015, 8, 24), bronzeMat);
+      ring.rotation.x = Math.PI / 2 - 0.14;
+      ring.scale.set(0.98, 1.12, 1);
+      ring.position.set(0, -0.042, 0.044);
+      const crest = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.036, 0.11, 10), bronzeMat);
+      crest.position.set(0, 0.035, 0.022);
+      const plume = new THREE.Mesh(assets.plumeLong, plumeMat);
+      plume.position.set(0, 0.072, 0.016);
+      crownGrp.add(ring, crest, plume);
+      glb.headSocket.add(crownGrp);
+
+      addFlushChestMirror(0.095, true, '#ff4838');
+      if (this.capeMesh) {
+        this.capeMesh.position.set(0, 0.44, -0.14);
+        backBridge.add(this.capeMesh);
+      }
+    } else if (this.archetype === 'boss') {
+      // Sculpted Ribbed Demon Sovereign Horns + Imperial Diadem + Glowing Ruby Gem + HDR Eye Gleam!
+      const bossHeadGrp = new THREE.Group();
+      const diadem = new THREE.Mesh(new THREE.TorusGeometry(0.114, 0.016, 10, 26), bronzeMat);
+      diadem.rotation.x = Math.PI / 2 - 0.14;
+      diadem.scale.set(0.98, 1.14, 1);
+      diadem.position.set(0, -0.044, 0.045);
+      const topCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.042, 0.13, 12), bronzeMat);
+      topCrown.position.set(0, 0.042, 0.018);
+
+      const rubyMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.35, 0.45) });
+      this.glbBossEyeGlowMat = rubyMat;
+      const centerGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.020, 0), rubyMat);
+      centerGem.scale.set(0.88, 1.38, 0.58);
+      centerGem.position.set(0, -0.036, 0.155);
+
+      const hornMat = new THREE.MeshStandardMaterial({
+        map: assets.ironArmorTex,
+        normalMap: assets.ironArmorNrm,
+        vertexColors: true,
+        color: '#f2e6d4',
+        roughness: 0.32,
+        metalness: 0.56,
+      });
+      const hornL = new THREE.Mesh(assets.hornL, hornMat);
+      hornL.scale.setScalar(1.12);
+      hornL.position.set(-0.088, -0.038, 0.036);
+      const hornR = new THREE.Mesh(assets.hornR, hornMat);
+      hornR.scale.setScalar(1.12);
+      hornR.position.set(0.088, -0.038, 0.036);
+
+      bossHeadGrp.add(diadem, topCrown, centerGem, hornL, hornR);
+      glb.headSocket.add(bossHeadGrp);
+
+      // Subtle HDR Sovereign Eye Gleam orbs aligned cleanly to GLB eye sockets
+      const eyeGlowGeo = new THREE.SphereGeometry(0.0085, 8, 6);
+      for (const sx of [-1, 1]) {
+        const eg = new THREE.Mesh(eyeGlowGeo, rubyMat);
+        eg.scale.set(1.35, 0.72, 0.55);
+        eg.position.set(sx * 0.031, 0.008, 0.020);
+        glb.faceSocket.add(eg);
+      }
+
+      addFlushChestMirror(0.105, false, '#ff4050');
+
+      if (this.capeMesh) {
+        this.capeMesh.position.set(0, 0.45, -0.15);
+        backBridge.add(this.capeMesh);
+      }
+      for (const sw of this.floatingOrbitals) {
+        backBridge.add(sw);
+      }
+      if (this.bossOrnamentGroup) {
+        backBridge.add(this.bossOrnamentGroup);
+      }
     }
   }
 
@@ -1132,7 +1466,7 @@ export class CharacterRig {
     const glb = this.heroGlbRig;
     if (!glb || !glb.isReady()) return;
 
-    // Add sculpted & 19-bone-skinned GLB hero into bodyGroup
+    // Add sculpted & 19-bone-skinned GLB model into bodyGroup
     this.bodyGroup.add(glb.root);
 
     // Hide legacy procedural body, head, arms, legs, hands & boots (keep contact shadow!)
@@ -1156,11 +1490,12 @@ export class CharacterRig {
       }
     }
 
-    // Bridge torso-local coordinates cleanly onto GLB Chest backSocket so all 3D skin halos/plumes/relics align 1:1
+    // Bridge torso-local coordinates cleanly onto GLB Chest backSocket so all 3D skin halos/plumes/relics/boss ornaments align 1:1
     const backBridge = new THREE.Group();
     backBridge.name = 'glbBackVfxBridge';
     backBridge.position.set(0, -0.27, 0.180);
     glb.backSocket.add(backBridge);
+    this.glbBackBridge = backBridge;
 
     for (const ornGrp of Object.values(this.heroSkinOrnaments)) {
       if (ornGrp) backBridge.add(ornGrp);
@@ -1168,18 +1503,29 @@ export class CharacterRig {
     if (this.heroRelicGroup) {
       backBridge.add(this.heroRelicGroup);
     }
-    // Tuck diagonal back scabbard snugly flush against the GLB upper-back spine robe (zero floating gap or elbow overhang)
-    this.weaponBackMount.position.set(0.02, 0.36, -0.112);
-    this.weaponBackMount.rotation.set(0.06, 0.04, -2.74);
-    this.weaponBackMount.scale.setScalar(0.86);
-    backBridge.add(this.weaponBackMount);
+
+    // Build & mount archetype/hero/boss signature 3D accessories cleanly onto live GLB sockets!
+    this.buildGlbSignatureAccessories(glb, backBridge);
+
+    // Tuck diagonal back scabbard snugly flush against the GLB upper-back spine robe
+    if (this.archetype === 'xiaoyao' || this.archetype === 'ally') {
+      this.weaponBackMount.position.set(0.02, 0.36, -0.112);
+      this.weaponBackMount.rotation.set(0.06, 0.04, -2.74);
+      this.weaponBackMount.scale.setScalar(0.86);
+      backBridge.add(this.weaponBackMount);
+    }
 
     // Re-attach weapon onto GLB rightHandSocket (drawn) or backSocket (sheathed)
     this.attachHeroWeaponToActiveMount();
 
-    // Forward current skin visual, opacity & latest pose immediately (ZERO A-pose flash!)
+    // Forward current skin visual, Boss variant, opacity & latest pose immediately (ZERO A-pose flash!)
     if (this.lastSkinVisual) {
-      glb.applySkinTheme(this.lastSkinVisual, this.activeHeroSkinId);
+      this.applySkinVisual(this.lastSkinVisual, this.activeHeroSkinId);
+    } else if (this.archetype === 'boss' && this.activeBossVariant) {
+      this.applyBossArchetype(this.activeBossVariant);
+    }
+    if (this.phase2Active) {
+      glb.setPhase2(true);
     }
     if (this.currentOpacity < 0.999) {
       glb.setOpacity(this.currentOpacity);
@@ -3017,10 +3363,14 @@ export class CharacterRig {
   setPhase2(active: boolean): void {
     this.phase2Active = active;
     if (this.archetype === 'boss') {
+      this.heroGlbRig?.setPhase2(active);
       this.weaponGlowMat.emissive.set(active ? '#e0242c' : '#b02230');
       this.weaponGlowMat.emissiveIntensity = active ? 1.38 : 0.68;
       if (this.bossEyeMat) {
         this.bossEyeMat.emissiveIntensity = active ? 1.68 : 1.12;
+      }
+      if (this.glbBossEyeGlowMat) {
+        this.glbBossEyeGlowMat.color.setRGB(active ? 2.8 : 2.2, active ? 0.52 : 0.35, active ? 0.25 : 0.45);
       }
       if (this.bossRelicEmberMat) {
         this.bossRelicEmberMat.emissive.set(active ? '#e6302a' : '#b6282e');
@@ -3035,13 +3385,41 @@ export class CharacterRig {
 
   applyBossArchetype(variant: BossArchetype): void {
     if (this.archetype !== 'boss') return;
+    this.activeBossVariant = variant;
 
     if (this.bossOrnamentGroup) {
-      this.torso.remove(this.bossOrnamentGroup);
+      this.bossOrnamentGroup.parent?.remove(this.bossOrnamentGroup);
       this.bossOrnamentGroup = null;
     }
     this.bossWheelMesh = null;
     this.bossWingBlades = [];
+
+    // Apply Boss variant high-res PBR skin + 3D aspect proportions directly to the 37K-triangle GLB Boss!
+    if (this.heroGlbRig) {
+      const dummyVis: HeroSkinVisual = {
+        primaryHex: '#a898b0',
+        robeInnerHex: '#402838',
+        secondaryHex: '#8c2c3c',
+        sheenHex: '#ff5268',
+        accentHex: '#da3244',
+        trimHex: '#402838',
+        bronzeHex: '#f4c86c',
+      };
+      this.heroGlbRig.applySkinTheme(dummyVis, `boss_${variant}`);
+      if (variant === 'titan') this.heroGlbRig.setAspectScale(1.12, 1.06, 1.12);
+      else if (variant === 'phantom') this.heroGlbRig.setAspectScale(0.94, 1.05, 0.94);
+      else if (variant === 'inferno') this.heroGlbRig.setAspectScale(1.06, 1.03, 1.06);
+      else if (variant === 'astral') this.heroGlbRig.setAspectScale(1.02, 1.08, 1.02);
+      else this.heroGlbRig.setAspectScale(1.0, 1.04, 1.0);
+    }
+
+    if (this.glbBossEyeGlowMat) {
+      if (variant === 'titan') this.glbBossEyeGlowMat.color.setRGB(2.4, 1.8, 0.35);
+      else if (variant === 'phantom') this.glbBossEyeGlowMat.color.setRGB(1.8, 0.7, 2.6);
+      else if (variant === 'inferno') this.glbBossEyeGlowMat.color.setRGB(2.6, 0.95, 0.22);
+      else if (variant === 'astral') this.glbBossEyeGlowMat.color.setRGB(0.55, 2.35, 2.6);
+      else this.glbBossEyeGlowMat.color.setRGB(2.4, 0.45, 0.95);
+    }
 
     const grp = new THREE.Group();
     if (variant === 'titan') {
@@ -3163,7 +3541,7 @@ export class CharacterRig {
       this.bossWheelMesh = wheel;
     }
 
-    this.torso.add(grp);
+    (this.glbBackBridge ?? this.torso).add(grp);
     this.bossOrnamentGroup = grp;
   }
 
@@ -3214,9 +3592,35 @@ export class CharacterRig {
     this.lastSkinVisual = skin;
     const assets = getSharedAssets();
 
-    // Forward non-destructive PBR albedo tinting & rim glow to GLB hero rig
+    // Forward non-destructive PBR albedo + 3D body-build morph & aspect proportions to GLB rig
     if (this.heroGlbRig) {
+      const targetBuild: GlbBodyBuild =
+        resolvedSkinId === 'hero_linger' || resolvedSkinId === 'hero_yueru'
+          ? 'hero_female'
+          : resolvedSkinId === 'npc_wine_master'
+            ? 'elder_master'
+            : 'hero_male';
+      this.heroGlbRig.setBodyBuild(targetBuild);
+      if (resolvedSkinId === 'hero_linger') {
+        this.heroGlbRig.setAspectScale(0.93, 0.93, 0.93);
+      } else if (resolvedSkinId === 'hero_yueru') {
+        this.heroGlbRig.setAspectScale(0.95, 0.95, 0.95);
+      } else if (resolvedSkinId === 'npc_wine_master') {
+        this.heroGlbRig.setAspectScale(1.03, 1.03, 1.03);
+      } else {
+        this.heroGlbRig.setAspectScale(1.0, 1.0, 1.0);
+      }
       this.heroGlbRig.applySkinTheme(skin, resolvedSkinId);
+    }
+
+    for (const [id, grp] of Object.entries(this.glbHeadAccessories)) {
+      grp.visible = id === resolvedSkinId;
+    }
+    for (const [id, grp] of Object.entries(this.glbFaceAccessories)) {
+      grp.visible = id === resolvedSkinId;
+    }
+    for (const [id, grp] of Object.entries(this.glbBackAccessories)) {
+      grp.visible = id === resolvedSkinId;
     }
 
     // Clean vibrant Donghua silk coloring: default skin_xiaoyao uses warm ivory-celadon + Shu-Mountain celadon-indigo
@@ -3579,7 +3983,7 @@ export class CharacterRig {
       this.updateWeaponShimmer(Math.sin(elapsed * 4.2));
     }
 
-    // Fast path when real 19-bone skinned GLB hero model is active!
+    // Fast path when real 19-bone skinned GLB model is active (Hero, NPCs, Allies, Enemies & ALL Bosses!)
     if (this.heroGlbRig && this.heroGlbRig.isReady()) {
       this.heroGlbRig.setHitFlash(this.hitFlash);
       this.heroGlbRig.applyGlbPose(pose, t, elapsed, dt, moveSpeed);
@@ -3599,7 +4003,49 @@ export class CharacterRig {
           }
         }
       }
-      this.updateHeroOrnamentsAnimation(elapsed);
+      // Animate capes, fairy silk ribbons, caster orbiting talismans, boss relic swords, dharma wheels & wing-blades!
+      const glbFlap = clamp(moveSpeed * 0.055, 0, 0.36);
+      if (this.capeMesh && this.archetype !== 'xiaoyao' && this.archetype !== 'ally') {
+        this.capeMesh.rotation.x = 0.08 + glbFlap * 0.78 + Math.sin(elapsed * 2.4) * 0.03;
+      }
+      if (this.archetype === 'xiaoyao') {
+        this.updateHeroOrnamentsAnimation(elapsed);
+        const lingerRib = this.glbBackAccessories.hero_linger;
+        if (lingerRib?.visible) {
+          lingerRib.rotation.z = Math.sin(elapsed * 2.2) * 0.06;
+          lingerRib.position.y = Math.sin(elapsed * 2.8) * 0.025;
+        }
+        const yueruRib = this.glbBackAccessories.hero_yueru;
+        if (yueruRib?.visible) {
+          yueruRib.rotation.x = 0.06 + glbFlap * 0.55 + Math.sin(elapsed * 3.1) * 0.04;
+        }
+        const taixuHalo = this.glbBackAccessories.skin_taixu_xian;
+        if (taixuHalo?.visible) {
+          taixuHalo.rotation.z = elapsed * 0.75;
+        }
+      } else if (this.archetype === 'caster') {
+        for (const orb of this.floatingOrbitals) {
+          const ph = (orb.userData.orbitPhase as number) + elapsed * 1.65;
+          orb.position.set(Math.cos(ph) * 0.76, 0.26 + Math.sin(ph * 2) * 0.09, Math.sin(ph) * 0.76);
+          orb.rotation.y = -ph + Math.PI / 2;
+        }
+      } else if (this.archetype === 'boss') {
+        const amp = this.phase2Active ? 0.075 : 0.038;
+        const spd = this.phase2Active ? 3.2 : 1.7;
+        for (const sw of this.floatingOrbitals) {
+          const baseY = (sw.userData.baseY as number) ?? 0.78;
+          const ph = (sw.userData.phase as number) ?? 0;
+          sw.position.y = baseY + Math.sin(elapsed * spd + ph) * amp;
+        }
+        if (this.bossWheelMesh) {
+          this.bossWheelMesh.rotation.z = elapsed * (this.phase2Active ? 2.2 : 1.15);
+        }
+        for (const blade of this.bossWingBlades) {
+          const baseY = (blade.userData.baseY as number) ?? 0.4;
+          const ph = (blade.userData.phase as number) ?? 0;
+          blade.position.y = baseY + Math.sin(elapsed * 3.4 + ph) * 0.055;
+        }
+      }
       this.bodyGroup.updateMatrixWorld(true);
       return;
     }
