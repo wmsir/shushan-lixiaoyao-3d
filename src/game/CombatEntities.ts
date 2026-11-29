@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { CharacterRig, type BossArchetype, type CharacterArchetype } from '../entities/CharacterRig';
 import type { TelegraphHandle } from '../vfx/VfxSystem';
+import type { ElementType } from './ElementalSystem';
+import type { PlayableHeroId } from './PlayableHeroData';
 
 export type HeroActionState =
   | 'idle'
@@ -79,6 +81,8 @@ export interface HeroState {
   shieldTimer: number;
   superArmorTimer: number;
   swordMarkBuffTimer: number;
+  activeHeroId: PlayableHeroId;
+  shadowGuaranteedCritTimer: number;
 
   // Slide magnetism target
   magnetTargetId: number | null;
@@ -161,6 +165,16 @@ export interface EnemyEntity {
   deathTimer: number;
   swordMarkTimer?: number;
   isDummy?: boolean;
+  /** Five-Element Aura & Reaction Debuffs */
+  elementAura?: ElementType | null;
+  elementTimer?: number;
+  burnTimer?: number;
+  burnDps?: number;
+  sunderTimer?: number;
+  chillTimer?: number;
+  /** Boss Illusion Clone marker */
+  isBossClone?: boolean;
+  cloneOwnerId?: number;
 
   telegraph: TelegraphHandle | null;
   telegraphPos: THREE.Vector3;
@@ -172,8 +186,9 @@ export interface EnemyEntity {
 export interface ProjectileEntity {
   id: number;
   friendly: boolean;
-  kind: 'flyingSword' | 'yinOrb';
+  kind: 'flyingSword' | 'yinOrb' | 'frostShard' | 'fireBlade' | 'petOrb';
   appliesMark?: boolean;
+  element?: ElementType;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   radius: number;
@@ -244,6 +259,8 @@ export function createHero(): HeroState {
     shieldTimer: 0,
     superArmorTimer: 0,
     swordMarkBuffTimer: 0,
+    activeHeroId: 'xiaoyao',
+    shadowGuaranteedCritTimer: 0,
 
     magnetTargetId: null,
     magnetSlideRemain: 0,
@@ -258,11 +275,15 @@ export function createHero(): HeroState {
 }
 
 export interface PeerHeroState {
+  id: string;
   rig: CharacterRig;
   name: string;
+  heroId?: PlayableHeroId;
   isEnemy: boolean; // true in 1v1 Solo PvP, false in Co-op
   pos: THREE.Vector3;
   targetPos: THREE.Vector3;
+  vel: THREE.Vector3;
+  lastPacketAt: number;
   yaw: number;
   targetYaw: number;
   radius: number;
@@ -278,9 +299,10 @@ export interface PeerHeroState {
   hpFillMesh: THREE.Mesh;
 }
 
-export function createPeerHero(name: string, isEnemy: boolean): PeerHeroState {
+export function createPeerHero(name: string, isEnemy: boolean, id = 'peer_1', slotIndex = 0): PeerHeroState {
   const rig = new CharacterRig('ally');
-  const startPos = isEnemy ? new THREE.Vector3(0, 0, -6.5) : new THREE.Vector3(2.8, 0, 7.2);
+  const offsetX = isEnemy ? 0 : (slotIndex % 2 === 0 ? 1 : -1) * (2.6 + Math.floor(slotIndex / 2) * 1.4);
+  const startPos = isEnemy ? new THREE.Vector3(0, 0, -6.5) : new THREE.Vector3(offsetX, 0, 7.2);
   rig.root.position.copy(startPos);
 
   const hpBarGroup = new THREE.Group();
@@ -300,11 +322,15 @@ export function createPeerHero(name: string, isEnemy: boolean): PeerHeroState {
   rig.root.add(hpBarGroup);
 
   return {
+    id,
     rig,
     name,
+    heroId: 'xiaoyao',
     isEnemy,
     pos: startPos.clone(),
     targetPos: startPos.clone(),
+    vel: new THREE.Vector3(),
+    lastPacketAt: performance.now(),
     yaw: isEnemy ? 0 : Math.PI,
     targetYaw: isEnemy ? 0 : Math.PI,
     radius: 0.54,

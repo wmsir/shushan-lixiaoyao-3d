@@ -3337,7 +3337,7 @@ export class CharacterRig {
     return resolvedSkinId;
   }
 
-  setWeaponVisual(weapon: WeaponVisual): void {
+  setWeaponVisual(weapon: WeaponVisual, forgeLevel = 0): void {
     const emCol = new THREE.Color(weapon.emissiveHex);
     const glowCol = new THREE.Color(weapon.glowHex);
     const emMax = Math.max(emCol.r, emCol.g, emCol.b);
@@ -3348,10 +3348,12 @@ export class CharacterRig {
     const trailScore = clamp((edgeSum - 2.6) / 0.95, 0, 1);
     const amberEpicBonus = emCol.r > 0.8 && emCol.b < 0.2 ? 0.12 : 0;
     const goldLegendBonus = glowCol.r > 0.9 && glowCol.g > 0.85 && glowCol.b < 0.75 ? 0.25 : 0;
-    const tier = clamp(chromaScore * 0.4 + lumaScore * 0.35 + trailScore * 0.25 + amberEpicBonus + goldLegendBonus, 0, 1);
+    // +7 强化唤醒灵光流溢，+10 强化激活太初神芒满溢特效
+    const forgeBoost = forgeLevel >= 10 ? 0.45 : forgeLevel >= 7 ? 0.24 : 0;
+    const tier = clamp(chromaScore * 0.4 + lumaScore * 0.35 + trailScore * 0.25 + amberEpicBonus + goldLegendBonus + forgeBoost, 0, 1.35);
 
     this.weaponTierFactor = tier;
-    this.weaponTierBoost = 0.58 + tier * 1.07;
+    this.weaponTierBoost = 0.58 + tier * 1.15;
 
     if (this.bladeSteelMat) {
       this.bladeSteelMat.color.set(weapon.steelHex);

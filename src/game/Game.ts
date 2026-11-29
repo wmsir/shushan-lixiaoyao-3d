@@ -101,10 +101,47 @@ import {
   type TalismanId,
 } from './RetentionAndTalismanData';
 import { ACHIEVEMENTS } from './AchievementsData';
-import type { WorldRegionId } from './OpenWorldData';
+import {
+  WORLD_ELEMENTAL_PUZZLES,
+  getWorldBossClockState,
+  type WorldRegionId,
+} from './OpenWorldData';
+import {
+  getPlayableHeroDef,
+  type PlayableHeroDef,
+  type PlayableHeroId,
+} from './PlayableHeroData';
+import {
+  ELEMENT_META,
+  getAffixNaturalElement,
+  resolveElementalReaction,
+  type ElementType,
+} from './ElementalSystem';
+import {
+  BOSS_MECHANIC_META,
+  buildTetherVisuals,
+  createBossMechanicRuntime,
+  disposeBossMechanicVisuals,
+  getBossMechanicForStage,
+  updateTetherBeamTransform,
+  type BossMechanicRuntime,
+} from './BossMechanics';
+import {
+  createInitialInRunState,
+  grantInRunXp,
+  rollInRunUpgradeChoices,
+  type InRunUpgradeCard,
+  type InRunUpgradeState,
+} from './InRunLevelSystem';
+import { SpiritPetRig } from '../entities/SpiritPetRig';
+import { TelemetrySystem } from '../systems/TelemetrySystem';
+import { TutorialDirector } from './TutorialDirector';
+import { getOrCreateCloudAccountId, submitLadderScoreToServer } from '../net/CloudSaveClient';
+import { getActiveWeeklyRealm, type WeeklyRealmDef } from './EndgameData';
 import {
   MultiplayerClient,
   type EnemyNetSnapshot,
+  type MpRoomMember,
   type PeerTransformPacket,
 } from '../net/MultiplayerClient';
 import { angleDiff, clamp, damp, dampAngle } from '../utils/math';
@@ -284,7 +321,7 @@ export class Game {
   private worldBossTimers = new Map<string, number>();
   private worldHerbTimers = new Map<string, number>();
   private worldLastRegionId = '';
-  private activeWorldInteract: { kind: 'waypoint' | 'chest' | 'herb' | 'offer_orb'; id: string; label: string } | null = null;
+  private activeWorldInteract: { kind: 'waypoint' | 'chest' | 'herb' | 'offer_orb' | 'puzzle'; id: string; label: string } | null = null;
   private worldLavaBurnTimer = 0;
   private worldEventTimer = 38;
   private worldEventEnemyId: number | null = null;
@@ -358,6 +395,19 @@ export class Game {
   private stageTookDamage = false;
   private taixuLastComboTrigger = 0;
   private heroChatBubble: { text: string; timer: number } | null = null;
+
+  // v1.71 P1 Gameplay Systems (Multi-Hero, Five-Element, Boss Mechanics, In-Run Lv, Spirit Pet, Weekly Realm, 4P Co-op, Telemetry, Tutorial)
+  private readonly spiritPetRig = new SpiritPetRig();
+  private petAssistTimer = 2.5;
+  private readonly telemetry = new TelemetrySystem();
+  private readonly tutorialDirector = new TutorialDirector();
+  private inRunLevel: InRunUpgradeState = createInitialInRunState();
+  private pendingLevelUpPause = false;
+  private activeBossMechanic: BossMechanicRuntime | null = null;
+  private activeWeeklyRealm: WeeklyRealmDef | null = null;
+  private readonly extraPeers = new Map<string, PeerHeroState>();
+  private readonly worldBossDamageByHero = new Map<string, number>();
+  private reactionTriggerTotal = 0;
   private peerChatBubble: { text: string; timer: number } | null = null;
   private readonly swordMarkZones: Array<{ pos: THREE.Vector3; mesh: THREE.Mesh; ttl: number; radius: number }> = [];
   private worldEscort: {
@@ -487,12 +537,15 @@ export class Game {
         this.localHeroName = info.role === 'host' ? info.hostName : info.guestName;
         const peerName = info.role === 'host' ? info.guestName : info.hostName;
         this.hud.setHeroName(this.localHeroName);
+        const partyCount = Math.max(2, info.members?.length ?? 2);
         this.hud.setMpLobbyStatus(
-          `房间【${info.code}】已就绪：${info.hostName} vs ${info.guestName}`,
+          `房间【${info.code}】已就绪（${partyCount}人）：${info.hostName} / ${info.guestName}`,
           true,
           true,
         );
-        this.hud.setMpHudBadge(`${info.mode === 'solo' ? '1v1 Solo' : 'Co-op'} · ${info.code}`);
+        this.hud.setMpHudBadge(`${info.mode === 'solo' ? '1v1 天梯' : `Co-op ${partyCount}P`} · ${info.code}`);
+        this.saveStore.recordRecentPeer(peerName, 'xiaoyao', info.mode, info.code);
+        this.syncExtraPeersFromMembers(info.members ?? [], info.memberId ?? '', info.mode === 'solo');
         this.startMultiplayerMatch(info.mode, clamp(Math.floor(info.stage), 1, CAMPAIGN_STAGES.length), peerName);
       },
       onPeerState: (pkt) => this.handlePeerStatePacket(pkt),
@@ -940,6 +993,28 @@ export class Game {
       onSendQuickChat: (presetId) => {
         this.sendQuickChat(presetId);
       },
+      onSelectHero: (heroId: PlayableHeroId) => {
+        this.selectPlayableHero(heroId);
+      },
+      onToggleInRunLevel: (enabled: boolean) => {
+        this.saveStore.setInRunLevelEnabled(enabled);
+        this.hud.syncCampaignProgress(this.saveStore, this.currentStageId);
+      },
+      onToggleForgeProtect: (enabled: boolean) => {
+        this.saveStore.setForgeProtectEnabled(enabled);
+        this.hud.syncCampaignProgress(this.saveStore, this.currentStageId);
+      },
+      onPickInRunUpgrade: (card: InRunUpgradeCard) => {
+        this.applyInRunUpgradeChoice(card);
+      },
+      onClaimOfflineRewards: () => {
+        const res = this.saveStore.claimOfflineRewards();
+        if (res.ok) {
+          this.audio.playAchievementFanfare();
+          this.hud.showSubtitle(`🌙 ${res.summary}`, 3.8);
+          this.hud.syncCampaignProgress(this.saveStore, this.currentStageId);
+        }
+      },
     });
 
     const appMount = document.querySelector<HTMLElement>('#app') ?? document.body;
@@ -1001,9 +1076,40 @@ export class Game {
         this.syncLiveHeroCapsFromLoadout();
         this.hud.syncCampaignProgress(this.saveStore, this.currentStageId);
       },
+      onLaunchWeeklyRealm: (realm: WeeklyRealmDef) => {
+        this.startWeeklyRealm(realm);
+      },
+      onStartLadderMatch: () => {
+        const heroDef = this.getActiveHeroDef();
+        void this.mp.quickMatch('solo', 1, heroDef.name, heroDef.id);
+        this.hud.openMpLobby();
+      },
+      onJoinFriendRoom: (code: string) => {
+        const heroDef = this.getActiveHeroDef();
+        void this.mp.joinRoom(code, heroDef.name, heroDef.id);
+        this.hud.openMpLobby();
+      },
+      onPetChanged: () => {
+        this.spiritPetRig.applyPetStyle(this.saveStore.getSpiritPetState().activePetId);
+        this.syncLiveHeroCapsFromLoadout();
+      },
+      onCloudRestored: () => {
+        this.tutorialDirector.syncCompleted(this.saveStore.getCompletedTutorials());
+        this.selectPlayableHero(this.saveStore.getActiveHeroId(), true);
+        this.spiritPetRig.applyPetStyle(this.saveStore.getSpiritPetState().activePetId);
+      },
+      getTelemetrySummary: () => this.telemetry.getSummary(),
+      getQualitySummary: () => {
+        const d = this.pipeline.getQualityDiagnostics();
+        return `${d.quality.toUpperCase()}（阴影:${d.shadowsEnabled ? '开' : '关'} · 泛光分辨率:${Math.round(d.bloomScale * 100)}% · DPR:${d.dpr}${d.benchmark ? ` · ${d.benchmark.reason}` : ''}）`;
+      },
     });
 
     this.rosterOverlay = new CharacterRosterOverlay(appMount, {
+      onSelectPlayableHero: (heroId: PlayableHeroId) => {
+        this.selectPlayableHero(heroId);
+      },
+      getActiveHeroId: () => this.saveStore.getActiveHeroId(),
       onLocateOnMap: (charId: string, x: number, z: number, label: string) => {
         this.rosterOverlay.close();
         if (charId === 'npc_wine_master' || charId === 'npc_xuanying') {
@@ -1036,8 +1142,23 @@ export class Game {
       },
     });
 
+    this.scene.add(this.spiritPetRig.root);
+    this.spiritPetRig.applyPetStyle(this.saveStore.getSpiritPetState().activePetId);
+    this.tutorialDirector.syncCompleted(this.saveStore.getCompletedTutorials());
+    this.hero.activeHeroId = this.saveStore.getActiveHeroId();
+    this.hud.syncActiveHeroHud(this.getActiveHeroDef());
+
     this.loadAndApplyVisualSettings();
     this.hud.syncCampaignProgress(this.saveStore, this.saveStore.getRecommendedStage());
+    this.applyCurrentLoadoutVisuals();
+
+    // Check 8-hour Offline Idle Rewards on normal launch
+    if (!params.has('show') && !params.has('auto') && !params.has('boss')) {
+      const pendingOffline = this.saveStore.computePendingOfflineRewards();
+      if (pendingOffline.eligible) {
+        this.hud.showOfflineRewardModal(pendingOffline);
+      }
+    }
 
     window.addEventListener('keydown', this.onGlobalKey);
     canvas.addEventListener('webglcontextlost', this.onContextLost);
@@ -1173,11 +1294,11 @@ export class Game {
     } catch {
       // Ignore storage read errors
     }
+    const hasSavedQuality =
+      loaded.quality === 'ultra' || loaded.quality === 'balanced' || loaded.quality === 'smooth';
+    const autoBench = hasSavedQuality ? null : this.pipeline.detectRecommendedQuality();
     const merged: VisualSettingsState = {
-      quality:
-        loaded.quality === 'ultra' || loaded.quality === 'balanced' || loaded.quality === 'smooth'
-          ? loaded.quality
-          : DEFAULT_VISUAL_SETTINGS.quality,
+      quality: hasSavedQuality ? loaded.quality! : autoBench?.quality ?? DEFAULT_VISUAL_SETTINGS.quality,
       atmosphereTheme:
         loaded.atmosphereTheme === 'moonlit' ||
         loaded.atmosphereTheme === 'ink_frost' ||
@@ -1204,6 +1325,7 @@ export class Game {
       atmosphereTheme: this.visualSettings.atmosphereTheme,
       bloomMode: this.visualSettings.bloomMode,
     });
+    this.arena.setQualityLodScale(this.visualSettings.quality);
     this.worldAutoNavPolicy = this.visualSettings.autoNavPolicy;
     if (patch.muted !== undefined && !this.urlForcedMute) {
       this.audio.setMuted(this.visualSettings.muted);
@@ -1290,6 +1412,7 @@ export class Game {
   }
 
   private getActiveStageDef(): StageDef {
+    if (this.activeWeeklyRealm) return this.activeWeeklyRealm.stageDef;
     if (this.activeTowerFloor) return this.activeTowerFloor.stageDef;
     if (this.roguelikeState?.active) {
       const ch = ROGUELIKE_CHAMBERS[clamp(this.roguelikeState.chamberIdx, 0, ROGUELIKE_CHAMBERS.length - 1)];
@@ -1398,13 +1521,21 @@ export class Game {
 
   private applyCurrentLoadoutVisuals(): void {
     const equipped = this.saveStore.getEquipped();
+    const heroDef = this.getActiveHeroDef();
+    const useHeroPalette = heroDef.id !== 'xiaoyao';
+    const skinVisual = useHeroPalette ? heroDef.defaultSkinVisual : getEquippedSkinVisual(equipped);
+    const weaponVisual = useHeroPalette
+      ? heroDef.defaultWeaponVisual
+      : getEquippedWeaponVisual(equipped, this.saveStore.getInventory());
+    const forgeLv = this.saveStore.getEquippedWeaponForgeLevel();
     this.hero.rig.applyHeroAppearance(
-      getEquippedSkinVisual(equipped),
-      getEquippedWeaponVisual(equipped, this.saveStore.getInventory()),
+      skinVisual,
+      weaponVisual,
       this.resolveArmorVisual(equipped.armor),
       this.resolveRelicVisual(equipped.relic),
-      equipped.skin,
+      useHeroPalette ? `hero_${heroDef.id}` : equipped.skin,
     );
+    this.hero.rig.setWeaponVisual(weaponVisual, forgeLv);
   }
 
   private getSkinThemeMeta(skinId: string): {
@@ -2053,6 +2184,7 @@ export class Game {
       claimedRegionMilestones: new Set(this.saveStore.data.claimedRegionMilestones ?? []),
       orbOfferLevel: this.saveStore.getOrbOfferLevel(),
       availableOrbsToOffer: this.saveStore.getAvailableOrbsToOffer(),
+      solvedPuzzles: new Set(this.saveStore.data.solvedWorldPuzzles ?? []),
       dailyCommissions: todayComms.map((c) => {
         const prog = Math.min(c.target, dailyState.commissionProgress[c.id] ?? 0);
         return {
@@ -2304,9 +2436,12 @@ export class Game {
     const swordHeart = getSwordHeartSummary(this.saveStore.getSwordHeart());
     const orbOffer = this.saveStore.getOrbOfferingBonuses();
     const titleStats = this.saveStore.getEquippedTitle()?.stats;
+    const petBonus = this.saveStore.getSpiritPetBonuses();
+    const codex = this.saveStore.getCodexSummary();
+    const heroDef = this.getActiveHeroDef();
     const h = this.hero;
     const prevMaxHp = h.maxHp;
-    const nextMaxHp =
+    const rawHp =
       180 +
       realm.hpBonus +
       loadout.maxHpBonus +
@@ -2316,9 +2451,12 @@ export class Game {
       swordHeart.hpBonus +
       this.saveStore.getWorldOrbHpBonus() +
       orbOffer.hpBonus +
+      petBonus.hpBonus +
+      codex.hpBonus +
       (titleStats?.hpBonus ?? 0) +
       this.activeMealBuff.hpBonus +
       this.episodeChoiceBuff.hpBonus;
+    const nextMaxHp = Math.max(120, Math.round(rawHp * heroDef.hpMult));
     h.maxHp = nextMaxHp;
     if (nextMaxHp > prevMaxHp) {
       h.hp = Math.min(h.maxHp, h.hp + (nextMaxHp - prevMaxHp));
@@ -2362,6 +2500,7 @@ export class Game {
     this.setCampNpcsVisible(false);
     this.activeDungeon = null;
     this.activeTowerFloor = null;
+    this.activeWeeklyRealm = null;
     this.roguelikeState = null;
     this.resetEndgameStageState();
     this.stageDroppedGear = [];
@@ -2459,6 +2598,7 @@ export class Game {
     this.clearCombatEntities();
     this.activeDungeon = null;
     this.activeTowerFloor = null;
+    this.activeWeeklyRealm = null;
     this.roguelikeState = null;
     this.resetEndgameStageState();
     this.stageDroppedGear = [];
@@ -2578,6 +2718,7 @@ export class Game {
     this.setCampNpcsVisible(false);
     this.activeDungeon = null;
     this.activeTowerFloor = null;
+    this.activeWeeklyRealm = null;
     this.roguelikeState = null;
     this.resetEndgameStageState();
     this.stageDroppedGear = [];
@@ -2600,6 +2741,9 @@ export class Game {
     this.worldEventExpireTimer = 0;
 
     this.arena.setArenaLayout('openworld', 0);
+    for (const pz of WORLD_ELEMENTAL_PUZZLES) {
+      this.arena.setPuzzleSolved(pz.id, this.saveStore.isWorldPuzzleSolved(pz.id));
+    }
     this.arena.setBiome('bamboo_canyon');
     this.arena.setHealingShrineUsed(false);
     this.applyBiomeAtmosphere('bamboo_canyon');
@@ -2794,7 +2938,7 @@ export class Game {
       this.worldLavaBurnTimer = 0;
     }
 
-    let nextPrompt: { kind: 'waypoint' | 'chest' | 'herb' | 'offer_orb'; id: string; label: string } | null = null;
+    let nextPrompt: { kind: 'waypoint' | 'chest' | 'herb' | 'offer_orb' | 'puzzle'; id: string; label: string } | null = null;
     let bestDist = 4.4;
     const isMobUi = this.hud.isMobileUi();
 
@@ -2845,6 +2989,22 @@ export class Game {
           kind: 'herb',
           id: herb.id,
           label: isMobUi ? `点击互动 · 采摘【${herb.name}】` : `采摘【${herb.name}】 (G)`,
+        };
+      }
+    }
+
+    for (const pz of WORLD_ELEMENTAL_PUZZLES) {
+      if (this.saveStore.isWorldPuzzleSolved(pz.id)) continue;
+      const d = Math.hypot(h.pos.x - pz.x, h.pos.z - pz.z);
+      if (d <= 4.0 && d < bestDist) {
+        bestDist = d;
+        const em = ELEMENT_META[pz.requiredElement];
+        nextPrompt = {
+          kind: 'puzzle',
+          id: pz.id,
+          label: isMobUi
+            ? `点击解谜 · ${em.icon}${pz.name}（需${em.name}）`
+            : `激活五行机关 · ${em.icon}${pz.name}（需${em.name}）(G)`,
         };
       }
     }
@@ -3410,6 +3570,10 @@ export class Game {
       return res.ok;
     }
 
+    if (target.kind === 'puzzle') {
+      return this.solveWorldElementalPuzzle(target.id, false);
+    }
+
     if (target.kind === 'herb') {
       return this.harvestWorldHerb(target.id);
     }
@@ -3534,6 +3698,7 @@ export class Game {
     this.clearCombatEntities();
     this.activeDungeon = null;
     this.activeTowerFloor = null;
+    this.activeWeeklyRealm = null;
     this.roguelikeState = null;
     this.resetEndgameStageState();
     this.stageDroppedGear = [];
@@ -3858,6 +4023,7 @@ export class Game {
     this.clearPeerHero();
     this.activeDungeon = null;
     this.activeTowerFloor = null;
+    this.activeWeeklyRealm = null;
     this.roguelikeState = null;
     this.resetEndgameStageState();
     this.stageDroppedGear = [];
@@ -3957,6 +4123,13 @@ export class Game {
     this.setCampNpcsVisible(false);
     this.campDialogueFocusPos = null;
     this.dialogueContext = 'preStage';
+    this.inRunLevel = createInitialInRunState();
+    this.pendingLevelUpPause = false;
+    this.hud.hideInRunLevelUpModal();
+    this.hud.syncInRunLevel(1, 0, this.inRunLevel.nextLevelXp, this.saveStore.isInRunLevelEnabled());
+    this.telemetry.recordStageStart(stageId, this.saveStore.getActiveHeroId());
+    const tutStep = this.tutorialDirector.setStage(stageId);
+    this.hud.setTutorialGuide(tutStep, true);
     this.resetEndgameStageState();
     this.currentStageId = this.activeTowerFloor
       ? this.activeTowerFloor.stageDef.id
@@ -4226,6 +4399,9 @@ export class Game {
       hz.telegraph.dispose();
     }
     this.hazards = [];
+    disposeBossMechanicVisuals(this.scene, this.activeBossMechanic);
+    this.activeBossMechanic = null;
+    this.hud.updateBossMechanicBanner(null);
     for (const zm of this.swordMarkZones) {
       this.scene.remove(zm.mesh);
       zm.mesh.geometry.dispose();
@@ -4544,7 +4720,7 @@ export class Game {
       return;
     }
 
-    if (this.mode === 'paused') {
+    if (this.mode === 'paused' || this.pendingLevelUpPause) {
       if (doRender) this.pipeline.render();
       this.input.endFrame();
       return;
@@ -4663,6 +4839,7 @@ export class Game {
         },
         this.camera.position,
       );
+      this.updateSpiritPet(dt, true);
       this.arena.update(dt, this.elapsed, this.hero.pos);
       const boss = this.getActiveBoss();
       const focusPos =
@@ -4700,6 +4877,7 @@ export class Game {
         },
         this.camera.position,
       );
+      this.updateSpiritPet(dt, true);
       this.arena.update(dt, this.elapsed, this.hero.pos);
       const boss = this.findNearestBossInRange(22);
       this.cameraRig.updateGameplay(rawDt, this.elapsed, this.hero.pos, boss?.pos ?? null, this.input.mouseNdc);
@@ -4874,6 +5052,13 @@ export class Game {
     h.cdHeal = Math.max(0, h.cdHeal - dt);
     h.cdTalisman = Math.max(0, h.cdTalisman - dt);
     h.superArmorTimer = Math.max(0, h.superArmorTimer - dt);
+    if (h.shadowGuaranteedCritTimer > 0) {
+      h.shadowGuaranteedCritTimer = Math.max(0, h.shadowGuaranteedCritTimer - dt);
+    }
+    const heroPassive = this.getActiveHeroDef();
+    if (heroPassive.spiritRegenMult > 1.0 && h.spirit < h.maxSpirit) {
+      h.spirit = Math.min(h.maxSpirit, h.spirit + (heroPassive.spiritRegenMult - 1.0) * 14 * dt);
+    }
     if (h.shieldTimer > 0) {
       h.shieldTimer = Math.max(0, h.shieldTimer - dt);
       if (h.shieldTimer <= 0) h.shieldHp = 0;
@@ -5372,8 +5557,12 @@ export class Game {
     const missingHpRatio = clamp(1 - this.hero.hp / Math.max(1, this.hero.maxHp), 0, 1);
     const blood3Bonus = this.blessings.pathCounts.blood >= 3 ? missingHpRatio * 0.6 : 0;
     const titleAtkBonus = this.saveStore.getEquippedTitle()?.stats.atkPct ?? 0;
+    const petBonus = this.saveStore.getSpiritPetBonuses();
+    const codex = this.saveStore.getCodexSummary();
+    const heroDef = this.getActiveHeroDef();
     return (
       realm.dmgMult *
+      heroDef.atkMult *
       loadout.dmgMult *
       this.blessings.dmgMult *
       leylineZoneMult *
@@ -5382,6 +5571,8 @@ export class Game {
         elixir.atkPct +
         swordHeart.dmgBonus +
         titleAtkBonus +
+        petBonus.atkPct +
+        codex.atkPctBonus +
         this.activeMealBuff.dmgBonus +
         this.episodeChoiceBuff.dmgBonus +
         affixBonus +
@@ -5542,10 +5733,16 @@ export class Game {
     const activeEnd = h.comboStep >= 3 ? 0.72 : 0.66;
     if (!h.attackVfxFired && p >= activeStart) {
       h.attackVfxFired = true;
+      const heroDef = this.getActiveHeroDef();
       this.spawnSwordComboVfx(h.pos, h.yaw, this.shadowAttackActive || this.q2AttackActive ? 4 : h.comboStep);
-      if (h.comboStep === 4 && !this.q2AttackActive) {
+      if (heroDef.isRanged) {
+        // 赵灵儿：普攻自动发射远程水灵法球（距离最远 9.5m），轻松挂【水】衔接【雷动九天】感电
+        const orbDmg = Math.round((h.comboStep >= 3 ? 34 : 24) * this.getHeroDamageScale());
+        this.spawnElementalProjectile(h.pos, h.yaw, heroDef.basicElement, orbDmg, 'frostShard');
+      } else if (h.comboStep === 4 && !this.q2AttackActive) {
         this.spawnFlyingSwordProjectile(h.pos, h.yaw, true, false);
       }
+      this.tryTriggerNearbyWorldPuzzle(heroDef.basicElement, h.pos, 4.5);
     }
 
     if (p >= activeStart && p <= activeEnd) {
@@ -5892,7 +6089,7 @@ export class Game {
     const cdMult = this.getCdMult();
     if (this.mountMode === 'sword') {
       h.spirit -= 20;
-      h.cdQ = 3.5 * cdMult;
+      h.cdQ = 3.5 * cdMult * this.inRunLevel.qCdMult;
       const aimYaw = this.getAimYaw();
       const tgt = this.findCombatTarget(20, aimYaw);
       h.yaw = tgt ? Math.atan2(tgt.x - h.pos.x, tgt.z - h.pos.z) : aimYaw;
@@ -5912,7 +6109,7 @@ export class Game {
     }
     if (this.mountMode !== 'none') this.setMountMode('none', true);
     h.spirit -= 20;
-    h.cdQ = 3.5 * cdMult;
+    h.cdQ = 3.5 * cdMult * this.inRunLevel.qCdMult;
     h.state = 'skillQ';
     h.stateTime = 0;
     h.stateDuration = 0.34;
@@ -6016,7 +6213,7 @@ export class Game {
     const h = this.hero;
     if (this.mountMode !== 'none') this.setMountMode('none', true);
     h.spirit -= 45;
-    h.cdE = 7.5 * this.getCdMult();
+    h.cdE = 7.5 * this.getCdMult() * this.inRunLevel.eCdMult;
     h.state = 'skillE';
     h.stateTime = 0;
     h.stateDuration = 0.52;
@@ -6037,7 +6234,7 @@ export class Game {
     const h = this.hero;
     if (this.mountMode !== 'none') this.setMountMode('none', true);
     h.ult = 0;
-    h.cdR = 12.0 * this.getCdMult();
+    h.cdR = 12.0 * this.getCdMult() * this.inRunLevel.rCdMult;
     h.state = 'skillR';
     h.stateTime = 0;
     h.stateDuration = 0.85;
@@ -6080,24 +6277,34 @@ export class Game {
     const fireAt = h.state === 'comboUlt' ? 0.28 : 0.35;
     if (!h.attackVfxFired && p >= fireAt) {
       h.attackVfxFired = true;
+      const heroDef = this.getActiveHeroDef();
       if (h.state === 'skillQ') {
-        this.spawnFlyingSwordProjectile(h.pos, h.yaw, true, true);
+        this.telemetry.recordSkillUse(`${heroDef.id}:Q`);
+        this.notifyTutorial('skillQ');
+        this.tryTriggerNearbyWorldPuzzle(heroDef.qSkill.element, h.pos, 7.5);
+        this.fireActiveHeroSkillQ(heroDef);
       } else if (h.state === 'skillE') {
+        this.telemetry.recordSkillUse(`${heroDef.id}:E`);
+        this.notifyTutorial('skillE');
         const tgt = this.findCombatTarget(16, h.yaw);
         const center = tgt
           ? new THREE.Vector3(tgt.x, 0, tgt.z)
           : h.pos.clone().add(new THREE.Vector3(Math.sin(h.yaw) * 5.2, 0, Math.cos(h.yaw) * 5.2));
         this.arena.constrainPosition(center, 1.0);
+        this.tryTriggerNearbyWorldPuzzle(heroDef.eSkill.element, center, 7.5);
         this.mp.sendAction('skillE', { cx: center.x, cz: center.z });
-        this.castSkillEAt(center, true);
+        this.fireActiveHeroSkillE(heroDef, center);
       } else if (h.state === 'skillR') {
+        this.telemetry.recordSkillUse(`${heroDef.id}:R`);
+        this.notifyTutorial('skillR');
         const tgt = this.findCombatTarget(15);
         const center = tgt
           ? new THREE.Vector3(tgt.x, 0, tgt.z)
           : h.pos.clone().add(new THREE.Vector3(Math.sin(h.yaw) * 5.5, 0, Math.cos(h.yaw) * 5.5));
         this.arena.constrainPosition(center, 1.2);
+        this.tryTriggerNearbyWorldPuzzle(heroDef.rSkill.element, center, 8.5);
         this.mp.sendAction('skillR', { cx: center.x, cz: center.z });
-        this.castSkillRAt(center, true);
+        this.fireActiveHeroSkillR(heroDef, center);
       } else if (h.state === 'comboUlt') {
         const tgt = this.findCombatTarget(18);
         const center = tgt
@@ -6506,9 +6713,27 @@ export class Game {
 
     const elixir = this.saveStore.getElixirBonus();
     const titleCrit = this.saveStore.getEquippedTitle()?.stats.critRate ?? 0;
-    const rolledCrit = isCrit || (fromLocalHero && this.rng() < loadout.critRate + this.blessings.critRateBonus + elixir.critRate + titleCrit);
+    const petBonus = this.saveStore.getSpiritPetBonuses();
+    const codex = this.saveStore.getCodexSummary();
+    const heroDef = this.getActiveHeroDef();
+    const guaranteedShadowCrit = fromLocalHero && h.shadowGuaranteedCritTimer > 0;
+    if (guaranteedShadowCrit) h.shadowGuaranteedCritTimer = 0;
+    const rolledCrit =
+      isCrit ||
+      guaranteedShadowCrit ||
+      (fromLocalHero &&
+        this.rng() <
+          loadout.critRate +
+            this.blessings.critRateBonus +
+            elixir.critRate +
+            titleCrit +
+            petBonus.critRate +
+            codex.critRateBonus +
+            heroDef.critRateBonus);
     const lotusCritBonus = this.blessings.pathCounts.lotus >= 3 ? 0.5 : 0;
-    const critScale = rolledCrit ? loadout.critMult + this.blessings.critDmgBonus + lotusCritBonus + elixir.critDmg : 1.0;
+    const critScale = rolledCrit
+      ? loadout.critMult + this.blessings.critDmgBonus + lotusCritBonus + elixir.critDmg + heroDef.critDmgBonus
+      : 1.0;
 
     const affix = this.getActiveLeylineAffix();
     const flyingSurgeMult = affix === 'flying_surge' && (skill === 'skillQ' || skill === 'skillE') ? 1.4 : 1.0;
@@ -6517,10 +6742,51 @@ export class Game {
         ? (affix === 'titan_armor' ? 2.1 : 1.0) * (this.blessings.pathCounts.thunder >= 3 ? 1.8 : 1.0)
         : 1.0;
     const bossSetMult = e.kind === 'boss' || e.kind === 'elite' ? loadout.bossDmgMult : 1.0;
+    const sunderMult = (e.sunderTimer ?? 0) > 0 ? 1.25 : 1.0;
+    const inRunSlotMult =
+      skill === 'skillQ'
+        ? this.inRunLevel.qDmgMult
+        : skill === 'skillE'
+          ? this.inRunLevel.eDmgMult
+          : skill === 'skillR'
+            ? this.inRunLevel.rDmgMult
+            : this.inRunLevel.basicDmgMult;
 
-    const dmg = Math.round(rawDmg * (interrupted ? 1.35 : 1.0) * critScale * flyingSurgeMult * staggerMult * bossSetMult);
+    // Boss Phase Mechanic adjustments (weakpoint shield absorb / vulnerable 1.65x / tether interrupt)
+    const bmMult = this.evaluateBossMechanicHit(e, rawDmg, heavy, skill);
+
+    // Five-Element Aura & Reaction Resolution
+    const elemRes =
+      fromLocalHero && skill !== 'elementalReaction' && skill !== 'burnDot'
+        ? this.applyElementalHitToEnemy(e, rawDmg, skill)
+        : { hitMult: 1.0, bonusPoise: 0 };
+
+    const dmg = Math.max(
+      1,
+      Math.round(
+        rawDmg *
+          (interrupted ? 1.35 : 1.0) *
+          critScale *
+          flyingSurgeMult *
+          staggerMult *
+          bossSetMult *
+          sunderMult *
+          inRunSlotMult *
+          bmMult *
+          elemRes.hitMult,
+      ),
+    );
     const scaledPoise =
-      poiseGain * (interrupted ? 1.6 : 1.0) * (fromLocalHero ? loadout.poiseMult + elixir.poiseBonus / 100 : 1.0);
+      (poiseGain + elemRes.bonusPoise) *
+      (interrupted ? 1.6 : 1.0) *
+      (fromLocalHero ? loadout.poiseMult + elixir.poiseBonus / 100 : 1.0);
+    if (fromLocalHero && e.worldBossId) {
+      const key = this.localHeroName || heroDef.name;
+      this.worldBossDamageByHero.set(key, (this.worldBossDamageByHero.get(key) ?? 0) + dmg);
+    }
+    if (fromLocalHero && h.comboCount >= 2) {
+      this.notifyTutorial('combo3');
+    }
     if (fromLocalHero) {
       e.aggroHeroTimer = 5.5;
     }
@@ -6741,6 +7007,7 @@ export class Game {
       const isFirstKill = !this.firstKillInRunDone;
       this.firstKillInRunDone = true;
       this.saveStore.recordMaxStat('maxKillStreak', this.killStreakCount);
+      this.onEnemyKilledP1Hooks(e);
       const streakInfo = resolveKillStreakInfo(this.killStreakCount, isFirstKill);
       if (streakInfo) {
         this.hud.showKillStreakBanner(streakInfo);
@@ -7073,6 +7340,10 @@ export class Game {
       if (e.swordMarkTimer && e.swordMarkTimer > 0) {
         e.swordMarkTimer = Math.max(0, e.swordMarkTimer - dt);
       }
+      if (this.tickEnemyElementalDebuffs(e, dt)) continue;
+      if (e.kind === 'boss' && !e.isBossClone) {
+        this.updateBossMechanicForBoss(e, dt);
+      }
       if (e.hitstopTimer > 0) {
         e.hitstopTimer = Math.max(0, e.hitstopTimer - dt);
         const j = Math.sin(this.elapsed * 95) * 0.06;
@@ -7379,6 +7650,10 @@ export class Game {
       }
       if (e.swordMarkTimer && e.swordMarkTimer > 0) {
         e.swordMarkTimer = Math.max(0, e.swordMarkTimer - dt);
+      }
+      if (this.tickEnemyElementalDebuffs(e, dt)) continue;
+      if (e.kind === 'boss' && !e.isBossClone) {
+        this.updateBossMechanicForBoss(e, dt);
       }
       const prevPos = this.tmpVec2.copy(e.pos);
       const targetPos = this.getEnemyAggroTarget(e.pos, e);
@@ -8280,7 +8555,8 @@ export class Game {
           if (Math.hypot(e.pos.x - p.pos.x, e.pos.z - p.pos.z) <= e.radius + p.radius) {
             p.hitIds.add(e.id);
             const yaw = Math.atan2(p.vel.x, p.vel.z);
-            this.applyHeroAttackToEnemy(e, p.damage, p.kind === 'flyingSword', yaw, 24, p.kind === 'yinOrb', 'skillQ');
+            const projSkill = p.kind === 'petOrb' ? 'petAssist' : 'skillQ';
+            this.applyHeroAttackToEnemy(e, p.damage, p.kind === 'flyingSword' || p.kind === 'fireBlade', yaw, 24, p.kind === 'yinOrb', projSkill);
             if (p.kind === 'flyingSword' && p.appliesMark && e.hp > 0) {
               e.swordMarkTimer = 5.0;
               h.q2ReadyTimer = 2.6;
@@ -8630,6 +8906,35 @@ export class Game {
       return;
     }
 
+    // Weekly Rotating Set Realm victory handling
+    if (this.activeWeeklyRealm) {
+      const wk = this.activeWeeklyRealm;
+      const res = this.saveStore.recordWeeklyRealmClear(wk, this.rng);
+      this.telemetry.recordStageClear(wk.stageDef.id, this.runElapsed);
+      this.hero.stageJadeEarned += res.jade;
+      if (res.gear) {
+        this.stageDroppedGear.push(res.gear);
+        if (res.gear.rarity === 'legendary') this.announceLegendaryGearDrop(res.gear, wk.name);
+      }
+      this.hud.syncCampaignProgress(this.saveStore, this.currentStageId);
+      this.mode = 'victory';
+      this.hud.clearSubtitle();
+      this.hud.setMode('victory');
+      this.audio.playHeroVoice('victory');
+      this.hud.showResult(true, this.runElapsed, this.hero, {
+        stageDef: wk.stageDef,
+        combatRank,
+        droppedGear: this.stageDroppedGear.length > 0 ? [...this.stageDroppedGear] : undefined,
+        nextStageId: null,
+        jadeEarned: this.hero.stageJadeEarned,
+        customTitle: '周 常 秘 境 凯 旋',
+        customSub: res.firstClear
+          ? `本周首通！必得【${wk.setName}】部件 + 祥云羊脂×${res.yangzhi} + ◆${res.jade}！`
+          : `再次扫平${wk.name}，获 ◆${res.jade} 灵石！`,
+      });
+      return;
+    }
+
     const stageDef = getStageDef(this.currentStageId);
     const starResult = evaluateStageStars(
       stageDef,
@@ -8640,6 +8945,8 @@ export class Game {
     );
     const { firstClear } = this.saveStore.recordClear(stageDef.id, starResult.stars, this.runElapsed, this.hero.maxCombo);
     this.saveStore.addDailyActivity(15);
+    this.saveStore.addBattlePassXp(65);
+    this.telemetry.recordStageClear(stageDef.id, this.runElapsed);
     if (!this.stageTookDamage) {
       this.saveStore.incrementExtendedStat('flawlessClears', 1);
     }
@@ -8764,23 +9071,42 @@ export class Game {
   }
 
   private updatePeerHero(dt: number): void {
-    const p = this.peer;
-    if (!p) return;
-    p.pos.x = damp(p.pos.x, p.targetPos.x, 14, dt);
-    p.pos.z = damp(p.pos.z, p.targetPos.z, 14, dt);
-    p.yaw = dampAngle(p.yaw, p.targetYaw, 14, dt);
-    p.rig.root.position.copy(p.pos);
-    p.rig.root.rotation.y = p.yaw;
-    p.hpBarGroup.quaternion.copy(this.camera.quaternion);
-    p.hpFillMesh.scale.x = clamp(p.hp / Math.max(1, p.maxHp), 0.001, 1);
-    const speed = p.state === 'run' ? 6.5 : 0;
-    p.rig.applyPose(toPoseName(p.pose), (this.elapsed * 2.1) % 1, this.elapsed, dt, speed);
+    const updateOne = (p: PeerHeroState) => {
+      // Velocity-assisted dead-reckoning interpolation (clamped to <= 0.18s)
+      const predSec = Math.min(0.18, Math.max(0, (performance.now() - p.lastPacketAt) / 1000));
+      const predX = p.targetPos.x + p.vel.x * predSec * 0.55;
+      const predZ = p.targetPos.z + p.vel.z * predSec * 0.55;
+      p.pos.x = damp(p.pos.x, predX, 14, dt);
+      p.pos.z = damp(p.pos.z, predZ, 14, dt);
+      p.yaw = dampAngle(p.yaw, p.targetYaw, 14, dt);
+      p.rig.root.position.copy(p.pos);
+      p.rig.root.rotation.y = p.yaw;
+      p.hpBarGroup.quaternion.copy(this.camera.quaternion);
+      p.hpFillMesh.scale.x = clamp(p.hp / Math.max(1, p.maxHp), 0.001, 1);
+      const speed = p.state === 'run' ? 6.5 : 0;
+      p.rig.applyPose(toPoseName(p.pose), (this.elapsed * 2.1) % 1, this.elapsed, dt, speed);
+    };
+    if (this.peer) updateOne(this.peer);
+    for (const ep of this.extraPeers.values()) {
+      updateOne(ep);
+    }
   }
 
   private handlePeerStatePacket(pkt: PeerTransformPacket): void {
-    const p = this.peer;
+    const fromId = pkt.fromId;
+    const p = (fromId && this.extraPeers.get(fromId)) || this.peer;
     if (!p) return;
-    p.targetPos.set(Number(pkt.x || 0), 0, Number(pkt.z || 0));
+    const nx = Number(pkt.x || 0);
+    const nz = Number(pkt.z || 0);
+    const nowMs = performance.now();
+    const dtSec = Math.max(0.016, (nowMs - p.lastPacketAt) / 1000);
+    if (typeof pkt.vx === 'number' && typeof pkt.vz === 'number') {
+      p.vel.set(pkt.vx, 0, pkt.vz);
+    } else {
+      p.vel.set(clamp((nx - p.targetPos.x) / dtSec, -16, 16), 0, clamp((nz - p.targetPos.z) / dtSec, -16, 16));
+    }
+    p.lastPacketAt = nowMs;
+    p.targetPos.set(nx, 0, nz);
     p.targetYaw = Number(pkt.yaw || 0);
     p.hp = Number(pkt.hp ?? p.hp);
     p.maxHp = Number(pkt.maxHp ?? p.maxHp);
@@ -8793,12 +9119,20 @@ export class Game {
 
     if (this.mp.mode === 'solo' && p.dead && !this.pvpResultDecided) {
       this.pvpResultDecided = true;
+      const lad = this.saveStore.recordLadderResult(true);
+      void submitLadderScoreToServer({
+        accountId: getOrCreateCloudAccountId(),
+        name: this.localHeroName,
+        elo: this.saveStore.getLadderState().elo,
+        wins: this.saveStore.getLadderState().wins,
+        losses: this.saveStore.getLadderState().losses,
+      });
       this.mode = 'victory';
       this.hud.setMode('victory');
       this.audio.setMood('victory');
       this.hud.showResult(true, this.runElapsed, this.hero, {
         customTitle: '剑 台 魁 首',
-        customSub: `击败对手 ${p.name}，剑意凌绝锁妖台！`,
+        customSub: `击败对手 ${p.name}！天梯积分 +${lad.delta}（当前 ${lad.newRankLabel}）`,
       });
     }
     if (this.mp.mode === 'coop' && this.coopDowned && p.dead && this.mode === 'playing') {
@@ -10085,7 +10419,762 @@ export class Game {
         }
         return false;
       },
+      getV171DebugState: () => {
+        const pet = this.saveStore.getSpiritPetBonuses();
+        const codex = this.saveStore.getCodexSummary();
+        const bp = this.saveStore.getBattlePassState();
+        const ladder = this.saveStore.getLadderState();
+        return {
+          activeHeroId: this.saveStore.getActiveHeroId(),
+          activeHeroName: this.getActiveHeroDef().name,
+          inRunLevel: this.inRunLevel.level,
+          inRunEnabled: this.saveStore.isInRunLevelEnabled(),
+          reactionTriggerTotal: this.reactionTriggerTotal,
+          bossMechanic: this.activeBossMechanic
+            ? { kind: this.activeBossMechanic.kind, active: this.activeBossMechanic.active, shieldHp: this.activeBossMechanic.shieldHp }
+            : null,
+          spiritPetId: pet.pet.id,
+          spiritPetLevel: pet.level,
+          solvedWorldPuzzles: this.saveStore.getSolvedWorldPuzzlesCount(),
+          totalWorldPuzzles: WORLD_ELEMENTAL_PUZZLES.length,
+          weeklyCleared: this.saveStore.isWeeklyRealmClearedThisWeek(),
+          battlePassXp: bp.xp,
+          codexCounts: {
+            bestiary: codex.bestiaryUnlocked.length,
+            weapon: codex.weaponUnlocked.length,
+            herbal: codex.herbalUnlocked.length,
+          },
+          ladderElo: ladder.elo,
+          forgeMaxLevel: 10,
+          yangzhiCount: this.saveStore.getMaterialCount('mat_yangzhi'),
+          qualityDiag: this.pipeline.getQualityDiagnostics(),
+          sceneOpt: this.arena.getSceneOptimizationStats(),
+          telemetry: this.telemetry.getSummary(),
+          worldBossClock: getWorldBossClockState(),
+          extraPeersCount: this.extraPeers.size,
+        };
+      },
+      triggerV171Action: (action: string, arg?: string) => {
+        if (action === 'selectHero' && arg) {
+          this.selectPlayableHero(arg as PlayableHeroId);
+          return this.getActiveHeroDef().name;
+        }
+        if (action === 'castHeroSkills') {
+          this.hero.spirit = this.hero.maxSpirit;
+          this.hero.ult = 100;
+          this.hero.cdQ = 0;
+          this.hero.cdE = 0;
+          this.hero.cdR = 0;
+          const heroDef = this.getActiveHeroDef();
+          this.fireActiveHeroSkillQ(heroDef);
+          this.fireActiveHeroSkillE(heroDef, this.hero.pos.clone().add(new THREE.Vector3(0, 0, -4)));
+          this.fireActiveHeroSkillR(heroDef, this.hero.pos.clone().add(new THREE.Vector3(0, 0, -4)));
+          return true;
+        }
+        if (action === 'testReaction') {
+          const target = this.enemies.find((e) => e.aiState !== 'dead');
+          if (!target) return false;
+          target.elementAura = 'water';
+          target.elementTimer = 6.0;
+          this.applyElementalHitToEnemy(target, 60, 'skillE');
+          return this.reactionTriggerTotal;
+        }
+        if (action === 'testLevelUp') {
+          this.grantHeroInRunXp(200);
+          return this.inRunLevel.level;
+        }
+        if (action === 'solvePuzzle' && arg) {
+          return this.solveWorldElementalPuzzle(arg, true);
+        }
+        if (action === 'startWeekly') {
+          this.startWeeklyRealm(getActiveWeeklyRealm());
+          return true;
+        }
+        if (action === 'setQuality' && (arg === 'smooth' || arg === 'balanced' || arg === 'ultra')) {
+          this.applyVisualSettings({ quality: arg }, false);
+          return this.pipeline.getQualityDiagnostics();
+        }
+        if (action === 'testBossMechanic') {
+          const boss = this.enemies.find((e) => e.kind === 'boss' && e.aiState !== 'dead') ?? this.enemies[0];
+          if (!boss) return false;
+          boss.kind = 'boss';
+          boss.hp = Math.max(10, Math.floor(boss.maxHp * 0.45));
+          this.updateBossMechanicForBoss(boss, 0.05);
+          return this.activeBossMechanic?.kind ?? null;
+        }
+        if (action === 'testOffline') {
+          this.saveStore.data.lastOnlineAt = Date.now() - 3600 * 1000 * 3;
+          const rew = this.saveStore.computePendingOfflineRewards();
+          if (rew.eligible) this.hud.showOfflineRewardModal(rew);
+          return rew;
+        }
+        if (action === 'testForge10') {
+          this.saveStore.addJade(50000);
+          this.saveStore.addMaterial('mat_yangzhi', 10);
+          const wid = this.saveStore.data.equipped.weapon;
+          let tries = 0;
+          while (this.saveStore.getUpgradeLevel(wid) < 7 && tries < 25) {
+            this.saveStore.upgradeItem(wid, true);
+            tries++;
+          }
+          this.applyCurrentLoadoutVisuals();
+          return this.saveStore.getUpgradeLevel(wid);
+        }
+        return false;
+      },
     };
+  }
+
+  // =========================================================================
+  // v1.71 P1 Core Gameplay Methods (多英雄 · 五行反应 · Boss机制 · 局内升级 · 灵宠 · 元素解谜 · 周常秘境 · 4人联机)
+  // =========================================================================
+
+  private getActiveHeroDef(): PlayableHeroDef {
+    return getPlayableHeroDef(this.saveStore.getActiveHeroId());
+  }
+
+  private selectPlayableHero(heroId: PlayableHeroId, silent = false): void {
+    this.saveStore.setActiveHeroId(heroId);
+    this.hero.activeHeroId = heroId;
+    const def = this.getActiveHeroDef();
+    this.localHeroName = def.name;
+    this.applyCurrentLoadoutVisuals();
+    this.syncLiveHeroCapsFromLoadout();
+    this.hud.syncActiveHeroHud(def);
+    this.hud.syncCampaignProgress(this.saveStore, this.currentStageId);
+    if (!silent) {
+      this.audio.playDropChime('spirit');
+      this.hud.showSubtitle(`✦ 切换出战英雄：【${def.name}】· ${def.title}（被动：${def.passiveName}）`, 3.2);
+    }
+  }
+
+  private notifyTutorial(ev: 'combo3' | 'dodge' | 'skillQ' | 'parry' | 'skillE' | 'talisman' | 'reaction' | 'skillR'): void {
+    if (this.mode !== 'playing') return;
+    const done = this.tutorialDirector.notifyEvent(ev);
+    if (done) {
+      this.saveStore.markTutorialCompleted(done.id, done.rewardJade);
+      this.audio.playDropChime('spirit');
+      this.spawnWorldCallout(`教学达成 +◆${done.rewardJade}`, this.hero.pos.clone().add(new THREE.Vector3(0, 1.5, 0)), 'parry');
+      this.hud.setTutorialGuide(this.tutorialDirector.getCurrentStep());
+    }
+  }
+
+  private grantHeroInRunXp(xp: number): void {
+    if (!this.saveStore.isInRunLevelEnabled() || this.mode !== 'playing') return;
+    const leveled = grantInRunXp(this.inRunLevel, xp);
+    this.hud.syncInRunLevel(this.inRunLevel.level, this.inRunLevel.xp, this.inRunLevel.nextLevelXp, true);
+    if (leveled) {
+      const choices = rollInRunUpgradeChoices(this.rng);
+      this.pendingLevelUpPause = true;
+      this.audio.playAchievementFanfare();
+      this.vfx.spawnShockRing(this.hero.pos, new THREE.Color(0.65, 2.4, 2.3), 0.35, 4.2, 0.55);
+      this.spawnWorldCallout(`局内升级 Lv.${this.inRunLevel.level}!`, this.hero.pos.clone().add(new THREE.Vector3(0, 1.5, 0)), 'parry');
+      this.hud.showInRunLevelUpModal(this.inRunLevel.level, choices);
+    }
+  }
+
+  private applyInRunUpgradeChoice(card: InRunUpgradeCard): void {
+    card.apply(this.inRunLevel);
+    this.inRunLevel.pickedIds.push(card.id);
+    this.pendingLevelUpPause = false;
+    this.audio.playDropChime('spirit');
+    this.hud.showSubtitle(`✦ 习得局内精进【${card.title}】：${card.badge}`, 2.6);
+  }
+
+  private fireActiveHeroSkillQ(heroDef: PlayableHeroDef): void {
+    const h = this.hero;
+    const areaMult = this.inRunLevel.qAreaMult;
+    const scale = this.getHeroDamageScale() * heroDef.qSkill.damageMult;
+    const col = new THREE.Color(...heroDef.qSkill.vfxColor);
+
+    if (heroDef.qSkill.behavior === 'frost_barrage') {
+      // 赵灵儿：风雪冰天 —— 扇形齐射 3 道玄冰水刃，附着【水】并减速
+      for (const offset of [-0.22, 0, 0.22]) {
+        this.spawnElementalProjectile(h.pos, h.yaw + offset, 'water', Math.round(48 * scale), 'frostShard');
+      }
+      this.vfx.spawnShockRing(h.pos, col, 0.3, 3.6 * areaMult, 0.45);
+      this.spawnWorldCallout('风雪冰天!', h.pos.clone().add(new THREE.Vector3(0, 1.35, 0)), 'info');
+    } else if (heroDef.qSkill.behavior === 'seven_blade_fan') {
+      // 林月如：七诀剑气 —— 5 道烈焰剑气扇形齐出，附着【火】且高暴击
+      for (const offset of [-0.34, -0.17, 0, 0.17, 0.34]) {
+        this.spawnElementalProjectile(h.pos, h.yaw + offset, 'fire', Math.round(40 * scale), 'fireBlade');
+      }
+      this.vfx.spawnShockRing(h.pos, col, 0.3, 4.2 * areaMult, 0.42);
+      this.spawnWorldCallout('七诀剑气!', h.pos.clone().add(new THREE.Vector3(0, 1.35, 0)), 'crit');
+    } else if (heroDef.qSkill.behavior === 'shadow_blink_strike') {
+      // 玄影：踏雪寻影 —— 瞬移至最近目标身后背刺挂【木】并触发必暴印记
+      const prev = h.pos.clone();
+      const target = this.findCombatTarget(14, h.yaw);
+      this.vfx.spawnAfterimage(prev, h.yaw, col, h.rig.root);
+      if (target) {
+        const yawTo = Math.atan2(target.x - h.pos.x, target.z - h.pos.z);
+        h.pos.set(target.x + Math.sin(yawTo) * 1.4, 0, target.z + Math.cos(yawTo) * 1.4);
+        h.yaw = yawTo + Math.PI;
+      } else {
+        h.pos.x += Math.sin(h.yaw) * 5.8;
+        h.pos.z += Math.cos(h.yaw) * 5.8;
+      }
+      this.arena.constrainPosition(h.pos, h.radius, prev);
+      h.rig.root.position.copy(h.pos);
+      h.rig.root.rotation.y = h.yaw;
+      h.shadowGuaranteedCritTimer = 2.6;
+      this.vfx.spawnShockRing(h.pos, col, 0.25, 3.4 * areaMult, 0.38);
+      for (const e of this.enemies) {
+        if (e.aiState !== 'dead' && Math.hypot(e.pos.x - h.pos.x, e.pos.z - h.pos.z) <= 3.6 * areaMult + e.radius) {
+          this.applyHeroAttackToEnemy(e, Math.round(96 * scale), true, h.yaw, 38, true, 'skillQ');
+        }
+      }
+      this.spawnWorldCallout('踏雪寻影!', h.pos.clone().add(new THREE.Vector3(0, 1.35, 0)), 'parry');
+    } else {
+      // 李逍遥经典御剑术
+      this.spawnFlyingSwordProjectile(h.pos, h.yaw, true, true);
+    }
+  }
+
+  private fireActiveHeroSkillE(heroDef: PlayableHeroDef, center: THREE.Vector3): void {
+    const h = this.hero;
+    const areaMult = this.inRunLevel.eAreaMult;
+    const scale = this.getHeroDamageScale() * heroDef.eSkill.damageMult;
+    const col = new THREE.Color(...heroDef.eSkill.vfxColor);
+
+    if (heroDef.eSkill.behavior === 'thunder_storm') {
+      // 赵灵儿：雷动九天 —— 5 道落雷连击周围敌群，附着【雷】强力触发水+雷感电！
+      this.vfx.spawnBaguaArray({ pos: center, radius: 5.8 * areaMult, color: col, duration: 1.5 });
+      const radius = 6.8 * areaMult;
+      for (const e of this.enemies) {
+        if (e.aiState !== 'dead' && Math.hypot(e.pos.x - center.x, e.pos.z - center.z) <= radius + e.radius) {
+          this.vfx.spawnShockRing(e.pos, col, 0.25, 3.6, 0.45);
+          this.applyHeroAttackToEnemy(e, Math.round(115 * scale), true, h.yaw, 42, false, 'skillE');
+        }
+      }
+      this.cameraRig.addShake(0.45);
+      this.spawnWorldCallout('雷动九天!', center.clone().add(new THREE.Vector3(0, 1.4, 0)), 'parry');
+    } else if (heroDef.eSkill.behavior === 'dragon_pierce') {
+      // 林月如：斩龙诀 —— 6.5m 疾闪穿刺贯穿路径，双倍破势破盾！
+      const prev = h.pos.clone();
+      const dx = Math.sin(h.yaw);
+      const dz = Math.cos(h.yaw);
+      this.vfx.spawnAfterimage(prev, h.yaw, col, h.rig.root);
+      h.pos.x += dx * 6.5;
+      h.pos.z += dz * 6.5;
+      this.arena.constrainPosition(h.pos, h.radius, prev);
+      h.rig.root.position.copy(h.pos);
+      h.dodgeInvuln = Math.max(h.dodgeInvuln, 0.35);
+      const mid = prev.clone().lerp(h.pos, 0.5);
+      this.vfx.spawnShockRing(h.pos, col, 0.3, 4.4 * areaMult, 0.45);
+      for (const e of this.enemies) {
+        if (e.aiState === 'dead') continue;
+        const dMid = Math.hypot(e.pos.x - mid.x, e.pos.z - mid.z);
+        if (dMid <= 4.4 * areaMult + e.radius) {
+          this.applyHeroAttackToEnemy(e, Math.round(135 * scale), true, h.yaw, 78, true, 'skillE');
+        }
+      }
+      this.spawnWorldCallout('斩龙破甲!', h.pos.clone().add(new THREE.Vector3(0, 1.4, 0)), 'crit');
+    } else if (heroDef.eSkill.behavior === 'shadow_whirl') {
+      // 玄影：流云影舞 —— 4 段高速旋斩周身，附着【木】并暴击回气
+      const radius = 5.0 * areaMult;
+      this.vfx.spawnShockRing(h.pos, col, 0.4, radius, 0.55);
+      this.vfx.spawnBaguaArray({ pos: h.pos, radius: radius * 0.88, color: col, duration: 1.0 });
+      for (const e of this.enemies) {
+        if (e.aiState !== 'dead' && Math.hypot(e.pos.x - h.pos.x, e.pos.z - h.pos.z) <= radius + e.radius) {
+          this.applyHeroAttackToEnemy(e, Math.round(118 * scale), true, h.yaw, 46, false, 'skillE');
+          h.spirit = Math.min(h.maxSpirit, h.spirit + 8);
+        }
+      }
+      this.spawnWorldCallout('流云影舞!', h.pos.clone().add(new THREE.Vector3(0, 1.4, 0)), 'parry');
+    } else {
+      this.castSkillEAt(center, true);
+    }
+  }
+
+  private fireActiveHeroSkillR(heroDef: PlayableHeroDef, center: THREE.Vector3): void {
+    const h = this.hero;
+    const areaMult = this.inRunLevel.rAreaMult;
+    const scale = this.getHeroDamageScale() * heroDef.rSkill.damageMult;
+    const col = new THREE.Color(...heroDef.rSkill.vfxColor);
+
+    if (heroDef.rSkill.behavior === 'nuwa_tempest') {
+      // 赵灵儿：五气朝元·梦蛇 —— 全屏水雷灵暴 + 回血 32% + 25% 圣灵护盾
+      const heal = Math.round(h.maxHp * 0.32);
+      h.hp = Math.min(h.maxHp, h.hp + heal);
+      h.shieldHp = Math.max(h.shieldHp, Math.round(h.maxHp * 0.25));
+      h.shieldTimer = Math.max(h.shieldTimer, 7.0);
+      this.vfx.spawnHealVortex(h.pos);
+      this.vfx.spawnBaguaArray({ pos: center, radius: 7.5 * areaMult, color: col, duration: 2.2 });
+      this.vfx.spawnShockRing(center, col, 0.5, 9.0 * areaMult, 0.72);
+      this.cameraRig.addShake(0.65);
+      for (const e of this.enemies) {
+        if (e.aiState !== 'dead' && Math.hypot(e.pos.x - center.x, e.pos.z - center.z) <= 8.5 * areaMult + e.radius) {
+          this.applyHeroAttackToEnemy(e, Math.round(230 * scale), true, h.yaw, 88, true, 'skillR');
+        }
+      }
+      this.spawnWorldCallout(`梦蛇圣灵 +${heal}`, h.pos.clone().add(new THREE.Vector3(0, 1.6, 0)), 'heal');
+    } else if (heroDef.rSkill.behavior === 'fortune_nova') {
+      // 林月如：乾坤一掷 —— 赤金风暴大范围斩杀破盾
+      this.vfx.spawnBaguaArray({ pos: center, radius: 7.2 * areaMult, color: col, duration: 2.0 });
+      this.vfx.spawnShockRing(center, col, 0.5, 8.6 * areaMult, 0.68);
+      this.vfx.spawnGroundCrater(center, 3.8, col, 4.0);
+      this.cameraRig.addShake(0.7);
+      for (const e of this.enemies) {
+        if (e.aiState !== 'dead' && Math.hypot(e.pos.x - center.x, e.pos.z - center.z) <= 8.0 * areaMult + e.radius) {
+          const execMult = e.kind === 'boss' || e.kind === 'elite' ? 1.35 : 1.0;
+          this.applyHeroAttackToEnemy(e, Math.round(245 * scale * execMult), true, h.yaw, 95, true, 'skillR');
+        }
+      }
+      this.spawnWorldCallout('乾坤一掷!', center.clone().add(new THREE.Vector3(0, 1.6, 0)), 'crit');
+    } else if (heroDef.rSkill.behavior === 'phantom_omnislash') {
+      // 玄影：影杀千重 —— 残影穿梭斩杀全场敌人
+      const targets = this.enemies.filter(
+        (e) => e.aiState !== 'dead' && Math.hypot(e.pos.x - h.pos.x, e.pos.z - h.pos.z) <= 9.2 * areaMult + e.radius,
+      );
+      this.vfx.spawnShockRing(h.pos, col, 0.4, 8.6 * areaMult, 0.6);
+      this.cameraRig.addShake(0.62);
+      for (const e of targets) {
+        this.vfx.spawnAfterimage(e.pos, h.yaw, col, h.rig.root);
+        this.applyHeroAttackToEnemy(e, Math.round(255 * scale), true, h.yaw, 86, true, 'skillR');
+      }
+      this.spawnWorldCallout('影杀千重!', h.pos.clone().add(new THREE.Vector3(0, 1.6, 0)), 'parry');
+    } else {
+      this.castSkillRAt(center, true);
+    }
+  }
+
+  private spawnElementalProjectile(
+    origin: THREE.Vector3,
+    yaw: number,
+    element: ElementType,
+    damage: number,
+    kind: 'frostShard' | 'fireBlade' | 'petOrb',
+  ): void {
+    const meta = ELEMENT_META[element];
+    const accent = new THREE.Color(...meta.vfxColor);
+    const mesh = buildFlyingSwordMesh(accent);
+    const startPos = origin.clone().add(new THREE.Vector3(Math.sin(yaw) * 0.9, 1.15, Math.cos(yaw) * 0.9));
+    mesh.position.copy(startPos);
+    mesh.rotation.y = yaw;
+    this.scene.add(mesh);
+    this.projectiles.push({
+      id: this.nextEntityId++,
+      friendly: true,
+      kind,
+      element,
+      appliesMark: false,
+      pos: startPos,
+      vel: new THREE.Vector3(Math.sin(yaw) * 24, 0, Math.cos(yaw) * 24),
+      radius: 0.85,
+      damage,
+      age: 0,
+      maxAge: 1.05,
+      hitIds: new Set(),
+      mesh,
+    });
+  }
+
+  private resolveIncomingElementForSkill(skill?: string): ElementType | null {
+    const heroDef = this.getActiveHeroDef();
+    if (skill === 'talismanThunder' || skill === 'suoyaoThunder') return 'thunder';
+    if (skill === 'petAssist') return this.saveStore.getSpiritPetBonuses().pet.element;
+    if (skill === 'skillQ') return heroDef.qSkill.element;
+    if (skill === 'skillE') return heroDef.eSkill.element;
+    if (skill === 'skillR') return heroDef.rSkill.element;
+    if (this.inRunLevel.bonusElement) return this.inRunLevel.bonusElement;
+    return heroDef.basicElement;
+  }
+
+  private applyElementalHitToEnemy(
+    e: EnemyEntity,
+    baseDmg: number,
+    skill?: string,
+  ): { hitMult: number; bonusPoise: number } {
+    const incoming = this.resolveIncomingElementForSkill(skill);
+    if (!incoming) return { hitMult: 1.0, bonusPoise: 0 };
+
+    // Natural elemental aura from enemy affix if unprimed
+    if (!e.elementAura && e.affix) {
+      const nat = getAffixNaturalElement(e.affix);
+      if (nat && nat !== incoming) {
+        e.elementAura = nat;
+        e.elementTimer = 6.0;
+      }
+    }
+
+    const reaction = resolveElementalReaction(e.elementAura, incoming);
+    if (!reaction) {
+      e.elementAura = incoming;
+      e.elementTimer = 6.0;
+      if (incoming === 'water') e.chillTimer = Math.max(e.chillTimer ?? 0, 3.2);
+      return { hitMult: 1.0, bonusPoise: 0 };
+    }
+
+    // Consume aura & unleash Five-Element Reaction!
+    e.elementAura = null;
+    e.elementTimer = 0;
+    this.reactionTriggerTotal += 1;
+    this.telemetry.recordReaction(reaction.id);
+    this.notifyTutorial('reaction');
+
+    const heroReactionBoost = this.getActiveHeroDef().id === 'linger' ? 1.35 : 1.0;
+    const bonusDmg = Math.max(18, Math.round(baseDmg * reaction.bonusDamageRatio * heroReactionBoost));
+    const col = new THREE.Color(...reaction.vfxColor);
+    this.vfx.spawnShockRing(e.pos, col, 0.35, Math.max(3.2, reaction.aoeRadius), 0.5);
+    this.spawnWorldCallout(`${reaction.title}!`, e.pos.clone().add(new THREE.Vector3(0, 1.55, 0)), 'parry');
+
+    if (reaction.sunderSec > 0) e.sunderTimer = Math.max(e.sunderTimer ?? 0, reaction.sunderSec);
+    if (reaction.burnSec > 0) {
+      e.burnTimer = Math.max(e.burnTimer ?? 0, reaction.burnSec);
+      e.burnDps = Math.max(e.burnDps ?? 0, Math.round(bonusDmg * 0.45));
+    }
+    if (reaction.heroHealPct > 0 && this.hero.hp > 0) {
+      const heal = Math.max(10, Math.round(this.hero.maxHp * reaction.heroHealPct));
+      this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + heal);
+      this.spawnWorldCallout(`绽放回春 +${heal}`, this.hero.pos.clone().add(new THREE.Vector3(0, 1.4, 0)), 'heal');
+    }
+    if (reaction.aoeRadius > 0) {
+      let chains = 0;
+      for (const other of this.enemies) {
+        if (other.id === e.id || other.aiState === 'dead') continue;
+        if (Math.hypot(other.pos.x - e.pos.x, other.pos.z - e.pos.z) <= reaction.aoeRadius + other.radius) {
+          if (!other.isDummy) other.hp = Math.max(0, other.hp - bonusDmg);
+          other.poise = Math.min(other.maxPoise, other.poise + Math.round(reaction.bonusPoise * 0.6));
+          if (reaction.id === 'burning_spread') {
+            other.elementAura = 'fire';
+            other.elementTimer = 4.5;
+            other.burnTimer = Math.max(other.burnTimer ?? 0, 3.5);
+            other.burnDps = Math.max(other.burnDps ?? 0, Math.round(bonusDmg * 0.35));
+          }
+          if (!other.isDummy && other.hp <= 0) this.killEnemy(other);
+          chains++;
+          if (chains >= 4) break;
+        }
+      }
+    }
+    return { hitMult: reaction.hitDamageMult, bonusPoise: reaction.bonusPoise };
+  }
+
+  private tickEnemyElementalDebuffs(e: EnemyEntity, dt: number): boolean {
+    if (e.elementTimer && e.elementTimer > 0) {
+      e.elementTimer = Math.max(0, e.elementTimer - dt);
+      if (e.elementTimer <= 0) e.elementAura = null;
+    }
+    if (e.sunderTimer && e.sunderTimer > 0) {
+      e.sunderTimer = Math.max(0, e.sunderTimer - dt);
+    }
+    if (e.chillTimer && e.chillTimer > 0) {
+      e.chillTimer = Math.max(0, e.chillTimer - dt);
+    }
+    if (e.burnTimer && e.burnTimer > 0 && !e.isDummy) {
+      e.burnTimer = Math.max(0, e.burnTimer - dt);
+      const tickDmg = Math.max(1, Math.round((e.burnDps ?? 16) * dt));
+      e.hp = Math.max(0, e.hp - tickDmg);
+      if (e.hp <= 0) {
+        this.killEnemy(e);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private updateBossMechanicForBoss(boss: EnemyEntity, dt: number): void {
+    if (boss.aiState === 'dead') return;
+    if (!this.activeBossMechanic || this.activeBossMechanic.bossId !== boss.id) {
+      const stageDef = this.getActiveStageDef();
+      const kind = getBossMechanicForStage(stageDef.id, stageDef.chapter, Boolean(boss.worldBossId));
+      this.activeBossMechanic = createBossMechanicRuntime(boss.id, kind);
+    }
+    const rt = this.activeBossMechanic;
+
+    if (rt.vulnerableTimer > 0) {
+      rt.vulnerableTimer = Math.max(0, rt.vulnerableTimer - dt);
+    }
+
+    // Trigger Boss Phase Mechanic at <= 65% HP or after cooldown
+    if (!rt.active) {
+      rt.retriggerCd = Math.max(0, rt.retriggerCd - dt);
+      const hpRatio = boss.hp / Math.max(1, boss.maxHp);
+      if ((!rt.phaseTriggered && hpRatio <= 0.65) || (rt.phaseTriggered && rt.retriggerCd <= 0 && hpRatio <= 0.45)) {
+        rt.phaseTriggered = true;
+        rt.active = true;
+        rt.maxTimer = 11.0;
+        rt.timer = rt.maxTimer;
+        const meta = BOSS_MECHANIC_META[rt.kind];
+        this.hud.showSubtitle(`⚠ ${meta.name}：${meta.hint}`, 3.8);
+        this.cameraRig.addShake(0.38);
+
+        if (rt.kind === 'weakpoint_shield') {
+          rt.maxShieldHp = Math.max(120, Math.round(boss.maxHp * 0.24));
+          rt.shieldHp = rt.maxShieldHp;
+          this.vfx.spawnBaguaArray({ pos: boss.pos, radius: 3.4, color: new THREE.Color(2.5, 1.9, 0.5), duration: 2.2 });
+        } else if (rt.kind === 'channel_tether') {
+          const ang = this.rng() * Math.PI * 2;
+          rt.tetherPos.set(boss.pos.x + Math.cos(ang) * 6.0, 0, boss.pos.z + Math.sin(ang) * 6.0);
+          this.arena.constrainPosition(rt.tetherPos, 1.0);
+          rt.tetherMaxHp = Math.max(90, Math.round(boss.maxHp * 0.16));
+          rt.tetherHp = rt.tetherMaxHp;
+          disposeBossMechanicVisuals(this.scene, rt);
+          const vis = buildTetherVisuals(this.scene, rt.tetherPos, boss.pos);
+          rt.tetherMesh = vis.pillar;
+          rt.tetherBeam = vis.beam;
+        } else if (rt.kind === 'mirror_clones') {
+          rt.cloneEnemyIds = [];
+          for (const side of [-1, 1]) {
+            const cPos = boss.pos.clone().add(new THREE.Vector3(side * 4.4, 0, 1.5));
+            this.arena.constrainPosition(cPos, 0.8);
+            const clone = createEnemy(this.nextEntityId++, 'bladesman', cPos, this.rng, {
+              name: `${boss.name.split('·')[0]}·幻影`,
+              hpMult: 0.65,
+              dmgMult: 0.72,
+              scaleMult: 1.06,
+            });
+            clone.isBossClone = true;
+            clone.cloneOwnerId = boss.id;
+            this.scene.add(clone.rig.root);
+            this.enemies.push(clone);
+            rt.cloneEnemyIds.push(clone.id);
+          }
+          this.vfx.spawnShockRing(boss.pos, new THREE.Color(0.45, 2.35, 2.35), 0.4, 6.2, 0.55);
+        }
+      } else {
+        this.hud.updateBossMechanicBanner(null);
+        return;
+      }
+    }
+
+    // Tick active Boss Phase Mechanic
+    rt.timer = Math.max(0, rt.timer - dt);
+    const meta = BOSS_MECHANIC_META[rt.kind];
+    let pct = 100;
+
+    if (rt.kind === 'weakpoint_shield') {
+      pct = (rt.shieldHp / Math.max(1, rt.maxShieldHp)) * 100;
+    } else if (rt.kind === 'channel_tether') {
+      boss.hp = Math.min(boss.maxHp, boss.hp + boss.maxHp * 0.022 * dt);
+      if (rt.tetherBeam) updateTetherBeamTransform(rt.tetherBeam, rt.tetherPos, boss.pos);
+      if (rt.tetherMesh) rt.tetherMesh.rotation.y += dt * 2.4;
+      // Hero attacking close to tether pillar damages it directly!
+      if (
+        (this.hero.state === 'attack' || this.hero.state === 'skillQ' || this.hero.state === 'skillE' || this.hero.state === 'skillR') &&
+        Math.hypot(this.hero.pos.x - rt.tetherPos.x, this.hero.pos.z - rt.tetherPos.z) <= 3.8
+      ) {
+        rt.tetherHp = Math.max(0, rt.tetherHp - 180 * dt);
+        if (rt.tetherHp <= 0) {
+          this.completeBossMechanicBreak(boss, rt, '连线斩断 · 首领反噬虚弱!');
+          return;
+        }
+      }
+      pct = (rt.tetherHp / Math.max(1, rt.tetherMaxHp)) * 100;
+    } else if (rt.kind === 'mirror_clones') {
+      const aliveClones = rt.cloneEnemyIds.filter((cid) => this.enemies.some((x) => x.id === cid && x.aiState !== 'dead')).length;
+      if (aliveClones === 0) {
+        this.completeBossMechanicBreak(boss, rt, '幻影尽破 · 真身显露破势!');
+        return;
+      }
+      pct = (aliveClones / Math.max(1, rt.cloneEnemyIds.length)) * 100;
+    }
+
+    this.hud.updateBossMechanicBanner({
+      active: true,
+      title: meta.name,
+      hint: meta.hint,
+      pct,
+      remainSec: rt.timer,
+      accentHex: meta.accentHex,
+    });
+
+    if (rt.timer <= 0) {
+      // Failed to break in time -> Boss unleashes shockwave
+      rt.active = false;
+      rt.retriggerCd = 20;
+      disposeBossMechanicVisuals(this.scene, rt);
+      this.hud.updateBossMechanicBanner(null);
+      this.vfx.spawnShockRing(boss.pos, new THREE.Color(2.5, 0.35, 0.45), 0.5, 9.5, 0.65);
+      this.cameraRig.addShake(0.55);
+      this.spawnWorldCallout('玄阵爆裂!', boss.pos.clone().add(new THREE.Vector3(0, 1.8, 0)), 'crit');
+    }
+  }
+
+  private completeBossMechanicBreak(boss: EnemyEntity, rt: BossMechanicRuntime, msg: string): void {
+    rt.active = false;
+    rt.retriggerCd = 22;
+    rt.vulnerableTimer = 6.5;
+    disposeBossMechanicVisuals(this.scene, rt);
+    this.hud.updateBossMechanicBanner(null);
+    boss.poise = boss.maxPoise;
+    boss.aiState = 'stagger';
+    boss.stateTime = 0;
+    boss.stateDuration = 2.6;
+    this.vfx.spawnShockRing(boss.pos, new THREE.Color(2.5, 2.05, 0.55), 0.45, 6.4, 0.58);
+    this.audio.playParry();
+    this.spawnWorldCallout(msg, boss.pos.clone().add(new THREE.Vector3(0, 1.9, 0)), 'parry');
+  }
+
+  private evaluateBossMechanicHit(e: EnemyEntity, rawDmg: number, heavy: boolean, skill?: string): number {
+    const rt = this.activeBossMechanic;
+    if (!rt || rt.bossId !== e.id) return 1.0;
+    if (rt.vulnerableTimer > 0) return 1.65;
+    if (!rt.active) return 1.0;
+
+    if (rt.kind === 'weakpoint_shield') {
+      const breakAmt = rawDmg * (heavy || skill === 'skillQ' || skill === 'skillE' || skill === 'skillR' ? 1.55 : 0.9);
+      rt.shieldHp = Math.max(0, rt.shieldHp - breakAmt);
+      if (rt.shieldHp <= 0) {
+        this.completeBossMechanicBreak(e, rt, '破盾弱点击破 · 易伤 1.65x!');
+        return 1.65;
+      }
+      return 0.6;
+    }
+    if (rt.kind === 'channel_tether' && (heavy || skill === 'skillQ' || skill === 'skillE' || skill === 'skillR')) {
+      rt.tetherHp = Math.max(0, rt.tetherHp - rawDmg * 0.95);
+      if (rt.tetherHp <= 0) {
+        this.completeBossMechanicBreak(e, rt, '蓄力连线打断 · 首领破势!');
+        return 1.5;
+      }
+    }
+    if (rt.kind === 'mirror_clones' && (heavy || skill === 'skillQ' || skill === 'skillE' || skill === 'skillR')) {
+      // Heavy hit on true Boss dispels remaining clones!
+      for (const cid of rt.cloneEnemyIds) {
+        const clone = this.enemies.find((x) => x.id === cid && x.aiState !== 'dead');
+        if (clone) {
+          clone.hp = 0;
+          this.killEnemy(clone);
+        }
+      }
+      this.completeBossMechanicBreak(e, rt, '识破真身 · 幻阵尽碎!');
+      return 1.5;
+    }
+    return 1.0;
+  }
+
+  private onEnemyKilledP1Hooks(e: EnemyEntity): void {
+    if (e.isBossClone) return;
+    // 1. Bestiary Codex unlock
+    const unlockedName = this.saveStore.recordBestiaryKill(e.name, e.worldBossId);
+    if (unlockedName) {
+      this.hud.showSubtitle(`📖 妖物志解锁【${unlockedName}】· 图鉴永久加成已提升！`, 2.8);
+    }
+    // 2. Battle Pass XP
+    const bpXp = e.kind === 'boss' ? 45 : e.kind === 'elite' ? 16 : 6;
+    this.saveStore.addBattlePassXp(bpXp);
+    // 3. In-Run Level-Up XP
+    const runXp = e.kind === 'boss' ? 120 : e.kind === 'elite' ? 75 : 38;
+    this.grantHeroInRunXp(runXp);
+    // 4. World Boss Timed Spawn & Damage Attribution Bonus
+    if (e.worldBossId) {
+      const clock = getWorldBossClockState();
+      if (clock.featuredBossId === e.worldBossId && clock.huntWindowActive) {
+        const bonusGear = rollEquipmentDrop({
+          tier: 3,
+          guaranteedMinRarity: 'epic',
+          source: `天降妖王归属·${e.name}`,
+          rng: this.rng,
+        });
+        this.saveStore.addRolledItem(bonusGear);
+        this.saveStore.addMaterial('mat_yangzhi', 1);
+        this.vfx.spawnGearDrop(e.pos, bonusGear, this.rng);
+        this.hud.showWorldToast(`🏆 斩获天降妖王归属第一！额外获【${bonusGear.name}】+ 祥云羊脂×1`, true, 4200);
+      }
+      this.worldBossDamageByHero.clear();
+    }
+    // Dispose boss mechanic visuals if boss died
+    if (this.activeBossMechanic && this.activeBossMechanic.bossId === e.id) {
+      disposeBossMechanicVisuals(this.scene, this.activeBossMechanic);
+      this.activeBossMechanic = null;
+      this.hud.updateBossMechanicBanner(null);
+    }
+  }
+
+  private updateSpiritPet(dt: number, allowAssist: boolean): void {
+    const show = this.mode === 'playing' || this.mode === 'world' || this.mode === 'camp';
+    this.spiritPetRig.update(dt, this.elapsed, this.hero.pos, this.hero.yaw, show);
+    if (!show || !allowAssist || this.hero.state === 'dead') return;
+
+    const petBonus = this.saveStore.getSpiritPetBonuses();
+    this.petAssistTimer -= dt;
+    if (this.petAssistTimer <= 0) {
+      this.petAssistTimer = petBonus.pet.assistIntervalSec;
+      const target = this.enemies.find(
+        (e) => e.aiState !== 'dead' && !e.isDummy && Math.hypot(e.pos.x - this.hero.pos.x, e.pos.z - this.hero.pos.z) <= 13.5,
+      );
+      if (target) {
+        const petPos = this.spiritPetRig.getWorldPos();
+        const yaw = Math.atan2(target.pos.x - petPos.x, target.pos.z - petPos.z);
+        const dmg = Math.max(14, Math.round(42 * this.getHeroDamageScale() * petBonus.assistDamageScale));
+        this.spiritPetRig.triggerAttackPulse();
+        this.spawnElementalProjectile(petPos, yaw, petBonus.pet.element, dmg, 'petOrb');
+        if (petBonus.pet.id === 'pet_xuangui' && this.hero.hp < this.hero.maxHp) {
+          const heal = Math.max(6, Math.round(this.hero.maxHp * 0.035));
+          this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + heal);
+        }
+      }
+    }
+  }
+
+  private solveWorldElementalPuzzle(puzzleId: string, forceMatch = false): boolean {
+    const pz = WORLD_ELEMENTAL_PUZZLES.find((p) => p.id === puzzleId);
+    if (!pz || this.saveStore.isWorldPuzzleSolved(pz.id)) return false;
+    const heroDef = this.getActiveHeroDef();
+    const heroElements = new Set<ElementType>([
+      heroDef.basicElement,
+      heroDef.qSkill.element,
+      heroDef.eSkill.element,
+      heroDef.rSkill.element,
+      this.saveStore.getSpiritPetBonuses().pet.element,
+    ]);
+    if (!forceMatch && !heroElements.has(pz.requiredElement)) {
+      const em = ELEMENT_META[pz.requiredElement];
+      this.hud.showWorldToast(`需【${em.icon}${em.name}】属性共鸣（${pz.hint}），可切换对应侠客或灵宠解开！`, false, 3400);
+      return false;
+    }
+    const ok = this.saveStore.markWorldPuzzleSolved(pz.id, pz.rewardJade, pz.rewardMaterial, pz.rewardQty);
+    if (!ok) return false;
+    this.arena.setPuzzleSolved(pz.id, true);
+    const meta = ELEMENT_META[pz.requiredElement];
+    const pPos = new THREE.Vector3(pz.x, 0.2, pz.z);
+    this.vfx.spawnShockRing(pPos, new THREE.Color(...meta.vfxColor), 0.4, 5.2, 0.55);
+    this.audio.playAchievementFanfare();
+    const matName = CRAFT_MATERIAL_MAP[pz.rewardMaterial]?.name ?? pz.rewardMaterial;
+    this.hud.showWorldToast(`✦ 解开五行机关【${pz.name}】！获 ◆${pz.rewardJade} 灵石 + ${matName}×${pz.rewardQty}`, true, 3800);
+    this.hud.syncCampaignProgress(this.saveStore, this.currentStageId);
+    return true;
+  }
+
+  private tryTriggerNearbyWorldPuzzle(element: ElementType, center: THREE.Vector3, radius: number): void {
+    if (this.mode !== 'world') return;
+    for (const pz of WORLD_ELEMENTAL_PUZZLES) {
+      if (pz.requiredElement !== element || this.saveStore.isWorldPuzzleSolved(pz.id)) continue;
+      if (Math.hypot(center.x - pz.x, center.z - pz.z) <= radius) {
+        this.solveWorldElementalPuzzle(pz.id, true);
+      }
+    }
+  }
+
+  private startWeeklyRealm(realm: WeeklyRealmDef): void {
+    this.audio.unlock();
+    this.input.resetState();
+    this.setShopPreview(false);
+    this.clearCombatEntities();
+    this.activeDungeon = null;
+    this.activeTowerFloor = null;
+    this.roguelikeState = null;
+    this.activeWeeklyRealm = realm;
+    this.stageDroppedGear = [];
+    this.enterStage(realm.stageDef.id, true, true, false, false);
+    this.hud.showStageBanner('周 常 秘 境', realm.name, 2.6);
+  }
+
+  private syncExtraPeersFromMembers(members: MpRoomMember[], localId: string, isSolo: boolean): void {
+    for (const ep of this.extraPeers.values()) {
+      this.scene.remove(ep.rig.root);
+    }
+    this.extraPeers.clear();
+    if (isSolo || members.length <= 2) return;
+    const remotes = members.filter((m) => m.id !== localId);
+    // Primary `this.peer` covers remotes[0]; `extraPeers` covers players 3 and 4!
+    for (let i = 1; i < remotes.length; i++) {
+      const m = remotes[i];
+      const peerObj = createPeerHero(m.name, false, m.id, i + 1);
+      this.scene.add(peerObj.rig.root);
+      this.extraPeers.set(m.id, peerObj);
+    }
   }
 
   // =========================================================================
@@ -10114,6 +11203,8 @@ export class Game {
     this.audio.playTalisman(id);
     triggerHaptic('heavy');
     this.saveStore.incrementExtendedStat('talismanUses', 1);
+    this.telemetry.recordSkillUse(`talisman:${id}`);
+    this.notifyTutorial('talisman');
 
     if (id === 'blink') {
       // 缩地成寸：沿移动或朝向瞬移 7.5m + 残影 + 避墙 + 0.28s 无敌帧
@@ -10436,7 +11527,7 @@ export class Game {
 
   private updateOverheadProjections(): void {
     const items: Array<{
-      kind: 'title' | 'chat' | 'peerChat' | 'caravan';
+      kind: 'title' | 'chat' | 'peerChat' | 'caravan' | 'element';
       text: string;
       x: number;
       y: number;
@@ -10505,6 +11596,23 @@ export class Game {
           y: pt.y,
         });
       }
+    }
+
+    // Overhead Five-Element Aura & Debuff pills on afflicted enemies
+    for (const e of this.enemies) {
+      if (e.aiState === 'dead' || (!e.elementAura && !(e.sunderTimer && e.sunderTimer > 0))) continue;
+      const yOff = e.kind === 'boss' ? 4.4 : e.kind === 'elite' ? 2.75 : 2.18;
+      const pt = project(new THREE.Vector3(e.pos.x, yOff, e.pos.z));
+      if (!pt) continue;
+      const meta = e.elementAura ? ELEMENT_META[e.elementAura] : null;
+      const sunderTag = e.sunderTimer && e.sunderTimer > 0 ? ' 破甲' : '';
+      items.push({
+        kind: 'element',
+        text: `${meta ? `${meta.icon}${meta.name}` : ''}${sunderTag}`.trim(),
+        x: pt.x,
+        y: pt.y,
+        colorHex: meta?.colorHex ?? '#ffbe66',
+      });
     }
 
     this.hud.updateOverheadElements(items);

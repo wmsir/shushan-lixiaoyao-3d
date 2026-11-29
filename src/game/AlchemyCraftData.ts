@@ -12,7 +12,8 @@ export type MaterialId =
   | 'mat_xuantie'
   | 'mat_yinhun'
   | 'mat_yaodan'
-  | 'mat_longlin';
+  | 'mat_longlin'
+  | 'mat_yangzhi';
 
 export interface CraftMaterialDef {
   id: MaterialId;
@@ -154,6 +155,18 @@ export const CRAFT_MATERIALS: CraftMaterialDef[] = [
     gatherKind: 'boss',
     desc: '唯有斩杀九州野外大妖首领或寻宝妖童方可得之的至宝，用以铸就仙品神兵与大罗金丹。',
   },
+  {
+    id: 'mat_yangzhi',
+    name: '祥云羊脂',
+    shortName: '羊脂',
+    icon: '☁',
+    rarity: 'epic',
+    source: '周常秘境 / 仙缘令 / 商店兑换',
+    sourceTag: '强化保底',
+    accentHex: '#ffe8a8',
+    gatherKind: 'boss',
+    desc: '蜀山铸剑阁秘藏灵脂，强化 +6 至 +10 时启用可保底不掉级并额外提升幸运值。',
+  },
 ];
 
 export const CRAFT_MATERIAL_MAP: Record<string, CraftMaterialDef> = Object.fromEntries(
@@ -167,6 +180,7 @@ export const DEFAULT_STARTER_MATERIALS: Record<MaterialId, number> = {
   mat_yinhun: 0,
   mat_yaodan: 2,
   mat_longlin: 0,
+  mat_yangzhi: 2,
 };
 
 export const ALCHEMY_ELIXIRS: AlchemyElixirDef[] = [

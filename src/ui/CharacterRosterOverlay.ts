@@ -9,11 +9,21 @@ import {
   type CharacterProfileDef,
   type RosterLiveSnapshot,
 } from '../game/CharacterRosterData';
+import type { PlayableHeroId } from '../game/PlayableHeroData';
 
 export type { RosterLiveSnapshot, CharacterProfileDef, CharacterCategory };
 
+const PROFILE_TO_HERO_ID: Record<string, PlayableHeroId> = {
+  char_xiaoyao: 'xiaoyao',
+  npc_linger: 'linger',
+  npc_yueru: 'yueru',
+  npc_xuanying: 'xuanying',
+};
+
 export interface CharacterRosterCallbacks {
   onLocateOnMap?: (charId: string, x: number, z: number, label: string) => void;
+  onSelectPlayableHero?: (heroId: PlayableHeroId) => void;
+  getActiveHeroId?: () => PlayableHeroId;
   onClose?: () => void;
 }
 
@@ -154,6 +164,16 @@ export class CharacterRosterOverlay {
           this.selectedId = cid;
           this.renderAll();
           this.detailEl.scrollTop = 0;
+        }
+        return;
+      }
+
+      const switchBtn = target.closest<HTMLButtonElement>('#btn-roster-play-hero');
+      if (switchBtn) {
+        const hid = switchBtn.dataset.heroId as PlayableHeroId | undefined;
+        if (hid && this.callbacks.onSelectPlayableHero) {
+          this.callbacks.onSelectPlayableHero(hid);
+          this.renderAll();
         }
         return;
       }
@@ -734,7 +754,19 @@ export class CharacterRosterOverlay {
       ${intelHtml}
     `;
 
-    // Footer action button when character has map coordinates
+    // Footer action buttons: Playable Hero Switch + Map Locate
+    const playableHeroId = PROFILE_TO_HERO_ID[profile.id];
+    const activeHeroId = this.callbacks.getActiveHeroId?.() ?? 'xiaoyao';
+    const parts: string[] = [];
+    if (playableHeroId && this.callbacks.onSelectPlayableHero) {
+      const isCurrent = playableHeroId === activeHeroId;
+      parts.push(`
+        <button type="button" id="btn-roster-play-hero" class="roster-locate-btn" data-hero-id="${playableHeroId}" style="${isCurrent ? 'opacity:0.75;' : 'background:linear-gradient(135deg,#2d9e90,#1c6b6c);'}" ${isCurrent ? 'disabled' : ''}>
+          <span class="locate-icon" aria-hidden="true">⚔</span>
+          <span>${isCurrent ? `当前出战中 · ${escHtml(profile.name)}` : `切换为可操控出战英雄 · ${escHtml(profile.name)}`}</span>
+        </button>
+      `);
+    }
     if (profile.mapPos && this.callbacks.onLocateOnMap) {
       const coordText = `(${Math.round(profile.mapPos.x)}, ${Math.round(profile.mapPos.z)})`;
       const inWorld = Boolean(this.snapshot?.inWorld);
@@ -744,13 +776,16 @@ export class CharacterRosterOverlay {
           : inWorld
             ? `舆图定位 / 自动寻路 · ${profile.region} ${coordText}`
             : `前往九州舆图定位 · ${profile.region} ${coordText}`;
-      this.footerEl.classList.add('active');
-      this.footerEl.innerHTML = `
+      parts.push(`
         <button type="button" id="btn-roster-locate" class="roster-locate-btn">
           <span class="locate-icon" aria-hidden="true">◎</span>
           <span>${escHtml(btnLabel)}</span>
         </button>
-      `;
+      `);
+    }
+    if (parts.length > 0) {
+      this.footerEl.classList.add('active');
+      this.footerEl.innerHTML = parts.join('');
     } else {
       this.footerEl.classList.remove('active');
       this.footerEl.innerHTML = '';

@@ -1217,3 +1217,268 @@ export function evaluateCombatRank(score: number): CombatStyleRankInfo {
   }
   return cur;
 }
+
+// ==================== Weekly Rotating Set Realm (周常秘境) ====================
+
+export interface WeeklyRealmDef {
+  id: string;
+  weekSlot: number; // 0..4 rotating by ISO week number
+  chapterSet: 1 | 2 | 3 | 4 | 5;
+  setName: string;
+  name: string;
+  subtitle: string;
+  recommendedPower: number;
+  firstClearJade: number;
+  firstClearYangzhi: number;
+  repeatJade: number;
+  stageDef: StageDef;
+}
+
+export const WEEKLY_REALMS: WeeklyRealmDef[] = [
+  {
+    id: 'weekly_qingyun',
+    weekSlot: 0,
+    chapterSet: 1,
+    setName: '青云剑意套',
+    name: '周常秘境 · 青云问道台',
+    subtitle: '每周首通必掉【青云剑意套】玄/仙品部件 + 2 祥云羊脂',
+    recommendedPower: 680,
+    firstClearJade: 480,
+    firstClearYangzhi: 2,
+    repeatJade: 120,
+    stageDef: {
+      id: 401,
+      chapter: 1,
+      episodeNum: 401,
+      biome: 'bamboo_canyon',
+      stageLayout: 'arena',
+      stageMode: 'bossRush',
+      leylineAffix: 'flying_surge',
+      name: '周常秘境 · 青云问道台',
+      subtitle: '飞剑共鸣 · 首通必掉青云套装',
+      badge: '周常秘境',
+      isBossStage: true,
+      parTimeSec: 120,
+      recommendedRealm: '筑基大成',
+      hazard: 'none',
+      introLine: '本周灵脉汇聚青云古台！击败守台妖王即可百分百获取【青云剑意套】部件！',
+      victoryLine: '青云秘境首通达成！套装灵光冲天而起！',
+      waves: [
+        {
+          label: '青云守阵先锋',
+          enemies: [
+            { kind: 'bladesman', x: -4.6, z: -4.2, name: '青云剑傀', hpMult: 1.45, dmgMult: 1.2, affix: 'swift' },
+            { kind: 'caster', x: 4.6, z: -4.2, name: '青竹灵巫', hpMult: 1.4, dmgMult: 1.2, affix: 'storm' },
+          ],
+        },
+        {
+          label: '周常首领 · 青云镇岳妖王',
+          enemies: [
+            { kind: 'boss', x: 0, z: -5.6, name: '青云镇岳妖王', bossArchetype: 'titan', hpMult: 1.75, poiseMult: 1.35, dmgMult: 1.3, affix: 'ironclad' },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    id: 'weekly_canfeng',
+    weekSlot: 1,
+    chapterSet: 2,
+    setName: '剑冢残锋套',
+    name: '周常秘境 · 残锋剑冢',
+    subtitle: '每周首通必掉【剑冢残锋套】玄/仙品部件 + 2 祥云羊脂',
+    recommendedPower: 820,
+    firstClearJade: 520,
+    firstClearYangzhi: 2,
+    repeatJade: 140,
+    stageDef: {
+      id: 402,
+      chapter: 2,
+      episodeNum: 402,
+      biome: 'sword_graveyard',
+      stageLayout: 'pillars',
+      stageMode: 'bossRush',
+      leylineAffix: 'parry_nova',
+      name: '周常秘境 · 残锋剑冢',
+      subtitle: '弹反惊雷 · 首通必掉残锋套装',
+      badge: '周常秘境',
+      isBossStage: true,
+      parTimeSec: 125,
+      recommendedRealm: '金丹初成',
+      hazard: 'none',
+      introLine: '万柄断剑齐鸣！善用弹反引动天雷，击败残锋剑魔赢取本周套装部件！',
+      victoryLine: '残锋秘境通关！古剑共鸣赐下玄品神装！',
+      waves: [
+        {
+          label: '剑冢幽卫',
+          enemies: [
+            { kind: 'elite', x: -4.4, z: -4.6, name: '断锋剑将', hpMult: 1.55, dmgMult: 1.28, affix: 'swift' },
+            { kind: 'caster', x: 4.4, z: -4.6, name: '剑灵煞师', hpMult: 1.45, dmgMult: 1.24 },
+          ],
+        },
+        {
+          label: '周常首领 · 残锋魔剑尊',
+          enemies: [
+            { kind: 'boss', x: 0, z: -5.6, name: '残锋魔剑尊', bossArchetype: 'phantom', hpMult: 1.85, poiseMult: 1.4, dmgMult: 1.36, affix: 'storm' },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    id: 'weekly_suoyao',
+    weekSlot: 2,
+    chapterSet: 3,
+    setName: '锁妖玄武套',
+    name: '周常秘境 · 锁妖血阵',
+    subtitle: '每周首通必掉【锁妖玄武套】玄/仙品部件 + 2 祥云羊脂',
+    recommendedPower: 960,
+    firstClearJade: 560,
+    firstClearYangzhi: 2,
+    repeatJade: 150,
+    stageDef: {
+      id: 403,
+      chapter: 3,
+      episodeNum: 403,
+      biome: 'peach_shrine',
+      stageLayout: 'arena',
+      stageMode: 'bossRush',
+      leylineAffix: 'titan_armor',
+      name: '周常秘境 · 锁妖血阵',
+      subtitle: '玄铁镇域 · 首通必掉锁妖套装',
+      badge: '周常秘境',
+      isBossStage: true,
+      parTimeSec: 130,
+      recommendedRealm: '金丹大成',
+      hazard: 'none',
+      introLine: '锁妖塔底妖气翻腾！破势处决立斩镇狱妖王，赢取本周【锁妖玄武套】部件！',
+      victoryLine: '锁妖血阵覆灭！玄武镇狱套装现世！',
+      waves: [
+        {
+          label: '锁妖镇狱卫',
+          enemies: [
+            { kind: 'elite', x: 0, z: -4.8, name: '血甲狱卒', hpMult: 1.62, dmgMult: 1.32, affix: 'vampiric' },
+          ],
+        },
+        {
+          label: '周常首领 · 镇狱玄煞王',
+          enemies: [
+            { kind: 'boss', x: 0, z: -5.6, name: '镇狱玄煞王', bossArchetype: 'titan', hpMult: 1.95, poiseMult: 1.5, dmgMult: 1.4, affix: 'ironclad' },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    id: 'weekly_chiyan',
+    weekSlot: 3,
+    chapterSet: 4,
+    setName: '赤焰焚天套',
+    name: '周常秘境 · 熔火炼心殿',
+    subtitle: '每周首通必掉【赤焰焚天套】玄/仙品部件 + 2 祥云羊脂',
+    recommendedPower: 1120,
+    firstClearJade: 600,
+    firstClearYangzhi: 2,
+    repeatJade: 160,
+    stageDef: {
+      id: 404,
+      chapter: 4,
+      episodeNum: 404,
+      biome: 'lava_abyss',
+      stageLayout: 'islands',
+      stageMode: 'bossRush',
+      leylineAffix: 'rapid_cooldown',
+      name: '周常秘境 · 熔火炼心殿',
+      subtitle: '瞬息剑域 · 首通必掉赤焰套装',
+      badge: '周常秘境',
+      isBossStage: true,
+      parTimeSec: 135,
+      recommendedRealm: '元婴初境',
+      hazard: 'ember',
+      hazardLabel: '地火喷发',
+      hazardIntervalSec: 5.5,
+      hazardDamage: 24,
+      introLine: '熔火炼心殿烈焰冲天！以水雷剑诀破炎魔之势，赢取本周【赤焰焚天套】部件！',
+      victoryLine: '熔火炎魔陨落！赤焰焚天套破炉而出！',
+      waves: [
+        {
+          label: '炎魔护法',
+          enemies: [
+            { kind: 'elite', x: -4.2, z: -4.5, name: '赤炎战傀', hpMult: 1.7, dmgMult: 1.38, affix: 'storm' },
+            { kind: 'caster', x: 4.2, z: -4.5, name: '火灵术士', hpMult: 1.55, dmgMult: 1.34 },
+          ],
+        },
+        {
+          label: '周常首领 · 焚天火神使',
+          enemies: [
+            { kind: 'boss', x: 0, z: -5.6, name: '焚天火神使', bossArchetype: 'inferno', hpMult: 2.05, poiseMult: 1.52, dmgMult: 1.44, affix: 'vampiric' },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    id: 'weekly_taixu',
+    weekSlot: 4,
+    chapterSet: 5,
+    setName: '太虚剑仙套',
+    name: '周常秘境 · 太虚星海台',
+    subtitle: '每周首通必掉【太虚剑仙套】仙品/玄品部件 + 2 祥云羊脂',
+    recommendedPower: 1280,
+    firstClearJade: 660,
+    firstClearYangzhi: 2,
+    repeatJade: 180,
+    stageDef: {
+      id: 405,
+      chapter: 5,
+      episodeNum: 405,
+      biome: 'astral_void',
+      stageLayout: 'arena',
+      stageMode: 'bossRush',
+      leylineAffix: 'glass_cannon',
+      name: '周常秘境 · 太虚星海台',
+      subtitle: '绝命问剑 · 首通必掉太虚套装',
+      badge: '周常秘境',
+      isBossStage: true,
+      parTimeSec: 140,
+      recommendedRealm: '化神剑仙',
+      hazard: 'abyss',
+      hazardLabel: '星海落雷',
+      hazardIntervalSec: 4.8,
+      hazardDamage: 28,
+      introLine: '太虚星海本周降临！一剑问天斩落星穹守门使，必获【太虚剑仙套】部件！',
+      victoryLine: '太虚星海试炼圆满！星辰剑意灌注仙装！',
+      waves: [
+        {
+          label: '星海守卫',
+          enemies: [
+            { kind: 'elite', x: -4.5, z: -4.6, name: '星陨剑使', hpMult: 1.75, dmgMult: 1.42, affix: 'swift' },
+          ],
+        },
+        {
+          label: '周常首领 · 太虚星君化身',
+          enemies: [
+            { kind: 'boss', x: 0, z: -5.6, name: '太虚星君化身', bossArchetype: 'astral', hpMult: 2.15, poiseMult: 1.6, dmgMult: 1.48, affix: 'storm' },
+          ],
+        },
+      ],
+    },
+  },
+];
+
+/** Returns ISO year-week key like "2026-W48". */
+export function getIsoWeekKey(now = new Date()): string {
+  const d = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+}
+
+export function getActiveWeeklyRealm(now = new Date()): WeeklyRealmDef {
+  const key = getIsoWeekKey(now);
+  const m = key.match(/W(\d+)$/);
+  const wk = m ? Number(m[1]) : 1;
+  return WEEKLY_REALMS[wk % WEEKLY_REALMS.length] ?? WEEKLY_REALMS[0];
+}

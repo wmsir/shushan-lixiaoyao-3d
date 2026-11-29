@@ -14,22 +14,22 @@
       <!-- Floating World Damage & Parry Callouts -->
       <div id="callout-layer" aria-hidden="true"></div>
 
-      <!-- v1.70 Overhead 3D Projected Titles, Quick Chat Bubbles & Escort Caravan Tags -->
+      <!-- v1.71 Overhead 3D Projected Titles, Quick Chat Bubbles & Escort Caravan Tags -->
       <div id="overhead-bubbles-layer" class="overhead-bubbles-layer" aria-hidden="true"></div>
 
-      <!-- v1.70 Kill-Streak Calligraphy Banner (双杀 / 三连斩 / 四方诛邪 / 一剑破军) -->
+      <!-- v1.71 Kill-Streak Calligraphy Banner (双杀 / 三连斩 / 四方诛邪 / 一剑破军) -->
       <div id="kill-streak-banner" class="kill-streak-banner" role="status" aria-live="polite">
         <div id="kill-streak-title" class="kill-streak-title">双 杀</div>
         <div id="kill-streak-sub" class="kill-streak-sub">双剑合璧 · 斩妖除魔</div>
       </div>
 
-      <!-- v1.70 Legendary Loot Full-Room Announcement Ticker -->
+      <!-- v1.71 Legendary Loot Full-Room Announcement Ticker -->
       <div id="legendary-loot-banner" class="legendary-loot-banner" role="status" aria-live="polite">
         <span class="leg-banner-icon" aria-hidden="true">✦</span>
         <span id="legendary-loot-text" class="leg-banner-text"></span>
       </div>
 
-      <!-- v1.70 Achievement Unlock Toast Banner -->
+      <!-- v1.71 Achievement Unlock Toast Banner -->
       <div id="achievement-toast-banner" class="achievement-toast-banner" role="status" aria-live="polite">
         <span class="ach-toast-seal" aria-hidden="true">功</span>
         <div class="ach-toast-col">
@@ -68,7 +68,7 @@
             <div class="title-top-bar">
               <div class="title-kicker">
                 <span class="title-kicker-en">SHUSHAN DEMON-LOCK COURT · 25 STAGES</span>
-                <span id="app-version-badge" class="version-pill">v1.70</span>
+                <span id="app-version-badge" class="version-pill">v1.71</span>
               </div>
               <div class="title-top-utils" aria-label="快捷入口">
                 <button id="btn-open-retention" class="title-util-pill retention-pill" type="button" title="七日签到 · 每日委托 · 成就与随身法宝">
@@ -99,6 +99,7 @@
                 <span id="title-selected-stage" class="selected-stage-label">当前目标：第 1 关 · 剑启山门</span>
                 <span id="title-selected-meta" class="selected-stage-meta">第一章 蜀山山门</span>
               </div>
+              <div id="title-hero-picker" class="hero-picker-strip" aria-label="选择出战侠客"></div>
             </div>
           </header>
 
@@ -331,6 +332,7 @@
           </div>
           <div id="shop-tabs" class="shop-tabs" role="tablist" aria-label="藏宝阁分类"></div>
           <div id="shop-set-bonus-bar" class="shop-set-bonus-bar"></div>
+          <div id="shop-forge-protect-bar" class="shop-forge-protect-bar"></div>
           <div id="shop-bag-bar" class="shop-bag-bar"></div>
           <div id="shop-item-grid" class="shop-grid"></div>
           <div class="shop-footer">
@@ -401,6 +403,7 @@
           </div>
           <div id="dlg-lines" class="dlg-lines"></div>
           <div id="dlg-choices" class="dlg-choices"></div>
+          <div id="dlg-hero-picker" class="dlg-hero-picker" aria-label="战前出战侠客切换"></div>
           <div id="dlg-talisman-picker" class="dlg-talisman-picker" aria-label="开局随身法宝选择"></div>
           <div class="dlg-footer">
             <span id="dlg-tip" class="dlg-tip">阅毕战前秘报，点击确认即刻入阵对决</span>
@@ -419,6 +422,7 @@
               <div class="hero-name-col">
                 <div class="hero-name-row">
                   <strong id="hero-title-name">李逍遥</strong>
+                  <span id="inrun-level-pill" class="inrun-level-pill" title="局内等级：击杀妖魔升级并强化技能">Lv.1</span>
                   <span id="hud-blessing-pill" class="hud-blessing-pill"></span>
                 </div>
                 <span class="hero-sub"><span id="hud-realm-name">炼气初境</span><span class="hero-sub-sep"> · 剑意 </span><b id="ult-pct">35%</b></span>
@@ -478,6 +482,19 @@
             <div class="boss-poise-track" title="破势条">
               <div id="boss-poise-fill" class="boss-poise-fill"></div>
             </div>
+          </div>
+          <div id="boss-mechanic-banner" class="boss-mechanic-banner" aria-live="polite">
+            <div class="bm-head">
+              <span id="boss-mechanic-title" class="bm-title">破盾弱点</span>
+              <span id="boss-mechanic-timer" class="bm-timer">10s</span>
+            </div>
+            <div class="bm-track"><div id="boss-mechanic-fill" class="bm-fill"></div></div>
+            <div id="boss-mechanic-hint" class="bm-hint"></div>
+          </div>
+          <div id="tutorial-guide-pill" class="tutorial-guide-pill" role="status" aria-live="polite">
+            <span id="tut-guide-title" class="tut-title">新手指引</span>
+            <span id="tut-guide-text" class="tut-text"></span>
+            <button id="btn-tut-dismiss" class="tut-close" type="button" aria-label="隐藏指引">✕</button>
           </div>
           <div id="stage-mod-bar" class="stage-mod-bar"></div>
           <div id="monolith-bar" class="monolith-bar">
@@ -749,7 +766,7 @@
         <div class="modal-card pause-modal-card">
           <div class="modal-head-row">
             <h2 class="modal-title">暂歇剑势</h2>
-            <span id="pause-version-badge" class="version-pill">v1.70</span>
+            <span id="pause-version-badge" class="version-pill">v1.71</span>
           </div>
           <div id="pause-combo-codex" class="combo-codex"></div>
           <p id="pause-desc" class="modal-desc">暂歇剑势，随时继续试剑。</p>
@@ -893,6 +910,34 @@
             <button id="btn-next-stage" class="xianxia-btn primary" type="button">下一关</button>
             <button id="btn-result-shop" class="xianxia-btn shop-btn" type="button">藏宝阁</button>
             <button id="btn-retry" class="xianxia-btn" type="button">重战本关</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- v1.71 In-Run Level-Up Skill Evolution Overlay (Q/E/R 3-Choice) -->
+      <section id="inrun-levelup-modal" class="overlay">
+        <div class="modal-card inrun-lv-card">
+          <div class="inrun-lv-head">
+            <span id="inrun-lv-badge" class="inrun-lv-badge">局内突破 · Lv.2</span>
+            <h3 class="inrun-lv-title">择一招式精进</h3>
+            <p class="inrun-lv-sub">仅本局生效 · 强化你的招牌技能与五行附魔</p>
+          </div>
+          <div id="inrun-lv-grid" class="inrun-lv-grid"></div>
+        </div>
+      </section>
+
+      <!-- v1.71 Offline Idle Rewards Settlement Modal -->
+      <section id="offline-reward-modal" class="overlay">
+        <div class="modal-card offline-card">
+          <div class="offline-head">
+            <span class="offline-tag">云来剑庐 · 离线吐纳</span>
+            <h3 class="offline-title">挂机收益结算</h3>
+            <p id="offline-duration-text" class="offline-sub">离山历练期间，剑庐自动积聚灵气与药材（上限 8 小时）</p>
+          </div>
+          <div id="offline-reward-list" class="offline-reward-list"></div>
+          <div class="modal-actions">
+            <button id="btn-claim-offline" class="xianxia-btn primary" type="button">一键收取灵韵</button>
+            <button id="btn-close-offline" class="xianxia-btn" type="button">稍后领取</button>
           </div>
         </div>
       </section>

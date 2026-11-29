@@ -644,3 +644,134 @@
     grid-column: span 1;
   }
 }
+
+/* ==================== v1.71 P1 Retention Hub Tabs ==================== */
+.ret-tabs {
+  flex-wrap: wrap;
+}
+
+.p1-hero-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(64, 114, 224, 0.24), rgba(18, 30, 48, 0.92));
+  border: 1px solid rgba(124, 198, 255, 0.38);
+  margin-bottom: 12px;
+}
+
+.p1-bp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+}
+
+.p1-bp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(18, 28, 42, 0.88);
+  border: 1px solid rgba(148, 178, 210, 0.22);
+}
+
+.p1-bp-card.highlight {
+  border-color: rgba(255, 212, 102, 0.62);
+  background: linear-gradient(145deg, rgba(235, 176, 62, 0.16), rgba(18, 28, 42, 0.92));
+}
+
+.p1-bp-card.claimed {
+  opacity: 0.6;
+}
+
+.p1-pet-grid,
+.p1-codex-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.p1-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 13px;
+  border-radius: 11px;
+  background: rgba(18, 30, 46, 0.88);
+  border: 1px solid rgba(154, 192, 222, 0.24);
+}
+
+.p1-card.active {
+  border-color: #62e8d8;
+  box-shadow: 0 0 14px rgba(84, 224, 210, 0.28);
+}
+
+.p1-feed-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.p1-section-box {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(16, 26, 40, 0.86);
+  border: 1px solid rgba(148, 184, 216, 0.24);
+  margin-bottom: 12px;
+}
+
+.p1-section-title {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 800;
+  color: #ffe399;
+}
+
+.p1-cloud-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.p1-input {
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 188, 220, 0.34);
+  background: rgba(10, 18, 30, 0.92);
+  color: #e8f4ff;
+  font-size: 13px;
+  min-width: 190px;
+}
+
+.p1-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.p1-kpi {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(12, 22, 34, 0.86);
+  border: 1px solid rgba(140, 178, 210, 0.2);
+}
+
+.p1-kpi-label {
+  font-size: 11px;
+  color: #9cb4ca;
+}
+
+.p1-kpi-val {
+  font-size: 16px;
+  font-weight: 800;
+  color: #7df2e2;
+  margin-top: 2px;
+}

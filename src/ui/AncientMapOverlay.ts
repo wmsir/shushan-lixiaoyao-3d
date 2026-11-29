@@ -5,6 +5,7 @@ import {
   WORLD_BOSS_SPAWNS,
   WORLD_BOUND,
   WORLD_CHESTS,
+  WORLD_ELEMENTAL_PUZZLES,
   WORLD_HERB_NODES,
   WORLD_MOB_CAMPS,
   WORLD_REGIONS,
@@ -12,6 +13,7 @@ import {
   WORLD_SPIRIT_ORBS,
   WORLD_WAYPOINTS,
   getOrbOfferingBonuses,
+  getWorldBossClockState,
   getWorldRegionAt,
   type RegionExplorationProgress,
   type WorldHerbNodeDef,
@@ -67,6 +69,7 @@ export interface AncientMapSnapshot {
   claimedRegionMilestones?: Set<string>;
   orbOfferLevel?: number;
   availableOrbsToOffer?: number;
+  solvedPuzzles?: ReadonlySet<string>;
   dailyCommissions?: Array<{
     id: string;
     title: string;
@@ -594,6 +597,22 @@ export class AncientMapOverlay {
     });
     shrineSec.querySelector('.amap-shrine-box')?.appendChild(offerBtn);
     this.explorePanelEl.appendChild(shrineSec);
+
+    // 1.5 天降妖王定时刷新钟 & 五行元素机关进度
+    const bossClock = getWorldBossClockState();
+    const solvedPuzzlesCount = snap.solvedPuzzles?.size ?? 0;
+    const clockSec = document.createElement('div');
+    clockSec.className = 'amap-exp-section';
+    clockSec.innerHTML = `
+      <div class="amap-exp-head">
+        <h3 class="amap-exp-title">九州天降妖王轮换 &amp; 五行机关解谜 (${solvedPuzzlesCount}/${WORLD_ELEMENTAL_PUZZLES.length})</h3>
+        <span style="font-size:11px;color:#8e2a1e;font-weight:700;">${this.escapeHtml(bossClock.cycleLabel)}</span>
+      </div>
+      <div style="font-size:11.5px;color:#5a3e22;line-height:1.5;">
+        当前整点天降妖王 <strong>${this.escapeHtml(bossClock.featuredBossName)}</strong> 享有伤害归属额外仙品掉落；大世界各域共藏有 ${WORLD_ELEMENTAL_PUZZLES.length} 处五行灵碑机关，以对应元素招式攻击或靠近交互即可解谜开箱！
+      </div>
+    `;
+    this.explorePanelEl.appendChild(clockSec);
 
     // 2. 六大仙域探索度 (40% / 70% / 100%)
     const regSec = document.createElement('div');

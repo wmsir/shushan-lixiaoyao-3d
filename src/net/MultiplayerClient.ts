@@ -1,17 +1,30 @@
 /**
- * Real-time WebSocket Multiplayer Client for 《仙剑 · 锁妖剑台》
+ * Real-time WebSocket Multiplayer Client for 《仙剑 · 锁妖剑台》 (v1.71)
  * Supports:
- * - Co-op (双人组队刷怪): Host runs authoritative enemies, Guest syncs attacks/skills/hits
- * - Solo (双人联网单挑 1v1): Real-time PvP sword duel on 锁妖剑台
+ * - 4-Player Co-op (至多 4 人组队刷怪): Host runs authoritative enemies, up to 3 guests sync in real time
+ * - Solo 1v1 Ladder Duel (双人联网天梯单挑)
+ * - 30-second Auto-Reconnect (断线 30 秒自动重连恢复对局) + Velocity Dead-Reckoning Packet Fields
  */
 
 export type MpMode = 'offline' | 'coop' | 'solo';
 export type MpRole = 'host' | 'guest';
 
+export interface MpRoomMember {
+  id: string;
+  name: string;
+  role: MpRole;
+  heroId?: string;
+}
+
 export interface PeerTransformPacket {
   t: 'state';
+  fromId?: string;
+  senderName?: string;
+  heroId?: string;
   x: number;
   z: number;
+  vx?: number;
+  vz?: number;
   yaw: number;
   hp: number;
   maxHp: number;
@@ -49,6 +62,8 @@ export interface MpCallbacks {
     role: MpRole;
     hostName: string;
     guestName: string;
+    members?: MpRoomMember[];
+    memberId?: string;
   }) => void;
   onPeerState: (pkt: PeerTransformPacket) => void;
   onPeerAction: (pkt: Record<string, unknown>) => void;
@@ -58,8 +73,9 @@ export interface MpCallbacks {
   onStageSync: (stageNum: number, bossIntro: boolean) => void;
   onPeerRevive: () => void;
   onRematch: () => void;
-  onPeerChat?: (pkt: { id: string; emoji: string; text: string; senderName: string }) => void;
-  onPeerLeft: (reason: string) => void;
+  onPeerChat?: (pkt: { id: string; emoji: string; text: string; senderName: string; fromId?: string }) => void;
+  onPeerReconnecting?: (info: { id: string; name: string; timeoutSec: number }) => void;
+  onPeerLeft: (reason: string, peerId?: string, members?: MpRoomMember[]) => void;
   onError: (msg: string) => void;
 }
 
@@ -72,9 +88,7 @@ export function resolveDefaultWsUrl(): string {
   if (host === 'fwpt.cn' || host === 'www.fwpt.cn') {
     return 'wss://fwpt.cn/lixiaoyao/ws';
   }
-  // Inside Capacitor Android WebView or file:// offline single HTML -> connect to live fwpt.cn server
   if (window.location.protocol === 'file:' || window.location.protocol === 'capacitor:' || host === 'localhost') {
-    // Allow local dev override if localhost runs local mp_server, otherwise default to fwpt.cn production WS
     if (params.has('localws')) return 'ws://127.0.0.1:18099';
     return 'wss://fwpt.cn/lixiaoyao/ws';
   }
@@ -84,12 +98,18 @@ export function resolveDefaultWsUrl(): string {
 export class MultiplayerClient {
   private ws: WebSocket | null = null;
   private pingTimer = 0;
+  private reconnectTimer = 0;
+  private reconnectDeadline = 0;
+  private intentionalClose = false;
   private rttMs = 0;
   private url: string;
+  private lastJoinName = '李逍遥';
 
   mode: MpMode = 'offline';
   role: MpRole = 'host';
   roomCode = '';
+  memberId = '';
+  members: MpRoomMember[] = [];
   peerConnected = false;
 
   constructor(private readonly cb: MpCallbacks) {
@@ -98,6 +118,11 @@ export class MultiplayerClient {
 
   getPingMs(): number {
     return this.rttMs;
+  }
+
+  getPartySize(): number {
+    if (this.mode === 'offline') return 1;
+    return Math.max(this.peerConnected ? 2 : 1, this.members.length);
   }
 
   isOnline(): boolean {
@@ -109,6 +134,7 @@ export class MultiplayerClient {
       return Promise.resolve();
     }
     this.closeSocketOnly();
+    this.intentionalClose = false;
 
     return new Promise((resolve, reject) => {
       this.cb.onStatus('正在连接蜀山联机阁...', false);
@@ -132,6 +158,7 @@ export class MultiplayerClient {
 
       ws.onopen = () => {
         window.clearTimeout(timer);
+        this.clearReconnectTimer();
         if (!settled) {
           settled = true;
           this.cb.onStatus('已连通联机阁', true);
@@ -153,7 +180,9 @@ export class MultiplayerClient {
       ws.onclose = () => {
         window.clearTimeout(timer);
         this.stopHeartbeat();
-        if (this.mode !== 'offline') {
+        if (!this.intentionalClose && this.mode !== 'offline' && this.roomCode) {
+          this.beginAutoReconnect();
+        } else if (this.mode !== 'offline') {
           this.peerConnected = false;
           this.cb.onStatus('联机连接已断开', false);
         }
@@ -168,6 +197,47 @@ export class MultiplayerClient {
         }
       };
     });
+  }
+
+  /** Automatically attempts to rejoin the active room within a 30-second grace window on drop. */
+  private beginAutoReconnect(): void {
+    const now = Date.now();
+    if (!this.reconnectDeadline || now > this.reconnectDeadline) {
+      this.reconnectDeadline = now + 30_000;
+    }
+    this.clearReconnectTimer();
+    const attempt = () => {
+      if (this.intentionalClose || this.mode === 'offline' || !this.roomCode) return;
+      const remain = Math.max(0, Math.ceil((this.reconnectDeadline - Date.now()) / 1000));
+      if (remain <= 0) {
+        this.peerConnected = false;
+        this.cb.onStatus('断线重连超时（30秒），请重新进入房间', false);
+        this.cb.onPeerLeft('网络连接中断超过 30 秒');
+        return;
+      }
+      this.cb.onStatus(`网络波动，自动重连房间 ${this.roomCode}（剩余 ${remain}s）...`, false);
+      this.ensureConnected()
+        .then(() => {
+          this.sendRaw({
+            t: 'reconnect_room',
+            code: this.roomCode,
+            memberId: this.memberId,
+            name: this.lastJoinName,
+          });
+          this.reconnectDeadline = 0;
+        })
+        .catch(() => {
+          this.reconnectTimer = window.setTimeout(attempt, 2800);
+        });
+    };
+    this.reconnectTimer = window.setTimeout(attempt, 1800);
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = 0;
+    }
   }
 
   private startHeartbeat(): void {
@@ -188,6 +258,10 @@ export class MultiplayerClient {
 
   private handleMessage(msg: Record<string, unknown>): void {
     const t = String(msg.t || '');
+    if (t === 'welcome') {
+      if (typeof msg.id === 'string' && !this.memberId) this.memberId = msg.id;
+      return;
+    }
     if (t === 'pong') {
       const ts = Number(msg.ts || 0);
       if (ts > 0) this.rttMs = Math.max(1, Math.round(performance.now() - ts));
@@ -197,6 +271,8 @@ export class MultiplayerClient {
       this.roomCode = String(msg.code || '');
       this.mode = msg.mode === 'solo' ? 'solo' : 'coop';
       this.role = 'host';
+      if (typeof msg.memberId === 'string') this.memberId = msg.memberId;
+      this.members = Array.isArray(msg.members) ? (msg.members as MpRoomMember[]) : [];
       this.peerConnected = false;
       this.cb.onRoomCreated(this.roomCode, this.mode, Number(msg.stage || 1), Boolean(msg.quickMatch));
       return;
@@ -205,6 +281,8 @@ export class MultiplayerClient {
       this.roomCode = String(msg.code || '');
       this.mode = msg.mode === 'solo' ? 'solo' : 'coop';
       this.role = msg.role === 'guest' ? 'guest' : 'host';
+      if (typeof msg.memberId === 'string') this.memberId = msg.memberId;
+      this.members = Array.isArray(msg.members) ? (msg.members as MpRoomMember[]) : [];
       this.peerConnected = true;
       this.cb.onRoomReady({
         code: this.roomCode,
@@ -213,7 +291,24 @@ export class MultiplayerClient {
         role: this.role,
         hostName: String(msg.hostName || '李逍遥'),
         guestName: String(msg.guestName || '玄影剑侠'),
+        members: this.members,
+        memberId: this.memberId,
       });
+      return;
+    }
+    if (t === 'peer_reconnecting') {
+      if (Array.isArray(msg.members)) this.members = msg.members as MpRoomMember[];
+      this.cb.onPeerReconnecting?.({
+        id: String(msg.id || ''),
+        name: String(msg.name || '队友'),
+        timeoutSec: Number(msg.timeoutSec || 30),
+      });
+      return;
+    }
+    if (t === 'peer_reconnected') {
+      if (Array.isArray(msg.members)) this.members = msg.members as MpRoomMember[];
+      this.peerConnected = true;
+      this.cb.onStatus(`${String(msg.name || '队友')} 已重连归队！`, true);
       return;
     }
     if (t === 'state') {
@@ -267,12 +362,25 @@ export class MultiplayerClient {
         emoji: String(msg.emoji || '💬'),
         text: String(msg.text || '').slice(0, 32),
         senderName: String(msg.senderName || '同门'),
+        fromId: typeof msg.fromId === 'string' ? msg.fromId : undefined,
       });
       return;
     }
     if (t === 'peer_left') {
-      this.peerConnected = false;
-      this.cb.onPeerLeft(String(msg.reason || '对方已离开'));
+      if (Array.isArray(msg.members)) {
+        this.members = msg.members as MpRoomMember[];
+        this.peerConnected = this.members.length >= 2;
+      } else {
+        this.peerConnected = false;
+      }
+      if (typeof msg.newHostId === 'string' && msg.newHostId === this.memberId) {
+        this.role = 'host';
+      }
+      this.cb.onPeerLeft(
+        String(msg.reason || '对方已离开'),
+        typeof msg.id === 'string' ? msg.id : undefined,
+        this.members,
+      );
       return;
     }
     if (t === 'error') {
@@ -280,27 +388,34 @@ export class MultiplayerClient {
     }
   }
 
-  async createRoom(mode: 'coop' | 'solo', stage: number, name = '李逍遥'): Promise<void> {
+  async createRoom(mode: 'coop' | 'solo', stage: number, name = '李逍遥', heroId = 'xiaoyao'): Promise<void> {
+    this.lastJoinName = name;
     await this.ensureConnected();
-    this.sendRaw({ t: 'create_room', mode, stage, name });
+    this.sendRaw({ t: 'create_room', mode, stage, name, heroId, maxMembers: mode === 'coop' ? 4 : 2 });
   }
 
-  async joinRoom(code: string, name = '玄影剑侠'): Promise<void> {
+  async joinRoom(code: string, name = '玄影剑侠', heroId = 'xiaoyao'): Promise<void> {
+    this.lastJoinName = name;
     await this.ensureConnected();
-    this.sendRaw({ t: 'join_room', code: code.trim(), name });
+    this.sendRaw({ t: 'join_room', code: code.trim(), name, heroId });
   }
 
-  async quickMatch(mode: 'coop' | 'solo', stage: number, name = '蜀山侠客'): Promise<void> {
+  async quickMatch(mode: 'coop' | 'solo', stage: number, name = '蜀山侠客', heroId = 'xiaoyao'): Promise<void> {
+    this.lastJoinName = name;
     await this.ensureConnected();
-    this.sendRaw({ t: 'quick_match', mode, stage, name });
+    this.sendRaw({ t: 'quick_match', mode, stage, name, heroId });
   }
 
   leave(): void {
+    this.intentionalClose = true;
+    this.clearReconnectTimer();
+    this.reconnectDeadline = 0;
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.sendRaw({ t: 'leave_room' });
     }
     this.mode = 'offline';
     this.roomCode = '';
+    this.members = [];
     this.peerConnected = false;
   }
 
@@ -355,15 +470,18 @@ export class MultiplayerClient {
     this.sendRaw({ t: 'chat', id, emoji, text, senderName });
   }
 
-  sendLootAnnounce(playerName: string, bossName: string, itemName: string, rarity: string): void {
+  sendLootAnnounce(itemName: string, rarity: string, senderName: string, bossName?: string): void {
     if (!this.peerConnected) return;
-    this.sendAction('loot_announce', { playerName, bossName, itemName, rarity });
+    this.sendRaw({ t: 'action', kind: 'loot_announce', itemName, rarity, senderName, bossName: bossName ?? '' });
   }
 
   private closeSocketOnly(): void {
     this.stopHeartbeat();
     if (this.ws) {
       try {
+        this.ws.onclose = null;
+        this.ws.onerror = null;
+        this.ws.onmessage = null;
         this.ws.close();
       } catch {
         // ignore

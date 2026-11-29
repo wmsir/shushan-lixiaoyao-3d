@@ -109,12 +109,15 @@ export class RenderPipeline {
   private emaDt = 1 / 60;
   private adaptCooldown = 0;
   private bloomEnabled = true;
+  private currentQuality: QualityPreset = 'balanced';
+  private bloomScale = 0.75;
   private lastAppliedDpr = 0;
   private lastClientWidth = 0;
   private lastClientHeight = 0;
   private disposed = false;
   private lastSceneCalls = 0;
   private lastSceneTriangles = 0;
+  private benchmarkResult: { quality: QualityPreset; score: number; reason: string } | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -239,14 +242,27 @@ export class RenderPipeline {
     this.resize(true);
   }
 
-  /** Applies live quality tier, atmosphere color grading & HDR bloom strength without recreating the pipeline. */
+  /** Applies live quality tier, shadow map toggle, bloom resolution scale & atmosphere color grading. */
   applyVisualSettings(opts: {
     quality: QualityPreset;
     atmosphereTheme: AtmosphereThemeId;
     bloomMode: BloomMode;
   }): void {
+    this.currentQuality = opts.quality;
     const maxDpr = QUALITY_MAX_DPR[opts.quality] ?? QUALITY_MAX_DPR.balanced;
-    this.bloomPass.strength = BLOOM_STRENGTH_MAP[opts.bloomMode] ?? BLOOM_STRENGTH_MAP.soft;
+    // 「流畅」档关闭实时阴影并降低泛光采样分辨率至 0.5x，显著减轻手机端 GPU 填充与阴影绘制开销
+    const shadowsEnabled = opts.quality !== 'smooth';
+    if (this.renderer.shadowMap.enabled !== shadowsEnabled) {
+      this.renderer.shadowMap.enabled = shadowsEnabled;
+      this.renderer.shadowMap.autoUpdate = shadowsEnabled;
+      if (shadowsEnabled) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    }
+    this.bloomScale = opts.quality === 'smooth' ? 0.5 : opts.quality === 'balanced' ? 0.75 : 1.0;
+
+    const baseStrength = BLOOM_STRENGTH_MAP[opts.bloomMode] ?? BLOOM_STRENGTH_MAP.soft;
+    this.bloomPass.strength = opts.quality === 'smooth' ? Math.min(baseStrength, 0.16) : baseStrength;
     this.bloomPass.enabled = this.bloomEnabled;
 
     const preset = ATMOSPHERE_PRESETS[opts.atmosphereTheme] ?? ATMOSPHERE_PRESETS.moonlit;
@@ -260,6 +276,82 @@ export class RenderPipeline {
     if (uniforms['uVignette']) uniforms['uVignette'].value = preset.vignette;
 
     this.setMaxDpr(maxDpr);
+  }
+
+  /**
+   * First-launch lightweight GPU/CPU benchmark to auto-recommend 'ultra' | 'balanced' | 'smooth'.
+   * Never blocks rendering (< 8ms total) and falls back cleanly on headless / mobile WebViews.
+   */
+  detectRecommendedQuality(): { quality: QualityPreset; score: number; reason: string } {
+    if (this.benchmarkResult) return this.benchmarkResult;
+    const gl = this.renderer.getContext();
+    let gpuName = '';
+    try {
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      gpuName = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+    } catch {
+      gpuName = '';
+    }
+    const lowerGpu = gpuName.toLowerCase();
+    const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
+    const memGb =
+      typeof navigator !== 'undefined' && 'deviceMemory' in navigator
+        ? Number((navigator as unknown as { deviceMemory?: number }).deviceMemory || 4)
+        : 4;
+    const isMobile = this.isMobileOrCoarseViewport(
+      window.innerWidth || 1280,
+      window.innerHeight || 720,
+    );
+
+    // Quick ~3ms CPU/JS math throughput micro-bench
+    const t0 = performance.now();
+    let acc = 0;
+    for (let i = 0; i < 65000; i++) {
+      acc += Math.sin(i * 0.0017) * Math.cos(i * 0.0013);
+    }
+    const elapsedMs = Math.max(0.2, performance.now() - t0 + (acc === 999999 ? 0.001 : 0));
+
+    let score = 60;
+    if (cores >= 8) score += 16;
+    else if (cores <= 4) score -= 12;
+    if (memGb >= 8) score += 12;
+    else if (memGb <= 3) score -= 18;
+    if (elapsedMs < 3.5) score += 14;
+    else if (elapsedMs > 9.5) score -= 18;
+    if (isMobile) score -= 14;
+
+    if (/(swiftshader|llvmpipe|mali-4|mali-t|adreno \(tm\) [345]\d\d|powervr|intel hd 4)/i.test(lowerGpu)) {
+      score -= 32;
+    } else if (/(rtx|rx [6789]|radeon pro|apple m[1-5]|adreno \(tm\) [78]\d\d|immortalis)/i.test(lowerGpu)) {
+      score += 22;
+    }
+
+    score = Math.max(10, Math.min(100, Math.round(score)));
+    const quality: QualityPreset = score >= 78 ? 'ultra' : score >= 46 ? 'balanced' : 'smooth';
+    const reason =
+      quality === 'ultra'
+        ? `高性能设备（评分 ${score} · ${cores}核）`
+        : quality === 'balanced'
+          ? `均衡画质推荐（评分 ${score} · ${cores}核）`
+          : `移动/轻量设备流畅护航（评分 ${score} · 关阴影降泛光）`;
+    this.benchmarkResult = { quality, score, reason };
+    return this.benchmarkResult;
+  }
+
+  getQualityDiagnostics(): {
+    quality: QualityPreset;
+    shadowsEnabled: boolean;
+    bloomScale: number;
+    dpr: number;
+    benchmark: { quality: QualityPreset; score: number; reason: string } | null;
+  } {
+    return {
+      quality: this.currentQuality,
+      shadowsEnabled: this.renderer.shadowMap.enabled,
+      bloomScale: this.bloomScale,
+      dpr: Number(this.lastAppliedDpr.toFixed(2)),
+      benchmark: this.benchmarkResult,
+    };
   }
 
   private isMobileOrCoarseViewport(width: number, height: number): boolean {
@@ -315,6 +407,10 @@ export class RenderPipeline {
       this.renderer.setSize(width, height, false);
       this.composer.setSize(width, height);
       this.composer.setPixelRatio(dpr);
+      // Scale bloom internal render target resolution per quality tier (smooth=0.5x, balanced=0.75x, ultra=1.0x)
+      const bw = Math.max(64, Math.floor(width * dpr * this.bloomScale));
+      const bh = Math.max(64, Math.floor(height * dpr * this.bloomScale));
+      this.bloomPass.setSize(bw, bh);
       this.lastAppliedDpr = dpr;
       this.lastClientWidth = width;
       this.lastClientHeight = height;

@@ -70,7 +70,12 @@ import {
   getRolledUpgradeCost,
   getSalvageJade,
   getUpgradeCost,
+  getEffectiveForgeSuccessRate,
 } from '../game/EquipmentData';
+import { PLAYABLE_HEROES, type PlayableHeroDef, type PlayableHeroId } from '../game/PlayableHeroData';
+import type { InRunUpgradeCard } from '../game/InRunLevelSystem';
+import type { TutorialStepDef } from '../game/TutorialDirector';
+import { CRAFT_MATERIAL_MAP, type MaterialId } from '../game/AlchemyCraftData';
 import {
   QUICK_CHAT_PRESETS,
   TALISMAN_DEFS,
@@ -223,6 +228,11 @@ export interface HudCallbacks {
   onOpenRetention?: (tab?: RetentionTabId) => void;
   onSelectTalisman?: (id: TalismanId) => void;
   onSendQuickChat?: (presetId: string) => void;
+  onSelectHero?: (heroId: PlayableHeroId) => void;
+  onToggleInRunLevel?: (enabled: boolean) => void;
+  onToggleForgeProtect?: (enabled: boolean) => void;
+  onPickInRunUpgrade?: (card: InRunUpgradeCard) => void;
+  onClaimOfflineRewards?: () => void;
 }
 
 export interface ResultDisplayOptions {
@@ -474,8 +484,33 @@ export class HudController {
   private readonly retentionBadgeDot = this.q('#retention-badge-dot');
   private readonly titleTalismanPill = this.q('#title-talisman-pill');
   private readonly titleEquippedTitlePill = this.q('#title-equipped-title-pill');
+  private readonly titleHeroPicker = this.q('#title-hero-picker');
   private readonly shopSetBonusBar = this.q('#shop-set-bonus-bar');
+  private readonly shopForgeProtectBar = this.q('#shop-forge-protect-bar');
+  private readonly dlgHeroPicker = this.q('#dlg-hero-picker');
   private readonly dlgTalismanPicker = this.q('#dlg-talisman-picker');
+  private readonly heroSealEl = this.q('.hero-seal');
+  private readonly heroTitleNameEl = this.q('#hero-title-name');
+  private readonly inRunLevelPill = this.q('#inrun-level-pill');
+  private readonly slotEName = this.q('#slot-e .skill-name');
+  private readonly tSlotEName = this.q('#btn-skill-e .t-lbl');
+  private readonly bossMechanicBanner = this.q('#boss-mechanic-banner');
+  private readonly bossMechanicTitle = this.q('#boss-mechanic-title');
+  private readonly bossMechanicTimer = this.q('#boss-mechanic-timer');
+  private readonly bossMechanicFill = this.q('#boss-mechanic-fill');
+  private readonly bossMechanicHint = this.q('#boss-mechanic-hint');
+  private readonly tutorialGuidePill = this.q('#tutorial-guide-pill');
+  private readonly tutGuideTitle = this.q('#tut-guide-title');
+  private readonly tutGuideText = this.q('#tut-guide-text');
+  private readonly inRunLevelUpModal = this.q('#inrun-levelup-modal');
+  private readonly inRunLvBadge = this.q('#inrun-lv-badge');
+  private readonly inRunLvGrid = this.q('#inrun-lv-grid');
+  private readonly offlineRewardModal = this.q('#offline-reward-modal');
+  private readonly offlineDurationText = this.q('#offline-duration-text');
+  private readonly offlineRewardList = this.q('#offline-reward-list');
+  private tutorialDismissed = false;
+  private activeHeroQShort = '御剑';
+  private activeHeroRShort = '天剑';
   private killStreakTimer: number | null = null;
   private legendaryLootTimer: number | null = null;
   private achToastTimer: number | null = null;
@@ -1529,6 +1564,18 @@ export class HudController {
       this.quickChatPopover.appendChild(btn);
     }
 
+    this.q('#btn-tut-dismiss').addEventListener('click', () => {
+      this.tutorialDismissed = true;
+      this.tutorialGuidePill.classList.remove('visible');
+    });
+    this.q('#btn-claim-offline').addEventListener('click', () => {
+      this.offlineRewardModal.classList.remove('visible');
+      this.callbacks.onClaimOfflineRewards?.();
+    });
+    this.q('#btn-close-offline').addEventListener('click', () => {
+      this.offlineRewardModal.classList.remove('visible');
+    });
+
     this.q('#btn-mp-coop').addEventListener('click', () => this.callbacks.onMpCreate('coop', this.selectedStage));
     this.q('#btn-mp-solo').addEventListener('click', () => this.callbacks.onMpCreate('solo', 20));
     this.q('#btn-mp-join').addEventListener('click', () => {
@@ -1579,6 +1626,7 @@ export class HudController {
     const pendingRet = store.getPendingRetentionCount();
     this.retentionBadgeDot.classList.toggle('visible', pendingRet > 0);
     this.syncTalismanUi(store.getEquippedTalisman());
+    this.renderHeroPickerInto(this.titleHeroPicker, store, true);
     const eqTitle = store.getEquippedTitle();
     if (eqTitle) {
       this.titleEquippedTitlePill.style.display = '';
@@ -1645,7 +1693,7 @@ export class HudController {
 
   updateOverheadElements(
     items: Array<{
-      kind: 'title' | 'chat' | 'peerChat' | 'caravan';
+      kind: 'title' | 'chat' | 'peerChat' | 'caravan' | 'element';
       text: string;
       x: number;
       y: number;
@@ -1664,16 +1712,156 @@ export class HudController {
             ? 'overhead-title-tag'
             : it.kind === 'caravan'
               ? 'overhead-caravan-tag'
-              : it.kind === 'peerChat'
-                ? 'overhead-chat-bubble peer'
-                : 'overhead-chat-bubble';
+              : it.kind === 'element'
+                ? 'elem-aura-pill'
+                : it.kind === 'peerChat'
+                  ? 'overhead-chat-bubble peer'
+                  : 'overhead-chat-bubble';
         const styleExtra =
-          it.kind === 'title' && it.colorHex
+          (it.kind === 'title' || it.kind === 'element') && it.colorHex
             ? `color:${it.colorHex};border-color:${it.borderHex ?? it.colorHex};`
             : '';
         return `<div class="${cls}" style="left:${it.x.toFixed(1)}px;top:${it.y.toFixed(1)}px;${styleExtra}">${it.text}</div>`;
       })
       .join('');
+  }
+
+  private renderHeroPickerInto(container: HTMLElement, store: CampaignSaveStore, includeInRunToggle: boolean): void {
+    const activeHero = store.getActiveHeroId();
+    container.innerHTML = '';
+    for (const h of PLAYABLE_HEROES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `hero-pick-pill${h.id === activeHero ? ' active' : ''}`;
+      btn.style.setProperty('--hero-accent', h.accentHex);
+      btn.title = `${h.name} · ${h.title}\n被动【${h.passiveName}】：${h.passiveDesc}`;
+      btn.innerHTML = `<span class="hero-pick-mono">${h.monogram}</span><span>${h.name}</span><span class="hero-pick-role">${h.roleTag.split('·')[0].trim()}</span>`;
+      btn.addEventListener('click', () => {
+        this.callbacks.onSelectHero?.(h.id);
+      });
+      container.appendChild(btn);
+    }
+    if (includeInRunToggle) {
+      const on = store.isInRunLevelEnabled();
+      const tog = document.createElement('button');
+      tog.type = 'button';
+      tog.className = `inrun-toggle-pill${on ? '' : ' off'}`;
+      tog.textContent = on ? '局内升级:开' : '局内升级:关';
+      tog.title = '开启后每关击杀妖魔可升至 Lv.8，每级三选一强化 Q/E/R 技能';
+      tog.addEventListener('click', () => {
+        this.callbacks.onToggleInRunLevel?.(!on);
+      });
+      container.appendChild(tog);
+    }
+  }
+
+  syncActiveHeroHud(hero: PlayableHeroDef): void {
+    this.activeHeroQShort = hero.qSkill.shortName;
+    this.activeHeroRShort = hero.rSkill.shortName;
+    this.heroSealEl.textContent = hero.monogram;
+    this.heroSealEl.style.borderColor = hero.accentHex;
+    this.heroTitleNameEl.textContent = hero.name;
+    this.slotQName.textContent = hero.qSkill.shortName;
+    this.tSlotQName.textContent = hero.qSkill.shortName;
+    this.slotEName.textContent = hero.eSkill.shortName;
+    this.tSlotEName.textContent = hero.eSkill.shortName;
+    this.slotRName.textContent = hero.rSkill.shortName;
+    this.tSlotRName.textContent = hero.rSkill.shortName;
+    this.slotQ.title = `${hero.qSkill.name}：${hero.qSkill.desc}`;
+    this.slotE.title = `${hero.eSkill.name}：${hero.eSkill.desc}`;
+    this.slotR.title = `${hero.rSkill.name}：${hero.rSkill.desc}`;
+  }
+
+  syncInRunLevel(level: number, xp: number, nextXp: number, enabled: boolean): void {
+    this.inRunLevelPill.style.display = enabled ? '' : 'none';
+    if (!enabled) return;
+    const pct = nextXp > 0 ? Math.min(100, Math.round((xp / nextXp) * 100)) : 100;
+    this.inRunLevelPill.textContent = `Lv.${level} · ${pct}%`;
+  }
+
+  showInRunLevelUpModal(level: number, choices: InRunUpgradeCard[]): void {
+    this.inRunLvBadge.textContent = `局内突破 · 升至 Lv.${level}`;
+    this.inRunLvGrid.innerHTML = '';
+    for (const card of choices) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'inrun-lv-choice';
+      btn.style.setProperty('--card-accent', card.accentHex);
+      btn.innerHTML = `
+        <span class="inrun-lv-choice-tag">[${card.slot}] ${card.badge}</span>
+        <span class="inrun-lv-choice-title">${card.title}</span>
+        <span class="inrun-lv-choice-desc">${card.desc}</span>
+      `;
+      btn.addEventListener('click', () => {
+        this.hideInRunLevelUpModal();
+        this.callbacks.onPickInRunUpgrade?.(card);
+      });
+      this.inRunLvGrid.appendChild(btn);
+    }
+    this.inRunLevelUpModal.classList.add('visible');
+  }
+
+  hideInRunLevelUpModal(): void {
+    this.inRunLevelUpModal.classList.remove('visible');
+  }
+
+  openMpLobby(): void {
+    this.mpLobbyDrawer.classList.add('mp-drawer-open');
+    this.titleOverlay.classList.add('mp-drawer-open');
+  }
+
+  isInRunLevelUpOpen(): boolean {
+    return this.inRunLevelUpModal.classList.contains('visible');
+  }
+
+  updateBossMechanicBanner(info: {
+    active: boolean;
+    title: string;
+    hint: string;
+    pct: number;
+    remainSec: number;
+    accentHex?: string;
+  } | null): void {
+    if (!info || !info.active) {
+      this.bossMechanicBanner.classList.remove('visible');
+      return;
+    }
+    this.bossMechanicBanner.classList.add('visible');
+    this.bossMechanicTitle.textContent = info.title;
+    this.bossMechanicTimer.textContent = `${Math.max(0, info.remainSec).toFixed(1)}s`;
+    this.bossMechanicFill.style.width = `${Math.max(0, Math.min(100, info.pct))}%`;
+    if (info.accentHex) {
+      this.bossMechanicBanner.style.borderColor = info.accentHex;
+    }
+    this.bossMechanicHint.textContent = info.hint;
+  }
+
+  setTutorialGuide(step: TutorialStepDef | null, resetDismiss = false): void {
+    if (resetDismiss) this.tutorialDismissed = false;
+    if (!step || this.tutorialDismissed) {
+      this.tutorialGuidePill.classList.remove('visible');
+      return;
+    }
+    this.tutGuideTitle.textContent = `✦ ${step.title} (+◆${step.rewardJade})`;
+    this.tutGuideText.textContent = step.prompt;
+    this.tutorialGuidePill.classList.add('visible');
+  }
+
+  showOfflineRewardModal(rew: {
+    cappedMinutes: number;
+    jade: number;
+    herbs: Array<{ materialId: MaterialId; qty: number }>;
+  }): void {
+    const hrs = Math.floor(rew.cappedMinutes / 60);
+    const mins = rew.cappedMinutes % 60;
+    this.offlineDurationText.textContent = `已离线吐纳 ${hrs > 0 ? `${hrs} 小时 ` : ''}${mins} 分钟（按当前修为境界结算，上限 8 小时）`;
+    const chips: string[] = [`<span class="offline-reward-chip">◆ ${rew.jade} 灵石</span>`];
+    for (const h of rew.herbs) {
+      const m = CRAFT_MATERIAL_MAP[h.materialId];
+      chips.push(`<span class="offline-reward-chip">${m?.icon ?? '🌿'} ${m?.name ?? h.materialId} ×${h.qty}</span>`);
+    }
+    this.offlineRewardList.innerHTML = chips.join('');
+    this.offlineRewardModal.classList.add('visible');
   }
 
   openDungeon(): void {
@@ -2531,8 +2719,9 @@ export class HudController {
       this.dlgChoices.appendChild(btn);
     });
 
-    // v1.70 Pre-stage Summoner Talisman quick picker (开局择一随身法宝)
+    // v1.70 Pre-stage Hero & Summoner Talisman quick picker (开局择一侠客与随身法宝)
     if (dlg.mode === 'preStage' && this.saveStore) {
+      this.renderHeroPickerInto(this.dlgHeroPicker, this.saveStore, false);
       const curTal = this.saveStore.getEquippedTalisman();
       this.dlgTalismanPicker.classList.add('visible');
       this.dlgTalismanPicker.innerHTML = '<span class="dlg-tal-label">随身法宝 [T]：</span>';
@@ -2552,6 +2741,7 @@ export class HudController {
         this.dlgTalismanPicker.appendChild(b);
       }
     } else {
+      this.dlgHeroPicker.innerHTML = '';
       this.dlgTalismanPicker.classList.remove('visible');
       this.dlgTalismanPicker.innerHTML = '';
     }
@@ -2636,6 +2826,24 @@ export class HudController {
       this.shopSetBonusBar.classList.remove('visible');
       this.shopSetBonusBar.innerHTML = '';
     }
+
+    // v1.71 Forge +10 Protection & Luck Bar (祥云羊脂保底不掉级 + 幸运值必成)
+    const yangzhiQty = store.getMaterialCount('mat_yangzhi');
+    const protectOn = store.isForgeProtectEnabled();
+    const wpnLv = store.getEquippedWeaponForgeLevel();
+    const wpnLuck = store.getForgeLuck(store.data.equipped.weapon);
+    const nextRatePct = Math.round(getEffectiveForgeSuccessRate(wpnLv, wpnLuck) * 100);
+    this.shopForgeProtectBar.innerHTML = `
+      <label class="shop-forge-protect-toggle">
+        <input type="checkbox" id="chk-forge-protect" ${protectOn ? 'checked' : ''} />
+        <span>☁ 祥云羊脂保底（余 ${yangzhiQty}）</span>
+      </label>
+      <span>淬炼上限 <b>+${MAX_FORGE_LEVEL}</b> · +7/+10 觉醒神兵灵光 · 主剑当前 +${wpnLv}（下级成功率 ${nextRatePct}% · 幸运 ${wpnLuck}%）</span>
+    `;
+    this.shopForgeProtectBar.querySelector('#chk-forge-protect')?.addEventListener('change', (e) => {
+      const checked = (e.target as HTMLInputElement).checked;
+      this.callbacks.onToggleForgeProtect?.(checked);
+    });
     this.shopBattleBtn.textContent =
       this.currentScreenMode === 'paused'
         ? '返回试剑'
@@ -3643,13 +3851,13 @@ export class HudController {
 
     this.slotQ.classList.toggle('q2-ready', q2Ready);
     this.tSlotQ.classList.toggle('q2-ready', q2Ready);
-    this.slotQName.textContent = q2Ready ? '踏剑追影' : '御剑术';
-    this.tSlotQName.textContent = q2Ready ? '踏剑' : '御剑';
+    this.slotQName.textContent = q2Ready ? '踏剑追影' : this.activeHeroQShort;
+    this.tSlotQName.textContent = q2Ready ? '踏剑' : this.activeHeroQShort;
 
     this.slotR.classList.toggle('combo-ready', comboUltReady);
     this.tSlotR.classList.toggle('combo-ready', comboUltReady);
-    this.slotRName.textContent = comboUltReady ? '万剑归宗' : '天剑';
-    this.tSlotRName.textContent = comboUltReady ? '归宗' : '天剑';
+    this.slotRName.textContent = comboUltReady ? '万剑归宗' : this.activeHeroRShort;
+    this.tSlotRName.textContent = comboUltReady ? '归宗' : this.activeHeroRShort;
 
     const sigils = tactical?.comboSigils ?? [];
     const sigilGlyph: Record<'A' | 'Q' | 'E' | 'D', string> = {

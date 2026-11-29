@@ -31,10 +31,12 @@ import { OcclusionFader, type OcclusionBlocker, type OcclusionSample } from '../
 import {
   WORLD_BOUND,
   WORLD_CHESTS,
+  WORLD_ELEMENTAL_PUZZLES,
   WORLD_HERB_NODES,
   WORLD_SPIRIT_ORBS,
   WORLD_WAYPOINTS,
 } from '../game/OpenWorldData';
+import { ELEMENT_META } from '../game/ElementalSystem';
 
 export type ArenaLayout = 'corridor' | 'arena' | 'pillars' | 'islands' | 'openworld';
 
@@ -389,6 +391,10 @@ export class ShushanArena {
     { group: THREE.Group; core: THREE.Mesh; ring: THREE.Mesh; baseY: number; collected: boolean }
   >();
   private readonly worldHerbMeshes = new Map<string, THREE.Group>();
+  private readonly puzzleVisuals = new Map<
+    string,
+    { group: THREE.Group; crystal: THREE.Mesh; ring: THREE.Mesh; mat: THREE.MeshBasicMaterial; solved: boolean }
+  >();
   private readonly worldHerbVisuals = new Map<
     string,
     {
@@ -410,6 +416,10 @@ export class ShushanArena {
   private cryptRuneRing?: THREE.Mesh;
   private cryptInnerSigil?: THREE.Mesh;
   private readonly cryptFlames: THREE.Mesh[] = [];
+  private readonly openWorldCullEntries: Array<{ obj: THREE.Object3D; cx: number; cz: number; maxDist: number }> = [];
+  private openWorldCullTimer = 0;
+  private openWorldLodMult = 1.0;
+  private openWorldCullStats = { total: 0, visible: 0, culled: 0 };
   private terraceMesh!: THREE.Mesh;
   private cliffMesh!: THREE.Mesh;
   private backdropAnchorX = 0;
@@ -1411,8 +1421,14 @@ export class ShushanArena {
         void main() {
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           float dist = max(0.5, -mv.z);
-          vAlpha = smoothstep(3.4, 6.4, dist) * 0.68;
-          gl_PointSize = clamp(220.0 / dist, 2.0, 13.0);
+          if (dist < 4.2) {
+            vAlpha = 0.0;
+            gl_PointSize = 0.0;
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            return;
+          }
+          vAlpha = smoothstep(4.2, 7.2, dist) * 0.68;
+          gl_PointSize = clamp(210.0 / dist, 2.0, 12.0);
           gl_Position = projectionMatrix * mv;
         }
       `,
@@ -6379,11 +6395,122 @@ export class ShushanArena {
     if (this.cryptInnerSigil) dynamicSkip.add(this.cryptInnerSigil);
     for (const fl of this.cryptFlames) dynamicSkip.add(fl);
 
+    // Build 18 Elemental Mechanism Shrines across the 6 open-world regions
+    const stoneBaseMat = new THREE.MeshStandardMaterial({ color: '#424e5d', roughness: 0.72, metalness: 0.14 });
+    const baseGeo = new THREE.CylinderGeometry(0.68, 0.88, 0.75, 8);
+    const crystalGeo = new THREE.OctahedronGeometry(0.42, 0);
+    const ringGeo = new THREE.RingGeometry(0.95, 1.32, 24);
+    for (const pz of WORLD_ELEMENTAL_PUZZLES) {
+      const meta = ELEMENT_META[pz.requiredElement];
+      const grp = new THREE.Group();
+      grp.position.set(pz.x, 0, pz.z);
+      const ped = new THREE.Mesh(baseGeo, stoneBaseMat);
+      ped.position.y = 0.38;
+      grp.add(ped);
+
+      const glowMat = new THREE.MeshBasicMaterial({
+        color: meta.colorHex,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+      });
+      const crystal = new THREE.Mesh(crystalGeo, glowMat);
+      crystal.position.y = 1.48;
+      grp.add(crystal);
+
+      const ring = new THREE.Mesh(ringGeo, glowMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.07;
+      grp.add(ring);
+
+      this.openWorldGroup.add(grp);
+      dynamicSkip.add(grp);
+      this.puzzleVisuals.set(pz.id, { group: grp, crystal, ring, mat: glowMat, solved: false });
+    }
+
     this.openWorldBatchStats = batchStaticMeshesInGroup(this.openWorldGroup, {
       cellSize: 28,
       skipObjects: dynamicSkip,
       namePrefix: 'ow-batch',
     });
+    this.rebuildOpenWorldCullIndex();
+  }
+
+  private rebuildOpenWorldCullIndex(): void {
+    this.openWorldCullEntries.length = 0;
+    this.openWorldGroup.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    for (const child of this.openWorldGroup.children) {
+      if (!child) continue;
+      // Skip giant base terrain/ground planes (> 160m across)
+      box.setFromObject(child);
+      if (box.isEmpty()) continue;
+      box.getSize(size);
+      const span = Math.max(size.x, size.z);
+      if (span > 160) continue;
+      box.getCenter(center);
+      // Larger landmarks stay visible farther away; small props/chunks cull tighter
+      const maxDist = span > 45 ? 148 : span > 20 ? 112 : 88;
+      this.openWorldCullEntries.push({
+        obj: child,
+        cx: center.x,
+        cz: center.z,
+        maxDist,
+      });
+    }
+    this.openWorldCullStats = {
+      total: this.openWorldCullEntries.length,
+      visible: this.openWorldCullEntries.length,
+      culled: 0,
+    };
+  }
+
+  setQualityLodScale(quality: 'ultra' | 'balanced' | 'smooth'): void {
+    this.openWorldLodMult = quality === 'smooth' ? 0.72 : quality === 'balanced' ? 1.0 : 1.28;
+    // Also reduce ambient petal visibility/density feel on smooth preset
+    this.petalPoints.visible = quality !== 'smooth';
+  }
+
+  setPuzzleSolved(id: string, solved: boolean): void {
+    const v = this.puzzleVisuals.get(id);
+    if (!v) return;
+    v.solved = solved;
+    if (solved) {
+      v.mat.color.set('#ffe47a');
+      v.mat.opacity = 0.45;
+      v.crystal.scale.setScalar(0.7);
+    } else {
+      const def = WORLD_ELEMENTAL_PUZZLES.find((p) => p.id === id);
+      v.mat.color.set(def ? ELEMENT_META[def.requiredElement].colorHex : '#63e6d6');
+      v.mat.opacity = 0.9;
+      v.crystal.scale.setScalar(1.0);
+    }
+  }
+
+  private updateOpenWorldDistanceCulling(focusPos: THREE.Vector3, force = false): void {
+    if (!this.openWorldBuilt || this.layout !== 'openworld') return;
+    if (!force && this.openWorldCullTimer > 0) return;
+    this.openWorldCullTimer = 0.14;
+    let vis = 0;
+    let culled = 0;
+    const mult = this.openWorldLodMult;
+    const fx = focusPos.x;
+    const fz = focusPos.z;
+    for (let i = 0; i < this.openWorldCullEntries.length; i++) {
+      const e = this.openWorldCullEntries[i];
+      const dx = e.cx - fx;
+      const dz = e.cz - fz;
+      const lim = e.maxDist * mult;
+      const show = dx * dx + dz * dz <= lim * lim;
+      if (e.obj.visible !== show) e.obj.visible = show;
+      if (show) vis++;
+      else culled++;
+    }
+    this.openWorldCullStats.total = this.openWorldCullEntries.length;
+    this.openWorldCullStats.visible = vis;
+    this.openWorldCullStats.culled = culled;
   }
 
   private ensureCorridorBuilt(): void {
@@ -6473,6 +6600,7 @@ export class ShushanArena {
     this.spiritOrbVisuals.clear();
     this.worldHerbMeshes.clear();
     this.worldHerbVisuals.clear();
+    this.puzzleVisuals.clear();
     this.owCelestialClouds.length = 0;
     this.owCelestialHalos.length = 0;
     this.owFortressFlames.length = 0;
@@ -6480,6 +6608,8 @@ export class ShushanArena {
     this.owFortressBanners.length = 0;
     this.owValleyWaterMeshes.length = 0;
     this.cryptFlames.length = 0;
+    this.openWorldCullEntries.length = 0;
+    this.openWorldCullStats = { total: 0, visible: 0, culled: 0 };
     this.cryptRuneRing = undefined;
     this.cryptInnerSigil = undefined;
     disposeGroupContents(this.openWorldGroup, this.sharedMaterials, this.sharedTextures);
@@ -6495,6 +6625,7 @@ export class ShushanArena {
     builtBiomes: WorldBiome[];
     peakBatchSavedCalls: number;
     openWorldBatchStats: BatchStaticStats | null;
+    openWorldCullStats: { total: number; visible: number; culled: number };
   } {
     return {
       layout: this.layout,
@@ -6506,6 +6637,7 @@ export class ShushanArena {
       builtBiomes: Array.from(this.builtBiomes),
       peakBatchSavedCalls: this.peakBatchSavedCalls,
       openWorldBatchStats: this.openWorldBatchStats,
+      openWorldCullStats: { ...this.openWorldCullStats },
     };
   }
 
@@ -7566,6 +7698,17 @@ export class ShushanArena {
       this.kongmingGlowInst.instanceMatrix.needsUpdate = true;
     }
     this.skySwordRing.rotation.y = elapsed * 0.14;
+    if (this.layout === 'openworld') {
+      this.openWorldCullTimer = Math.max(0, this.openWorldCullTimer - dt);
+      this.updateOpenWorldDistanceCulling(focusPos);
+      let pi = 0;
+      for (const pv of this.puzzleVisuals.values()) {
+        pi++;
+        pv.crystal.rotation.y = elapsed * (pv.solved ? 0.6 : 1.9) + pi;
+        pv.crystal.position.y = (pv.solved ? 1.2 : 1.48) + Math.sin(elapsed * 2.4 + pi) * 0.14;
+        pv.ring.rotation.z = elapsed * (pv.solved ? 0.35 : 1.25);
+      }
+    }
     if (this.moonbeams.length > 0) {
       (this.moonbeams[0].material as THREE.ShaderMaterial).uniforms.uTime.value = elapsed;
     }

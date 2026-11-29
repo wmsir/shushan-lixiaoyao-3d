@@ -137,8 +137,31 @@ export const STARTER_OWNED_ITEMS: string[] = [
 ];
 
 export const DEFAULT_STARTER_JADE = 90;
-export const MAX_FORGE_LEVEL = 5;
+export const MAX_FORGE_LEVEL = 10;
 export const MAX_INVENTORY_SIZE = 40;
+
+/** Base success rate (0..1) for forging from currentLevel -> currentLevel + 1. +1..+5 is 100%. */
+export function getForgeBaseSuccessRate(currentLevel: number): number {
+  if (currentLevel < 5) return 1.0;
+  if (currentLevel === 5) return 0.78;
+  if (currentLevel === 6) return 0.64;
+  if (currentLevel === 7) return 0.50;
+  if (currentLevel === 8) return 0.36;
+  return 0.25;
+}
+
+/** Effective forge success rate including accumulated pity luck (0..100%). */
+export function getEffectiveForgeSuccessRate(currentLevel: number, luckPct: number): number {
+  if (currentLevel < 5 || luckPct >= 100) return 1.0;
+  return Math.min(1.0, Number((getForgeBaseSuccessRate(currentLevel) + luckPct * 0.005).toFixed(2)));
+}
+
+/** Visual aura tier for +7 (灵光耀世) and +10 (太初神芒) weapon glow. */
+export function getForgeGlowTier(forgeLevel: number): 0 | 1 | 2 {
+  if (forgeLevel >= 10) return 2;
+  if (forgeLevel >= 7) return 1;
+  return 0;
+}
 
 export interface GearAffix {
   id: string;
@@ -592,6 +615,25 @@ export const SHOP_ITEMS: ShopItemDef[] = [
       accentHex: '#e8a828',
       trimHex: '#1f1910',
       bronzeHex: '#fae07c',
+    },
+  },
+  {
+    id: 'skin_taixu_xian',
+    name: '太虚仙尊袍',
+    category: 'skin',
+    rarity: 'legendary',
+    price: 2200,
+    badge: '仙缘令限定',
+    desc: '仙缘令 50 级赛季限定仙袍！星穹玄白鎏金垂纱，剑伤+15% · 气血+65 · 冷却-6%。',
+    stats: { atkPct: 0.15, hpBonus: 65, cdReduce: 0.06 },
+    skinVisual: {
+      primaryHex: '#f2f7ff',
+      robeInnerHex: '#d8e8ff',
+      secondaryHex: '#4b6ce6',
+      sheenHex: '#8ce8ff',
+      accentHex: '#ffd86b',
+      trimHex: '#203064',
+      bronzeHex: '#ffe494',
     },
   },
 ];

@@ -13,7 +13,8 @@ export type MaterialId =
   | 'mat_xuantie'
   | 'mat_yinhun'
   | 'mat_yaodan'
-  | 'mat_longlin';
+  | 'mat_longlin'
+  | 'mat_yangzhi';
 
 export interface WorldHerbNodeDef {
   id: string;
@@ -734,6 +735,84 @@ export interface OrbOfferingBonuses {
   swordFlightPct: number;
   hpBonus: number;
   nextLevelDesc: string;
+}
+
+import type { ElementType } from './ElementalSystem';
+
+export interface WorldElementalPuzzleDef {
+  id: string;
+  regionId: WorldRegionId;
+  name: string;
+  mechanismKind: 'fire_lamp' | 'thunder_array' | 'water_stele' | 'metal_altar' | 'wood_cauldron';
+  requiredElement: ElementType;
+  x: number;
+  z: number;
+  rewardJade: number;
+  rewardMaterial: MaterialId;
+  rewardQty: number;
+  hint: string;
+}
+
+export const WORLD_ELEMENTAL_PUZZLES: WorldElementalPuzzleDef[] = [
+  // Center (蜀山云台 · 3)
+  { id: 'pz_center_1', regionId: 'center', name: '云台金剑古碑', mechanismKind: 'metal_altar', requiredElement: 'metal', x: 11, z: -10, rewardJade: 90, rewardMaterial: 'mat_xuantie', rewardQty: 2, hint: '以【金】剑诀（李逍遥/林月如E）激活' },
+  { id: 'pz_center_2', regionId: 'center', name: '蜀山雷纹符阵', mechanismKind: 'thunder_array', requiredElement: 'thunder', x: -12, z: -9, rewardJade: 95, rewardMaterial: 'mat_yaodan', rewardQty: 2, hint: '以【雷】招式（万剑诀/雷动九天/天雷符）激活' },
+  { id: 'pz_center_3', regionId: 'center', name: '玉露水泉石灯', mechanismKind: 'water_stele', requiredElement: 'water', x: 12, z: 11, rewardJade: 95, rewardMaterial: 'mat_xuelian', rewardQty: 2, hint: '以【水】法术（赵灵儿普攻/风雪冰天）激活' },
+  // Peach (翠竹山间 · 3)
+  { id: 'pz_peach_1', regionId: 'peach', name: '桃谷青木药鼎', mechanismKind: 'wood_cauldron', requiredElement: 'wood', x: 26, z: -20, rewardJade: 110, rewardMaterial: 'mat_lingzhi', rewardQty: 3, hint: '以【木】剑意（玄影）或引灵激活' },
+  { id: 'pz_peach_2', regionId: 'peach', name: '竹溪八卦火灯', mechanismKind: 'fire_lamp', requiredElement: 'fire', x: 42, z: -34, rewardJade: 115, rewardMaterial: 'mat_lingzhi', rewardQty: 3, hint: '以【火】剑气（林月如）点亮火灯' },
+  { id: 'pz_peach_3', regionId: 'peach', name: '翠崖灵泉碑', mechanismKind: 'water_stele', requiredElement: 'water', x: 52, z: -18, rewardJade: 120, rewardMaterial: 'mat_xuelian', rewardQty: 2, hint: '以【水】灵法共鸣灵泉碑' },
+  // Grave (黑风山寨 · 3)
+  { id: 'pz_grave_1', regionId: 'grave', name: '寨门赤焰烽火', mechanismKind: 'fire_lamp', requiredElement: 'fire', x: -24, z: -22, rewardJade: 120, rewardMaterial: 'mat_xuantie', rewardQty: 3, hint: '以【火】剑气点燃八卦烽火台' },
+  { id: 'pz_grave_2', regionId: 'grave', name: '断剑金石祭坛', mechanismKind: 'metal_altar', requiredElement: 'metal', x: -46, z: -32, rewardJade: 125, rewardMaterial: 'mat_xuantie', rewardQty: 3, hint: '以【金】剑诀唤醒断剑祭坛' },
+  { id: 'pz_grave_3', regionId: 'grave', name: '黑风引雷阵眼', mechanismKind: 'thunder_array', requiredElement: 'thunder', x: -38, z: -48, rewardJade: 130, rewardMaterial: 'mat_yaodan', rewardQty: 3, hint: '以【雷】招式劈开引雷阵眼' },
+  // Lava (赤焰熔谷 · 3)
+  { id: 'pz_lava_1', regionId: 'lava', name: '熔谷镇火寒碑', mechanismKind: 'water_stele', requiredElement: 'water', x: -24, z: 22, rewardJade: 135, rewardMaterial: 'mat_xuelian', rewardQty: 3, hint: '以【水】灵法镇压地火寒碑' },
+  { id: 'pz_lava_2', regionId: 'lava', name: '赤焰铸剑火鼎', mechanismKind: 'fire_lamp', requiredElement: 'fire', x: -45, z: 36, rewardJade: 140, rewardMaterial: 'mat_xuantie', rewardQty: 3, hint: '以【火】剑气引燃赤焰火鼎' },
+  { id: 'pz_lava_3', regionId: 'lava', name: '炎崖破罡金碑', mechanismKind: 'metal_altar', requiredElement: 'metal', x: -54, z: 18, rewardJade: 145, rewardMaterial: 'mat_yangzhi', rewardQty: 1, hint: '以【金】剑诀斩开破罡金碑' },
+  // Star (凌霄天庭 · 3)
+  { id: 'pz_star_1', regionId: 'star', name: '南天九霄雷柱', mechanismKind: 'thunder_array', requiredElement: 'thunder', x: 26, z: 24, rewardJade: 145, rewardMaterial: 'mat_xuelian', rewardQty: 3, hint: '以【雷】法引动南天雷柱' },
+  { id: 'pz_star_2', regionId: 'star', name: '瑶池碧水莲台', mechanismKind: 'water_stele', requiredElement: 'water', x: 46, z: 38, rewardJade: 150, rewardMaterial: 'mat_xuelian', rewardQty: 3, hint: '以【水】灵法注满瑶池莲台' },
+  { id: 'pz_star_3', regionId: 'star', name: '星海生机木坛', mechanismKind: 'wood_cauldron', requiredElement: 'wood', x: 56, z: 16, rewardJade: 155, rewardMaterial: 'mat_yangzhi', rewardQty: 1, hint: '以【木】灵气催动星海木坛' },
+  // Crypt (幽冥古地窟 · 3)
+  { id: 'pz_crypt_1', regionId: 'crypt', name: '幽冥镇魂火灯', mechanismKind: 'fire_lamp', requiredElement: 'fire', x: -12, z: -48, rewardJade: 160, rewardMaterial: 'mat_yinhun', rewardQty: 3, hint: '以【火】剑气驱散幽冥寒雾点亮魂灯' },
+  { id: 'pz_crypt_2', regionId: 'crypt', name: '北溟天雷封阵', mechanismKind: 'thunder_array', requiredElement: 'thunder', x: 13, z: -54, rewardJade: 165, rewardMaterial: 'mat_yinhun', rewardQty: 3, hint: '以【雷】法击碎北溟封阵' },
+  { id: 'pz_crypt_3', regionId: 'crypt', name: '古窟青木还魂鼎', mechanismKind: 'wood_cauldron', requiredElement: 'wood', x: 0, z: -72, rewardJade: 180, rewardMaterial: 'mat_yangzhi', rewardQty: 1, hint: '以【木】灵气点化古窟还魂鼎' },
+];
+
+export interface WorldBossClockState {
+  /** Index into WORLD_BOSS_SPAWNS of the currently Empowered timed Boss */
+  featuredBossId: string;
+  featuredBossName: string;
+  /** Seconds remaining in current 20-minute cycle before next global rotation */
+  nextRotationSec: number;
+  /** Whether we are in the active top-of-cycle Hunt Window (first 12 minutes of every 20-min slot) */
+  huntWindowActive: boolean;
+  cycleLabel: string;
+}
+
+/**
+ * Deterministic synchronized World Boss timed spawn clock (20-minute cycles anchored to UTC clock,
+ * also mirrored by mp-server /api/world-boss-clock for cross-client sync).
+ */
+export function getWorldBossClockState(nowMs = Date.now()): WorldBossClockState {
+  const cycleMs = 20 * 60 * 1000;
+  const slotIndex = Math.floor(nowMs / cycleMs);
+  const elapsedInSlotSec = Math.floor((nowMs % cycleMs) / 1000);
+  const nextRotationSec = Math.max(1, 20 * 60 - elapsedInSlotSec);
+  const boss = WORLD_BOSS_SPAWNS[slotIndex % WORLD_BOSS_SPAWNS.length] ?? WORLD_BOSS_SPAWNS[0];
+  const huntWindowActive = elapsedInSlotSec < 15 * 60;
+  const mm = String(Math.floor(nextRotationSec / 60)).padStart(2, '0');
+  const ss = String(nextRotationSec % 60).padStart(2, '0');
+  return {
+    featuredBossId: boss.id,
+    featuredBossName: boss.name,
+    nextRotationSec,
+    huntWindowActive,
+    cycleLabel: huntWindowActive
+      ? `天降妖王【${boss.name}】现身中 · 轮换倒计时 ${mm}:${ss}`
+      : `下一位天降妖王即将刷新 · ${mm}:${ss}`,
+  };
 }
 
 export function getOrbOfferingBonuses(level: number): OrbOfferingBonuses {

@@ -13,6 +13,7 @@ import {
   computeHeroLoadoutStats,
   computeRolledGearScore,
   computeShopItemScore,
+  getEffectiveForgeSuccessRate,
   getRolledUpgradeCost,
   getSalvageJade,
   getUpgradeCost,
@@ -24,11 +25,14 @@ import { EPISODE_STORY_SCRIPTS } from './StoryScripts';
 import {
   CHAPTER_STAR_CHESTS,
   type DifficultyTierId,
+  getActiveWeeklyRealm,
+  getIsoWeekKey,
   type LeylineAffixId,
   type RoguelikeBlessingDef,
   type RoguelikePathId,
   type StageMode,
   TOWER_STAR_CHESTS,
+  type WeeklyRealmDef,
 } from './EndgameData';
 import {
   ALCHEMY_ELIXIR_MAP,
@@ -40,7 +44,35 @@ import {
   hasEnoughMaterials,
   type AlchemyElixirDef,
   type ElixirBonusSummary,
+  type MaterialId,
 } from './AlchemyCraftData';
+import type { PlayableHeroId } from './PlayableHeroData';
+import {
+  MAX_PET_LEVEL,
+  PET_FEED_XP_MAP,
+  SPIRIT_PET_MAP,
+  computeSpiritPetBonuses,
+  createDefaultPetState,
+  getPetXpForNextLevel,
+  type SpiritPetId,
+  type SpiritPetSaveState,
+} from './SpiritPetData';
+import {
+  BATTLE_PASS_SEASON,
+  BATTLE_PASS_TIERS,
+  BESTIARY_ENTRIES,
+  computeCodexSummary,
+  createDefaultBattlePassState,
+  getBattlePassLevel,
+  type BattlePassSaveState,
+  type CodexSummary,
+} from './CodexAndPassData';
+import {
+  applyLadderMatchResult,
+  createDefaultLadderState,
+  type LadderSaveState,
+  type SocialPlayerEntry,
+} from './LadderAndSocialData';
 import {
   REGION_EXPLORATION_MILESTONES,
   SPIRIT_ORB_OFFERING_MAX,
@@ -248,6 +280,21 @@ export interface CampaignSaveData {
   seenEpilogues?: number[];
   materials?: Record<string, number>;
   elixirCounts?: Record<string, number>;
+  // v1.71 P1 persistent fields
+  activeHeroId?: PlayableHeroId;
+  inRunLevelEnabled?: boolean;
+  forgeLuck?: Record<string, number>;
+  forgeProtectEnabled?: boolean;
+  spiritPet?: SpiritPetSaveState;
+  solvedWorldPuzzles?: string[];
+  weeklyClears?: Record<string, boolean>;
+  lastOnlineAt?: number;
+  battlePass?: BattlePassSaveState;
+  defeatedBestiary?: string[];
+  ladder?: LadderSaveState;
+  socialPlayers?: SocialPlayerEntry[];
+  completedTutorials?: string[];
+  cloudUpdatedAt?: number;
 }
 
 export interface CultivationRealmStep {
@@ -2559,7 +2606,7 @@ export class CampaignSaveStore {
           const equippedTitleId = rawTitleId && unlockedTitles.includes(rawTitleId) ? rawTitleId : null;
 
           return {
-            version: 8,
+            version: 9,
             cleared: parsed.cleared,
             lastPlayedStage: Math.max(1, Math.min(CAMPAIGN_STAGES.length, Number(parsed.lastPlayedStage || 1))),
             jade,
@@ -2621,6 +2668,43 @@ export class CampaignSaveStore {
             seenEpilogues,
             materials,
             elixirCounts,
+            activeHeroId:
+              parsed.activeHeroId === 'linger' ||
+              parsed.activeHeroId === 'yueru' ||
+              parsed.activeHeroId === 'xuanying'
+                ? parsed.activeHeroId
+                : 'xiaoyao',
+            inRunLevelEnabled: parsed.inRunLevelEnabled !== false,
+            forgeLuck: parsed.forgeLuck && typeof parsed.forgeLuck === 'object' ? (parsed.forgeLuck as Record<string, number>) : {},
+            forgeProtectEnabled: parsed.forgeProtectEnabled !== false,
+            spiritPet:
+              parsed.spiritPet && typeof parsed.spiritPet === 'object'
+                ? { ...createDefaultPetState(), ...parsed.spiritPet }
+                : createDefaultPetState(),
+            solvedWorldPuzzles: Array.isArray(parsed.solvedWorldPuzzles)
+              ? parsed.solvedWorldPuzzles.filter((id): id is string => typeof id === 'string')
+              : [],
+            weeklyClears:
+              parsed.weeklyClears && typeof parsed.weeklyClears === 'object'
+                ? (parsed.weeklyClears as Record<string, boolean>)
+                : {},
+            lastOnlineAt: typeof parsed.lastOnlineAt === 'number' && parsed.lastOnlineAt > 0 ? parsed.lastOnlineAt : Date.now(),
+            battlePass:
+              parsed.battlePass && typeof parsed.battlePass === 'object'
+                ? { ...createDefaultBattlePassState(), ...parsed.battlePass }
+                : createDefaultBattlePassState(),
+            defeatedBestiary: Array.isArray(parsed.defeatedBestiary)
+              ? parsed.defeatedBestiary.filter((id): id is string => typeof id === 'string')
+              : [],
+            ladder:
+              parsed.ladder && typeof parsed.ladder === 'object'
+                ? { ...createDefaultLadderState(), ...parsed.ladder }
+                : createDefaultLadderState(),
+            socialPlayers: Array.isArray(parsed.socialPlayers) ? parsed.socialPlayers.slice(0, 30) : [],
+            completedTutorials: Array.isArray(parsed.completedTutorials)
+              ? parsed.completedTutorials.filter((id): id is string => typeof id === 'string')
+              : [],
+            cloudUpdatedAt: typeof parsed.cloudUpdatedAt === 'number' ? parsed.cloudUpdatedAt : 0,
           };
         }
       }
@@ -2628,7 +2712,7 @@ export class CampaignSaveStore {
       // ignore storage failure in private mode
     }
     return {
-      version: 8,
+      version: 9,
       cleared: {},
       lastPlayedStage: 1,
       jade: DEFAULT_STARTER_JADE,
@@ -2686,12 +2770,27 @@ export class CampaignSaveStore {
       storyChoices: {},
       swordHeart: { sword: 0, heart: 0 },
       seenEpilogues: [],
-      materials: { ...DEFAULT_STARTER_MATERIALS },
+      materials: { ...DEFAULT_STARTER_MATERIALS, mat_yangzhi: 2 },
       elixirCounts: {},
+      activeHeroId: 'xiaoyao',
+      inRunLevelEnabled: true,
+      forgeLuck: {},
+      forgeProtectEnabled: true,
+      spiritPet: createDefaultPetState(),
+      solvedWorldPuzzles: [],
+      weeklyClears: {},
+      lastOnlineAt: Date.now(),
+      battlePass: createDefaultBattlePassState(),
+      defeatedBestiary: [],
+      ladder: createDefaultLadderState(),
+      socialPlayers: [],
+      completedTutorials: [],
+      cloudUpdatedAt: 0,
     };
   }
 
   private persist(): void {
+    this.data.lastOnlineAt = Date.now();
     try {
       window.localStorage.setItem(SAVE_KEY, JSON.stringify(this.data));
     } catch {
@@ -2786,19 +2885,54 @@ export class CampaignSaveStore {
     return true;
   }
 
-  upgradeItem(itemId: string): { ok: boolean; level: number; reason: string } {
+  upgradeItem(itemId: string, useProtect?: boolean): { ok: boolean; level: number; reason: string; luckPct?: number } {
     const item = SHOP_ITEM_MAP[itemId];
     if (!item || item.category === 'skin') return { ok: false, level: 0, reason: '不可淬炼' };
     if (!this.isOwned(itemId)) return { ok: false, level: 0, reason: '尚未拥有' };
     const cur = this.getUpgradeLevel(itemId);
-    if (cur >= MAX_FORGE_LEVEL) return { ok: false, level: cur, reason: '已达巅峰 +5' };
+    if (cur >= MAX_FORGE_LEVEL) return { ok: false, level: cur, reason: `已达巅峰 +${MAX_FORGE_LEVEL}` };
     const cost = getUpgradeCost(item, cur);
     if (this.data.jade < cost) return { ok: false, level: cur, reason: `灵石不足（需 ${cost}）` };
+
+    if (!this.data.forgeLuck) this.data.forgeLuck = {};
+    const luck = Math.max(0, Math.min(100, this.data.forgeLuck[itemId] ?? 0));
+    const rate = getEffectiveForgeSuccessRate(cur, luck);
+    const wantProtect = useProtect ?? this.isForgeProtectEnabled();
+    const hasProtect = cur >= 5 && wantProtect && this.getMaterialCount('mat_yangzhi') >= 1;
+
     this.data.jade -= cost;
-    this.data.upgrades[itemId] = cur + 1;
+    if (hasProtect) {
+      this.consumeMaterials([{ materialId: 'mat_yangzhi', qty: 1 }]);
+    }
     this.data.stats.totalForges += 1;
+
+    const succeeded = rate >= 1 || Math.random() < rate;
+    if (succeeded) {
+      this.data.upgrades[itemId] = cur + 1;
+      this.data.forgeLuck[itemId] = 0;
+      this.persist();
+      const glowTag = cur + 1 === 10 ? ' · 太初神芒觉醒！' : cur + 1 === 7 ? ' · 灵光耀世觉醒！' : '';
+      return { ok: true, level: cur + 1, luckPct: 0, reason: `「${item.name}」淬炼成功 +${cur + 1}${glowTag}` };
+    }
+
+    const nextLuck = Math.min(100, luck + (hasProtect ? 28 : 22));
+    this.data.forgeLuck[itemId] = nextLuck;
+    let nextLv = cur;
+    if (!hasProtect && cur >= 6) {
+      nextLv = Math.max(5, cur - 1);
+      this.data.upgrades[itemId] = nextLv;
+    }
     this.persist();
-    return { ok: true, level: cur + 1, reason: `「${item.name}」淬炼至 +${cur + 1}` };
+    return {
+      ok: false,
+      level: nextLv,
+      luckPct: nextLuck,
+      reason: hasProtect
+        ? `淬炼未成！祥云羊脂护持保底不掉级（保持 +${nextLv}，幸运值 ${nextLuck}%）`
+        : nextLv < cur
+          ? `淬炼未成，跌落至 +${nextLv}（幸运值 ${nextLuck}%，满 100% 必成）`
+          : `淬炼未成（保持 +${nextLv}，幸运值 ${nextLuck}%）`,
+    };
   }
 
   getInventory(): RolledGearItem[] {
@@ -2853,18 +2987,53 @@ export class CampaignSaveStore {
     return true;
   }
 
-  upgradeRolledItem(uid: string): { ok: boolean; level: number; reason: string } {
+  upgradeRolledItem(uid: string, useProtect?: boolean): { ok: boolean; level: number; reason: string; luckPct?: number } {
     const item = this.data.inventory.find((g) => g.uid === uid);
     if (!item) return { ok: false, level: 0, reason: '装备不存在' };
-    if (item.forgeLevel >= MAX_FORGE_LEVEL) return { ok: false, level: item.forgeLevel, reason: '已达巅峰 +5' };
+    if (item.forgeLevel >= MAX_FORGE_LEVEL) return { ok: false, level: item.forgeLevel, reason: `已达巅峰 +${MAX_FORGE_LEVEL}` };
     const cost = getRolledUpgradeCost(item);
     if (this.data.jade < cost) return { ok: false, level: item.forgeLevel, reason: `灵石不足（需 ${cost}）` };
+
+    if (!this.data.forgeLuck) this.data.forgeLuck = {};
+    const cur = item.forgeLevel;
+    const luck = Math.max(0, Math.min(100, this.data.forgeLuck[uid] ?? 0));
+    const rate = getEffectiveForgeSuccessRate(cur, luck);
+    const wantProtect = useProtect ?? this.isForgeProtectEnabled();
+    const hasProtect = cur >= 5 && wantProtect && this.getMaterialCount('mat_yangzhi') >= 1;
+
     this.data.jade -= cost;
-    item.forgeLevel += 1;
-    item.powerScore = computeRolledGearScore(item);
+    if (hasProtect) {
+      this.consumeMaterials([{ materialId: 'mat_yangzhi', qty: 1 }]);
+    }
     this.data.stats.totalForges += 1;
+
+    const succeeded = rate >= 1 || Math.random() < rate;
+    if (succeeded) {
+      item.forgeLevel += 1;
+      item.powerScore = computeRolledGearScore(item);
+      this.data.forgeLuck[uid] = 0;
+      this.persist();
+      const glowTag = item.forgeLevel === 10 ? ' · 太初神芒觉醒！' : item.forgeLevel === 7 ? ' · 灵光耀世觉醒！' : '';
+      return { ok: true, level: item.forgeLevel, luckPct: 0, reason: `「${item.name}」淬炼至 +${item.forgeLevel}${glowTag}` };
+    }
+
+    const nextLuck = Math.min(100, luck + (hasProtect ? 28 : 22));
+    this.data.forgeLuck[uid] = nextLuck;
+    if (!hasProtect && cur >= 6) {
+      item.forgeLevel = Math.max(5, cur - 1);
+      item.powerScore = computeRolledGearScore(item);
+    }
     this.persist();
-    return { ok: true, level: item.forgeLevel, reason: `「${item.name}」淬炼至 +${item.forgeLevel}` };
+    return {
+      ok: false,
+      level: item.forgeLevel,
+      luckPct: nextLuck,
+      reason: hasProtect
+        ? `淬炼未成！祥云羊脂保底不掉级（保持 +${item.forgeLevel}，幸运值 ${nextLuck}%）`
+        : item.forgeLevel < cur
+          ? `淬炼未成，跌落至 +${item.forgeLevel}（幸运值 ${nextLuck}%，满 100% 必成）`
+          : `淬炼未成（保持 +${item.forgeLevel}，幸运值 ${nextLuck}%）`,
+    };
   }
 
   salvageRolledItem(uid: string): { ok: boolean; jade: number; reason: string } {
@@ -3320,6 +3489,16 @@ export class CampaignSaveStore {
     this.data.materials[id] = next;
     this.persist();
     return next;
+  }
+
+  consumeMaterials(costs: Array<{ materialId: string; qty: number }>): void {
+    if (!this.data.materials) {
+      this.data.materials = { ...DEFAULT_STARTER_MATERIALS };
+    }
+    for (const c of costs) {
+      this.data.materials[c.materialId] = Math.max(0, this.getMaterialCount(c.materialId) - Math.max(0, Math.floor(c.qty)));
+    }
+    this.persist();
   }
 
   getElixirCounts(): Record<string, number> {
@@ -3966,6 +4145,11 @@ export class CampaignSaveStore {
     for (const id of this.data.unlockedAchievements ?? []) {
       if (!(this.data.claimedAchievements ?? []).includes(id)) n += 1;
     }
+    const bp = this.getBattlePassState();
+    const bpLv = getBattlePassLevel(bp.xp).level;
+    for (let lv = 1; lv <= bpLv; lv++) {
+      if (!bp.claimedLevels.includes(lv)) n += 1;
+    }
     return n;
   }
 
@@ -3979,5 +4163,357 @@ export class CampaignSaveStore {
       }
     }
     return n;
+  }
+
+  // ==================== v1.71 P1 Store Methods ====================
+
+  getActiveHeroId(): PlayableHeroId {
+    return this.data.activeHeroId ?? 'xiaoyao';
+  }
+
+  setActiveHeroId(id: PlayableHeroId): void {
+    this.data.activeHeroId = id;
+    this.persist();
+  }
+
+  isInRunLevelEnabled(): boolean {
+    return this.data.inRunLevelEnabled !== false;
+  }
+
+  setInRunLevelEnabled(on: boolean): void {
+    this.data.inRunLevelEnabled = on;
+    this.persist();
+  }
+
+  isForgeProtectEnabled(): boolean {
+    return this.data.forgeProtectEnabled !== false;
+  }
+
+  setForgeProtectEnabled(on: boolean): void {
+    this.data.forgeProtectEnabled = on;
+    this.persist();
+  }
+
+  getForgeLuck(key: string): number {
+    return Math.max(0, Math.min(100, this.data.forgeLuck?.[key] ?? 0));
+  }
+
+  getEquippedWeaponForgeLevel(): number {
+    const wid = this.data.equipped.weapon;
+    const rolled = this.data.inventory.find((g) => g.uid === wid);
+    if (rolled) return rolled.forgeLevel;
+    return this.getUpgradeLevel(wid);
+  }
+
+  // ---- Spirit Pet ----
+  getSpiritPetState(): SpiritPetSaveState {
+    if (!this.data.spiritPet) this.data.spiritPet = createDefaultPetState();
+    return this.data.spiritPet;
+  }
+
+  getSpiritPetBonuses() {
+    return computeSpiritPetBonuses(this.getSpiritPetState());
+  }
+
+  unlockOrEquipSpiritPet(id: SpiritPetId): { ok: boolean; reason: string } {
+    const pet = SPIRIT_PET_MAP[id];
+    if (!pet) return { ok: false, reason: '灵宠不存在' };
+    const st = this.getSpiritPetState();
+    if (!st.unlockedIds.includes(id)) {
+      if (this.data.jade < pet.unlockCostJade) {
+        return { ok: false, reason: `灵石不足（需 ◆${pet.unlockCostJade}）` };
+      }
+      this.data.jade -= pet.unlockCostJade;
+      st.unlockedIds.push(id);
+    }
+    st.activePetId = id;
+    this.persist();
+    return { ok: true, reason: `已携灵宠【${pet.name}】随行出战！` };
+  }
+
+  feedSpiritPet(matId: MaterialId): { ok: boolean; leveledUp: boolean; level: number; reason: string } {
+    const xpGain = PET_FEED_XP_MAP[matId] ?? 0;
+    if (xpGain <= 0) return { ok: false, leveledUp: false, level: 1, reason: '该材料不可喂养灵宠' };
+    if (this.getMaterialCount(matId) < 1) return { ok: false, leveledUp: false, level: 1, reason: '炼丹材料不足' };
+    const st = this.getSpiritPetState();
+    const id = st.activePetId;
+    const curLv = st.levels[id] ?? 1;
+    if (curLv >= MAX_PET_LEVEL) return { ok: false, leveledUp: false, level: curLv, reason: `灵宠已达巅峰 Lv.${MAX_PET_LEVEL}` };
+    this.consumeMaterials([{ materialId: matId, qty: 1 }]);
+    let xp = (st.xp[id] ?? 0) + xpGain;
+    let lv = curLv;
+    let leveledUp = false;
+    while (lv < MAX_PET_LEVEL && xp >= getPetXpForNextLevel(lv)) {
+      xp -= getPetXpForNextLevel(lv);
+      lv += 1;
+      leveledUp = true;
+    }
+    st.levels[id] = lv;
+    st.xp[id] = xp;
+    this.persist();
+    const petName = SPIRIT_PET_MAP[id]?.name ?? '灵宠';
+    return {
+      ok: true,
+      leveledUp,
+      level: lv,
+      reason: leveledUp ? `【${petName}】灵力大进，升至 Lv.${lv}！` : `喂养【${petName}】+${xpGain} 灵气`,
+    };
+  }
+
+  // ---- Open-World Elemental Puzzles ----
+  isWorldPuzzleSolved(id: string): boolean {
+    return (this.data.solvedWorldPuzzles ?? []).includes(id);
+  }
+
+  getSolvedWorldPuzzlesCount(): number {
+    return (this.data.solvedWorldPuzzles ?? []).length;
+  }
+
+  markWorldPuzzleSolved(id: string, rewardJade: number, matId: MaterialId, qty: number): boolean {
+    if (!this.data.solvedWorldPuzzles) this.data.solvedWorldPuzzles = [];
+    if (this.data.solvedWorldPuzzles.includes(id)) return false;
+    this.data.solvedWorldPuzzles.push(id);
+    this.data.jade += rewardJade;
+    this.addMaterial(matId, qty);
+    this.addBattlePassXp(35);
+    this.persist();
+    return true;
+  }
+
+  // ---- Weekly Set Realm ----
+  isWeeklyRealmClearedThisWeek(now = new Date()): boolean {
+    const key = getIsoWeekKey(now);
+    return Boolean(this.data.weeklyClears?.[key]);
+  }
+
+  recordWeeklyRealmClear(
+    realm: WeeklyRealmDef = getActiveWeeklyRealm(),
+    rng: () => number = Math.random,
+  ): { firstClear: boolean; jade: number; gear?: RolledGearItem; yangzhi: number } {
+    const key = getIsoWeekKey();
+    if (!this.data.weeklyClears) this.data.weeklyClears = {};
+    const firstClear = !this.data.weeklyClears[key];
+    this.data.weeklyClears[key] = true;
+    const jade = firstClear ? realm.firstClearJade : realm.repeatJade;
+    this.data.jade += jade;
+    let gear: RolledGearItem | undefined;
+    let yangzhi = 0;
+    if (firstClear) {
+      yangzhi = realm.firstClearYangzhi;
+      this.addMaterial('mat_yangzhi', yangzhi);
+      gear = rollEquipmentDrop({
+        tier: 3,
+        guaranteedMinRarity: 'epic',
+        preferredChapter: realm.chapterSet,
+        source: `周常首通·${realm.setName}`,
+        rng,
+      });
+      this.addRolledItem(gear);
+      this.addBattlePassXp(140);
+    } else {
+      this.addBattlePassXp(40);
+    }
+    this.persist();
+    return { firstClear, jade, gear, yangzhi };
+  }
+
+  // ---- Offline Idle Rewards (up to 8 hours) ----
+  computePendingOfflineRewards(nowMs = Date.now()): {
+    eligible: boolean;
+    elapsedSec: number;
+    cappedMinutes: number;
+    jade: number;
+    herbs: Array<{ materialId: MaterialId; qty: number }>;
+  } {
+    const last = this.data.lastOnlineAt || nowMs;
+    const elapsedSec = Math.max(0, Math.floor((nowMs - last) / 1000));
+    if (elapsedSec < 300) {
+      return { eligible: false, elapsedSec, cappedMinutes: 0, jade: 0, herbs: [] };
+    }
+    const cappedSec = Math.min(8 * 3600, elapsedSec);
+    const cappedMinutes = Math.floor(cappedSec / 60);
+    const realmMult = 1 + this.getCultivationLevel() * 0.25;
+    const jade = Math.max(15, Math.round((cappedMinutes / 10) * 14 * realmMult));
+    const herbQty = Math.max(1, Math.min(12, Math.floor(cappedMinutes / 35)));
+    const herbs: Array<{ materialId: MaterialId; qty: number }> = [
+      { materialId: 'mat_lingzhi', qty: herbQty },
+      { materialId: 'mat_yaodan', qty: Math.max(1, Math.floor(herbQty * 0.7)) },
+    ];
+    if (cappedMinutes >= 120) {
+      herbs.push({ materialId: 'mat_xuelian', qty: Math.max(1, Math.floor(cappedMinutes / 120)) });
+    }
+    return { eligible: true, elapsedSec, cappedMinutes, jade, herbs };
+  }
+
+  claimOfflineRewards(nowMs = Date.now()): { ok: boolean; jade: number; summary: string } {
+    const rew = this.computePendingOfflineRewards(nowMs);
+    this.data.lastOnlineAt = nowMs;
+    if (!rew.eligible) {
+      this.persist();
+      return { ok: false, jade: 0, summary: '暂无可领取离线挂机收益' };
+    }
+    this.data.jade += rew.jade;
+    for (const h of rew.herbs) {
+      this.addMaterial(h.materialId, h.qty);
+    }
+    this.addBattlePassXp(25);
+    this.persist();
+    const hrs = Math.floor(rew.cappedMinutes / 60);
+    const mins = rew.cappedMinutes % 60;
+    const matText = rew.herbs
+      .map((h) => `${CRAFT_MATERIAL_MAP[h.materialId]?.shortName ?? '灵材'}×${h.qty}`)
+      .join(' · ');
+    return {
+      ok: true,
+      jade: rew.jade,
+      summary: `挂机 ${hrs > 0 ? `${hrs}时` : ''}${mins}分：灵石 +${rew.jade} · ${matText}`,
+    };
+  }
+
+  // ---- 仙缘令 50-Tier Battle Pass ----
+  getBattlePassState(): BattlePassSaveState {
+    if (!this.data.battlePass || this.data.battlePass.seasonId !== BATTLE_PASS_SEASON.id) {
+      this.data.battlePass = createDefaultBattlePassState();
+    }
+    return this.data.battlePass;
+  }
+
+  addBattlePassXp(amount: number): { level: number; leveledUp: boolean } {
+    const bp = this.getBattlePassState();
+    const prevLv = getBattlePassLevel(bp.xp).level;
+    bp.xp = Math.min(BATTLE_PASS_SEASON.maxLevel * BATTLE_PASS_SEASON.xpPerLevel, bp.xp + Math.max(0, Math.round(amount)));
+    const nextLv = getBattlePassLevel(bp.xp).level;
+    this.persist();
+    return { level: nextLv, leveledUp: nextLv > prevLv };
+  }
+
+  claimBattlePassLevel(level: number, rng: () => number = Math.random): { ok: boolean; reason: string; gear?: RolledGearItem } {
+    const bp = this.getBattlePassState();
+    const curLv = getBattlePassLevel(bp.xp).level;
+    if (level < 1 || level > curLv) return { ok: false, reason: `仙缘令尚未达到 Lv.${level}` };
+    if (bp.claimedLevels.includes(level)) return { ok: false, reason: '该阶奖励已领取' };
+    const tier = BATTLE_PASS_TIERS[level - 1];
+    if (!tier) return { ok: false, reason: '奖励不存在' };
+
+    bp.claimedLevels.push(level);
+    if (tier.jade) this.data.jade += tier.jade;
+    if (tier.materialId && tier.materialQty) this.addMaterial(tier.materialId, tier.materialQty);
+    let gear: RolledGearItem | undefined;
+    if (tier.gearRarity) {
+      gear = rollEquipmentDrop({ tier: tier.gearRarity === 'legendary' ? 3 : 2, guaranteedMinRarity: tier.gearRarity, source: `仙缘令Lv.${level}`, rng });
+      this.addRolledItem(gear);
+    }
+    if (tier.skinId && !this.data.ownedItems.includes(tier.skinId)) {
+      this.data.ownedItems.push(tier.skinId);
+    }
+    this.persist();
+    return { ok: true, reason: `领取仙缘令 Lv.${level}：${tier.label}`, gear };
+  }
+
+  // ---- 三卷图鉴 (Bestiary / Weapons / Herbals) ----
+  recordBestiaryKill(enemyName: string, worldBossId?: string): string | null {
+    if (!this.data.defeatedBestiary) this.data.defeatedBestiary = [];
+    for (const entry of BESTIARY_ENTRIES) {
+      if (this.data.defeatedBestiary.includes(entry.id)) continue;
+      const matched = entry.matchTokens.some((tok) => enemyName.includes(tok) || (worldBossId && worldBossId.includes(tok)));
+      if (matched) {
+        this.data.defeatedBestiary.push(entry.id);
+        this.persist();
+        return entry.name;
+      }
+    }
+    return null;
+  }
+
+  getCodexSummary(): CodexSummary {
+    return computeCodexSummary({
+      defeatedBestiaryIds: this.data.defeatedBestiary ?? [],
+      ownedItems: this.data.ownedItems,
+      inventoryTemplateIds: this.data.inventory.map((g) => g.templateId),
+      materials: this.data.materials ?? {},
+      elixirsTaken: this.data.elixirCounts ?? {},
+      clearedStagesCount: Object.keys(this.data.cleared).length,
+    });
+  }
+
+  // ---- 1v1 Ladder & Friends / Recent Peers ----
+  getLadderState(): LadderSaveState {
+    if (!this.data.ladder) this.data.ladder = createDefaultLadderState();
+    return this.data.ladder;
+  }
+
+  recordLadderResult(won: boolean, oppElo?: number) {
+    const st = this.getLadderState();
+    const res = applyLadderMatchResult(st, won, oppElo);
+    this.addBattlePassXp(won ? 55 : 20);
+    this.persist();
+    return res;
+  }
+
+  getSocialPlayers(): SocialPlayerEntry[] {
+    if (!this.data.socialPlayers) this.data.socialPlayers = [];
+    return this.data.socialPlayers;
+  }
+
+  recordRecentPeer(name: string, heroId: PlayableHeroId, mode: 'coop' | 'solo', roomCode: string): void {
+    const list = this.getSocialPlayers();
+    const cleanName = name.trim().slice(0, 16) || '蜀山同门';
+    const existing = list.find((p) => p.name === cleanName);
+    if (existing) {
+      existing.heroId = heroId;
+      existing.mode = mode;
+      existing.lastRoomCode = roomCode;
+      existing.lastPlayedAt = Date.now();
+      existing.gamesTogether += 1;
+    } else {
+      list.unshift({
+        id: `peer_${Date.now().toString(36)}_${Math.floor(Math.random() * 9999)}`,
+        name: cleanName,
+        heroId,
+        mode,
+        lastRoomCode: roomCode,
+        lastPlayedAt: Date.now(),
+        isFriend: false,
+        gamesTogether: 1,
+      });
+      if (list.length > 24) list.length = 24;
+    }
+    this.persist();
+  }
+
+  toggleFriend(id: string): boolean {
+    const entry = this.getSocialPlayers().find((p) => p.id === id);
+    if (!entry) return false;
+    entry.isFriend = !entry.isFriend;
+    this.persist();
+    return entry.isFriend;
+  }
+
+  // ---- Contextual Tutorials & Cloud Sync ----
+  getCompletedTutorials(): string[] {
+    return [...(this.data.completedTutorials ?? [])];
+  }
+
+  markTutorialCompleted(stepId: string, rewardJade: number): boolean {
+    if (!this.data.completedTutorials) this.data.completedTutorials = [];
+    if (this.data.completedTutorials.includes(stepId)) return false;
+    this.data.completedTutorials.push(stepId);
+    this.data.jade += rewardJade;
+    this.addBattlePassXp(20);
+    this.persist();
+    return true;
+  }
+
+  importCloudSave(raw: CampaignSaveData): boolean {
+    if (!raw || typeof raw !== 'object' || !raw.cleared) return false;
+    try {
+      window.localStorage.setItem(SAVE_KEY, JSON.stringify(raw));
+      this.data = this.load();
+      this.data.cloudUpdatedAt = Date.now();
+      this.persist();
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
