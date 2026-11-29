@@ -21,6 +21,7 @@ export interface PlatformProfile {
   readonly worldGuideChestHint: string;
   readonly worldGuideOrbHint: string;
   readonly talismanSectionTitle: string;
+  readonly dlgTalismanLabel?: string;
   readonly talismanEquippedToast: (name: string) => string;
   readonly talismanSlotTitle: (name: string, desc: string) => string;
   readonly orbOfferHint: (availOrbs: number) => string;
@@ -43,6 +44,7 @@ const FALLBACK_DESKTOP_PROFILE: PlatformProfile = {
   worldGuideChestHint: '靠近按 G 开启宝箱',
   worldGuideOrbHint: '按 B 御剑靠近自动吸收',
   talismanSectionTitle: '随身法宝 · 召唤师技能（快捷键 T）',
+  dlgTalismanLabel: '随身法宝 [T]：',
   talismanEquippedToast: (name) => `已装备随身法宝【${name}】（快捷键 T）`,
   talismanSlotTitle: (name, desc) => `${name}：${desc}（快捷键 T）`,
   orbOfferHint: (availOrbs) => `可献灵珠：${availOrbs} 颗（亦可在传送锚点旁按 G 供奉）`,
@@ -74,4 +76,119 @@ export function setActivePlatformProfile(profile: PlatformProfile): void {
 
 export function getActivePlatformProfile(): PlatformProfile {
   return activeProfile;
+}
+
+/**
+ * Strips or translates desktop-only keycaps, shortcuts, and mouse/WASD copy
+ * into pure touch/mobile Xianxia terminology. Safe to call on any dynamic UI string.
+ */
+export function sanitizeMobileCopy(text: string): string {
+  if (!text) return text;
+  return text
+    // Specific composite desktop strings first
+    .replace(/随身法宝\s*\[T\]/g, '随身法宝')
+    .replace(/（快捷键\s*[A-Z]）|\(快捷键\s*[A-Z]\)/g, '')
+    .replace(/\s*[（(][GVBF][)）]/g, '')
+    .replace(/\[J\s*\/\s*鼠标左键\]/g, '【出剑】')
+    .replace(/\[K\s*\/\s*右键\]/g, '【弹反】')
+    .replace(/\[Space\s*\/\s*Shift\]/g, '【闪避】')
+    .replace(/按\s*\[Q\]/g, '点击【一技能】')
+    .replace(/按\s*\[E\]/g, '点击【二技能】')
+    .replace(/按\s*\[R\]/g, '点击【大招】')
+    .replace(/按\s*\[T\]/g, '点击【法宝】')
+    .replace(/按\s*\[F\]/g, '点击【灵葫】')
+    // Skill labels with bracketed/parenthesized keycaps
+    .replace(/(一技能|御剑术?)\s*[\[（(]Q[\]）)]/g, '$1')
+    .replace(/(二技能|万剑诀?)\s*[\[（(]E[\]）)]/g, '$1')
+    .replace(/(终极奥义|天剑)\s*[\[（(]R[\]）)]/g, '$1')
+    .replace(/(随身法宝|法宝)\s*[\[（(]T[\]）)]/g, '$1')
+    .replace(/(灵葫)\s*[\[（(]F[\]）)]/g, '$1')
+    .replace(/[\[（(]Q[\]）)]\s*/g, '')
+    .replace(/[\[（(]E[\]）)]\s*/g, '')
+    .replace(/[\[（(]R[\]）)]\s*/g, '')
+    .replace(/[\[（(]T[\]）)]\s*/g, '')
+    .replace(/[\[（(]F[\]）)]\s*/g, '')
+    .replace(/\[(?:G|V|B|J|K)\]\s*/g, '')
+    // Q/E/R skill phrasing
+    .replace(/Q\s*\/\s*E\s*\/\s*R\s*技能/g, '一/二技能与终极大招')
+    .replace(/Q\s*\/\s*E/g, '御剑/万剑')
+    .replace(/Q\s*→\s*Q\s*追影/g, '踏剑追影')
+    .replace(/Q\s*追影/g, '御剑追影')
+    .replace(/重置\s*Q/g, '刷新一技能')
+    .replace(/林月如\s*E/g, '林月如斩龙诀')
+    .replace(/Q\s*技/g, '一技能')
+    .replace(/E\s*技/g, '二技能')
+    .replace(/R\s*技/g, '终极奥义')
+    .replace(/(?<![A-Za-z0-9_])Q\s*(冷却|伤害|范围)/g, '一技能$1')
+    .replace(/(?<![A-Za-z0-9_])E\s*(冷却|伤害|范围)/g, '二技能$1')
+    .replace(/(?<![A-Za-z0-9_])R\s*(冷却|伤害|范围)/g, '奥义$1')
+    // Action key prompts
+    .replace(/按\s*G\s*键?/g, '点击「互动」')
+    .replace(/按\s*V\s*键?/g, '点击「骑马」')
+    .replace(/按\s*B\s*键?/g, '点击「御剑」')
+    .replace(/按\s*T\s*键?/g, '点击「法宝」')
+    .replace(/按\s*Q\s*键?/g, '点击「一技能」')
+    .replace(/按\s*E\s*键?/g, '点击「二技能」')
+    .replace(/按\s*R\s*键?/g, '点击「大招」')
+    .replace(/按\s*F\s*键?/g, '点击「灵葫」')
+    .replace(/左键\s*\/\s*J|鼠标左键/g, '「出剑」')
+    .replace(/K\s*\/\s*右键|鼠标右键/g, '「弹反」')
+    .replace(/Space\s*\/\s*Shift/g, '「闪避」')
+    .replace(/\bSpace\b/g, '「闪避」')
+    .replace(/\bShift\b/g, '「闪避」')
+    .replace(/经典\s*WASD|WASD/g, '摇杆移动')
+    .replace(/联盟鼠标/g, '触控模式')
+    .replace(/鼠标滚轮/g, '双指缩放')
+    .replace(/鼠标/g, '触控')
+    .replace(/左键/g, '轻点')
+    .replace(/右键/g, '格挡')
+    .replace(/中键/g, '双指')
+    .replace(/电脑端/g, '当前端')
+    .replace(/快捷键/g, '快捷操作');
+}
+
+/** Formats UI copy according to the active platform (pure mobile copy on Mobile, unchanged on Desktop). */
+export function formatPlatformCopy(text: string): string {
+  return activeProfile.isMobile ? sanitizeMobileCopy(text) : text;
+}
+
+const TELEMETRY_HERO_NAMES: Record<string, string> = {
+  xiaoyao: '李逍遥',
+  linger: '赵灵儿',
+  yueru: '林月如',
+  xuanying: '玄影',
+};
+
+const TELEMETRY_SKILL_NAMES: Record<string, { Q: string; E: string; R: string }> = {
+  xiaoyao: { Q: '御剑术', E: '万剑诀', R: '天剑降世' },
+  linger: { Q: '风雪冰天', E: '雷动九天', R: '五气朝元' },
+  yueru: { Q: '七诀剑气', E: '斩龙诀', R: '乾坤一掷' },
+  xuanying: { Q: '踏雪寻影', E: '流云影舞', R: '影杀千重' },
+};
+
+const TELEMETRY_TALISMAN_NAMES: Record<string, string> = {
+  flash: '缩地成寸',
+  cleanse: '清心咒',
+  smite: '天雷符',
+  aegis: '护体金光',
+};
+
+/** Formats internal telemetry skill keys (e.g. `xiaoyao:Q`, `talisman:flash`) into localized platform-safe labels. */
+export function formatTelemetrySkillLabel(raw: string): string {
+  if (!raw) return '普攻';
+  const isMob = activeProfile.isMobile;
+  if (raw.startsWith('talisman:')) {
+    const tid = raw.slice('talisman:'.length);
+    const tName = TELEMETRY_TALISMAN_NAMES[tid] ?? tid;
+    return isMob ? `法宝 · ${tName}` : `法宝 · ${tName} [T]`;
+  }
+  const m = raw.match(/^([a-z_]+):(Q|E|R)$/i);
+  if (m) {
+    const heroId = m[1];
+    const slot = m[2].toUpperCase() as 'Q' | 'E' | 'R';
+    const heroName = TELEMETRY_HERO_NAMES[heroId] ?? heroId;
+    const skillName = TELEMETRY_SKILL_NAMES[heroId]?.[slot] ?? (slot === 'Q' ? '一技能' : slot === 'E' ? '二技能' : '终极奥义');
+    return isMob ? `${heroName} · ${skillName}` : `${heroName} · ${skillName} [${slot}]`;
+  }
+  return formatPlatformCopy(raw);
 }

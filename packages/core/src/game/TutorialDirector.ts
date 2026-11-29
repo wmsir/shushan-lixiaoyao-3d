@@ -1,4 +1,4 @@
-import { getActivePlatformProfile } from '../platform/PlatformProfile';
+import { formatPlatformCopy, getActivePlatformProfile } from '../platform/PlatformProfile';
 
 export interface TutorialStepDef {
   id: string;
@@ -94,7 +94,7 @@ export class TutorialDirector {
       if (s.stageId === this.activeStageId && !this.completed.has(s.id)) {
         return {
           ...s,
-          prompt: profile.tutorialPrompts[s.id] ?? s.prompt,
+          prompt: profile.tutorialPrompts[s.id] ?? formatPlatformCopy(s.prompt),
         };
       }
     }

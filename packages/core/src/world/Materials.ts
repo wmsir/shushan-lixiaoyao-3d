@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import arenaStoneUrl from '../assets/env/arena-stone.jpg';
+import arenaStoneNrmUrl from '../assets/env/arena-stone-nrm.jpg';
 
 function hash2(x: number, y: number): number {
   const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
@@ -132,6 +134,48 @@ export function createCourtyardStoneMaps(): {
     map: wrap(albedoC, true),
     bumpMap: wrap(bumpC, false),
     roughnessMap: wrap(roughC, false),
+  };
+}
+
+/**
+ * Loads the AAA carved celadon-bluestone courtyard pavement albedo + Sobel tangent-space normal map
+ * with THREE.MirroredRepeatWrapping so flagstones tile seamlessly across the entire sword court.
+ */
+export function createArenaStonePbrMaps(onReady?: () => void): {
+  map: THREE.Texture;
+  normalMap: THREE.Texture;
+  roughnessMap: THREE.CanvasTexture;
+} {
+  const fallback = createCourtyardStoneMaps();
+  const loader = new THREE.TextureLoader();
+  let loadedCount = 0;
+  const markLoaded = () => {
+    loadedCount += 1;
+    if (loadedCount >= 2) onReady?.();
+  };
+
+  const configure = (tex: THREE.Texture, srgb: boolean) => {
+    tex.wrapS = THREE.MirroredRepeatWrapping;
+    tex.wrapT = THREE.MirroredRepeatWrapping;
+    tex.repeat.set(7, 7);
+    tex.anisotropy = 8;
+    tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  const map = configure(loader.load(arenaStoneUrl, markLoaded, undefined, () => {}), true);
+  const normalMap = configure(loader.load(arenaStoneNrmUrl, markLoaded, undefined, () => {}), false);
+  fallback.roughnessMap.wrapS = THREE.MirroredRepeatWrapping;
+  fallback.roughnessMap.wrapT = THREE.MirroredRepeatWrapping;
+  fallback.roughnessMap.repeat.set(7, 7);
+  fallback.map.dispose();
+  fallback.bumpMap.dispose();
+
+  return {
+    map,
+    normalMap,
+    roughnessMap: fallback.roughnessMap,
   };
 }
 
@@ -514,33 +558,32 @@ export function createShushanSkyDome(panoramaUrl?: string): THREE.Mesh {
 
         vec3 col = baseSky;
         if (uHasPanorama > 0.5) {
-          vec3 pano = texture2D(uPanorama, vUv).rgb;
-          // Sunlit Honor-of-Kings panorama clarity lift so painted clouds, waterfalls & golden pagodas shine!
-          vec3 crispPano = pano * 1.22 + vec3(0.045, 0.068, 0.084);
-          col = mix(baseSky, crispPano, 0.84);
+          // Shift equirectangular V slightly upward so peaks, moon, volcano clouds, thunder palace & star nebula frame the combat & lobby horizon
+          float panoV = clamp(vUv.y * 0.92 + 0.14, 0.005, 0.995);
+          vec3 pano = texture2D(uPanorama, vec2(vUv.x, panoV)).rgb;
+          // Preserve each chapter panorama's true painted palette (sunlit jade, moonlit ravine, volcano, thunder palace, star sea)
+          vec3 crispPano = pano * 1.08;
+          col = mix(baseSky, crispPano, 0.97);
 
-          vec3 driftTint = mix(vec3(1.0, 0.92, 0.76), vec3(0.72, 0.96, 0.98), smoothstep(0.04, 0.34, d.y));
-          col += driftTint * cloudWisp * 0.14;
+          vec3 driftTint = mix(vec3(1.0, 0.94, 0.82), vec3(0.76, 0.95, 1.0), smoothstep(0.04, 0.36, d.y));
+          col += driftTint * cloudWisp * 0.055;
 
-          float az = atan(d.z, d.x);
+          float az = atan(d.z, d.x + 1e-5);
           float auroraWave = sin(az * 4.0 + uTime * 0.28 + sin(az * 7.0 - uTime * 0.18) * 0.7) * 0.5 + 0.5;
-          float auroraMask = smoothstep(0.04, 0.20, d.y) * smoothstep(0.48, 0.18, d.y) * pow(auroraWave, 2.2);
+          float auroraMask = smoothstep(0.08, 0.24, d.y) * smoothstep(0.52, 0.22, d.y) * pow(auroraWave, 2.4);
           vec3 auroraCol = mix(vec3(0.42, 0.94, 0.86), vec3(1.0, 0.88, 0.58), 0.5 + 0.5 * sin(az * 2.0 + uTime * 0.15));
-          col += auroraCol * auroraMask * 0.12;
-
-          col += vec3(1.0, 0.90, 0.70) * horizonGlow * 0.14;
-          col += vec3(0.84, 0.94, 1.0) * moonCorona * 0.28 + vec3(1.0, 0.96, 0.84) * moonCore * 0.34;
+          col += auroraCol * auroraMask * 0.05;
         } else {
           col += vec3(0.74, 0.92, 1.0) * moonCorona + vec3(1.0, 0.96, 0.84) * moonCore;
           col = mix(col, vec3(1.10, 1.06, 0.96), moonDisc);
         }
 
-        if (d.y > 0.20) {
-          float upperMask = smoothstep(0.20, 0.55, d.y);
+        if (d.y > 0.22) {
+          float upperMask = smoothstep(0.22, 0.58, d.y);
           vec2 starUv1 = floor(d.xz / (d.y + 0.36) * 96.0);
           float sh1 = hash(starUv1);
-          float s1 = smoothstep(0.9945, 0.9994, sh1) * (0.55 + 0.45 * sin(uTime * 2.4 + sh1 * 72.0));
-          col += vec3(0.92, 0.98, 1.08) * s1 * upperMask * 0.45;
+          float s1 = smoothstep(0.995, 0.9994, sh1) * (0.55 + 0.45 * sin(uTime * 2.4 + sh1 * 72.0));
+          col += vec3(0.92, 0.98, 1.08) * s1 * upperMask * 0.32;
         }
 
         gl_FragColor = vec4(col * uSkyTint + uSkyAdd * smoothstep(0.65, -0.18, d.y), 1.0);
@@ -568,8 +611,20 @@ export function createShushanSkyDome(panoramaUrl?: string): THREE.Mesh {
   }
 
   const mesh = new THREE.Mesh(geo, mat);
+  mesh.rotation.y = Math.PI * 0.5;
   mesh.frustumCulled = false;
   return mesh;
+}
+
+export function applySkyDomeTexture(skyDome: THREE.Mesh, tex: THREE.Texture | null): void {
+  const mat = skyDome.material as THREE.ShaderMaterial;
+  if (!mat?.uniforms) return;
+  if (tex) {
+    mat.uniforms.uPanorama.value = tex;
+    mat.uniforms.uHasPanorama.value = 1;
+  } else {
+    mat.uniforms.uHasPanorama.value = 0;
+  }
 }
 
 /**

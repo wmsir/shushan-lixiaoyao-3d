@@ -36,17 +36,17 @@ export function evalAnimeHeadSurface(
   const jawStrength = options?.jawStrength ?? (isBoss ? 1.18 : isFemale ? 0.72 : 1.0);
   const browDepth = options?.browDepth ?? (isBoss ? 1.24 : isFemale ? 0.56 : 0.90);
 
-  // 1. Balanced compact 3D anime cranium proportions (petite delicate oval for female heroines!)
-  let x = vx * (isBoss ? 0.095 : isFemale ? 0.088 : 0.093);
-  let y = vy * (isBoss ? 0.110 : isFemale ? 0.101 : 0.106);
-  let z = vz * (isBoss ? 0.100 : isFemale ? 0.094 : 0.098);
+  // 1. Balanced compact 3D Donghua anime cranium (softer fuller sweetheart oval for female heroines!)
+  let x = vx * (isBoss ? 0.095 : isFemale ? 0.094 : 0.095);
+  let y = vy * (isBoss ? 0.110 : isFemale ? 0.100 : 0.104);
+  let z = vz * (isBoss ? 0.100 : isFemale ? 0.095 : 0.098);
 
   // Full smooth upper cranium dome for lush anime hair volume
   if (vy > 0.18) {
     const crownT = clamp((vy - 0.18) / 0.82, 0, 1);
     const domeLift = Math.sin(crownT * Math.PI * 0.5);
-    x *= 1.0 + domeLift * 0.042;
-    z *= 1.0 + domeLift * 0.032;
+    x *= 1.0 + domeLift * (isFemale ? 0.048 : 0.042);
+    z *= 1.0 + domeLift * 0.034;
   }
 
   // Rounded natural occipital back skull (vz < 0)
@@ -59,96 +59,96 @@ export function evalAnimeHeadSurface(
   if (vy > 0.08 && vy < 0.56 && Math.abs(vx) > 0.64) {
     const tMask =
       Math.exp(-Math.pow((vy - 0.30) / 0.22, 2)) * clamp((Math.abs(vx) - 0.64) / 0.36, 0, 1);
-    x *= 1.0 - tMask * 0.026;
+    x *= 1.0 - tMask * (isFemale ? 0.018 : 0.026);
   }
 
-  // 2. Crisp Heroic V-Line Anime Jawline & Compact Tapered Chin (vy < -0.16)
+  // 2. Graceful Sweetheart V-Jawline (soft rounded cheeks for females, crisp heroic V-jaw for males)
   if (vy < -0.16) {
     const jawT = clamp((-vy - 0.16) / 0.84, 0, 1);
     const frontFactor = clamp(vz * 0.52 + 0.48, 0, 1);
-    // Smooth crisp anime V-jaw tapering neatly to a refined chin (not long/pointy-egg!)
-    const vTaper = Math.pow(jawT, 1.16) * (isBoss ? 0.36 : 0.46) * (0.48 + 0.52 * frontFactor);
+    const vTaper = Math.pow(jawT, isFemale ? 1.26 : 1.16) * (isBoss ? 0.36 : isFemale ? 0.37 : 0.43) * (0.50 + 0.50 * frontFactor);
     x *= 1.0 - vTaper;
 
-    // Subtle handsome anime jaw corner for crisp 3/4 & side profile
+    // Subtle handsome anime jaw corner ONLY for males/bosses (females stay silky-smooth cheek-to-chin!)
     const gonial =
       Math.exp(-Math.pow((Math.abs(vx) - 0.66) / 0.22, 2)) *
       Math.exp(-Math.pow((vy + 0.52) / 0.18, 2));
-    x += Math.sign(vx) * gonial * 0.0044 * jawStrength;
+    x += Math.sign(vx) * gonial * (isFemale ? 0.0008 : 0.0040) * jawStrength;
 
-    // Clean sculpted anime chin (compact vertical height, slight crisp forward projection)
+    // Delicate compact sculpted anime chin
     if (vz > 0.10) {
       const chin =
-        Math.exp(-Math.pow(vx / (isBoss ? 0.30 : 0.24), 2)) *
+        Math.exp(-Math.pow(vx / (isBoss ? 0.30 : isFemale ? 0.26 : 0.24), 2)) *
         Math.exp(-Math.pow((vy + 0.86) / 0.18, 2));
-      z += chin * (isBoss ? 0.0115 : 0.0102) * jawStrength;
-      y += (1 - chin) * 0.002 * jawT;
+      z += chin * (isBoss ? 0.0115 : isFemale ? 0.0076 : 0.0098) * jawStrength;
+      y += (1 - chin) * (isFemale ? 0.0014 : 0.002) * jawT;
     }
 
-    // Crisp sub-chin jaw underside tuck so side profile jawline reads sharp & athletic
+    // Crisp sub-chin jaw underside tuck so 3/4 & side profile jawline reads refined
     if (vz < 0.28 && vy < -0.58) {
       const underT = clamp((-vy - 0.58) / 0.42, 0, 1) * clamp((0.28 - vz) / 0.68, 0, 1);
       y += underT * 0.012;
     }
   }
 
-  // 3. Clean Stylized Donghua Front Face (vz > 0.05) — landmarks centered at true anime midpoint (eyeVy = -0.09)!
+  // 3. Clean Stylized Donghua Front Face (vz > 0.05) — landmarks calibrated cleanly to eyeVy = -0.108 (female) / -0.094 (male)
   if (vz > 0.05) {
     const fMask = clamp((vz - 0.05) / 0.45, 0, 1);
+    const eyeMidVy = isFemale ? -0.108 : -0.094;
 
-    // Gently flattened front eye-plane so anime eyes read wide, expressive, and clear in front & 3/4 view
+    // Gently flattened front eye-plane so anime eyes read large, soulful, and distortion-free in front & 3/4 view
     const eyePlane =
-      Math.exp(-Math.pow(vx / 0.66, 2)) *
-      Math.exp(-Math.pow((vy + 0.09) / 0.25, 2));
-    z -= eyePlane * 0.0036 * fMask;
+      Math.exp(-Math.pow(vx / 0.68, 2)) *
+      Math.exp(-Math.pow((vy - eyeMidVy) / 0.26, 2));
+    z -= eyePlane * (isFemale ? 0.0042 : 0.0036) * fMask;
 
-    // Subtle smooth brow plane above eyes (vy ≈ +0.11)
+    // Subtle smooth brow plane above eyes
     const browArch =
-      Math.exp(-Math.pow((vy - 0.11) / 0.095, 2)) *
+      Math.exp(-Math.pow((vy - 0.10) / 0.095, 2)) *
       Math.exp(-Math.pow(vx / 0.60, 2));
-    z += browArch * (isBoss ? 0.0072 : 0.0032) * browDepth * fMask;
+    z += browArch * (isBoss ? 0.0072 : isFemale ? 0.0022 : 0.0032) * browDepth * fMask;
 
-    // Shallow smooth anime eye-bed recess aligned cleanly at eyeVy = -0.090
+    // Shallow smooth anime eye-bed recess aligned cleanly at eyeMidVy
     const sockL =
-      Math.exp(-Math.pow((vx + 0.375) / 0.185, 2)) *
-      Math.exp(-Math.pow((vy + 0.090) / 0.098, 2));
+      Math.exp(-Math.pow((vx + 0.376) / 0.20, 2)) *
+      Math.exp(-Math.pow((vy - eyeMidVy) / 0.115, 2));
     const sockR =
-      Math.exp(-Math.pow((vx - 0.375) / 0.185, 2)) *
-      Math.exp(-Math.pow((vy + 0.090) / 0.098, 2));
-    z -= 0.0034 * (sockL + sockR) * fMask;
+      Math.exp(-Math.pow((vx - 0.376) / 0.20, 2)) *
+      Math.exp(-Math.pow((vy - eyeMidVy) / 0.115, 2));
+    z -= (isFemale ? 0.0026 : 0.0032) * (sockL + sockR) * fMask;
 
-    // Soft youthful anime high-cheek fullness below outer eyes (vy ≈ -0.30)
+    // Soft youthful anime apple-cheek fullness below outer eyes
     const cheekL =
-      Math.exp(-Math.pow((vx + 0.48) / 0.24, 2)) *
-      Math.exp(-Math.pow((vy + 0.30) / 0.18, 2));
+      Math.exp(-Math.pow((vx + 0.47) / 0.25, 2)) *
+      Math.exp(-Math.pow((vy + 0.30) / 0.19, 2));
     const cheekR =
-      Math.exp(-Math.pow((vx - 0.48) / 0.24, 2)) *
-      Math.exp(-Math.pow((vy + 0.30) / 0.18, 2));
-    z += 0.0046 * (cheekL + cheekR) * fMask;
+      Math.exp(-Math.pow((vx - 0.47) / 0.25, 2)) *
+      Math.exp(-Math.pow((vy + 0.30) / 0.19, 2));
+    z += (isFemale ? 0.0058 : 0.0046) * (cheekL + cheekR) * fMask;
 
-    // Crisp, refined small sculpted anime nose bridge (vy = -0.04 down to tip at vy = -0.34)
-    const noseWidth = isBoss ? 0.076 : 0.062;
+    // Delicate petite anime nose bridge for females (zero heavy protruding snout!), crisp nose for males
+    const noseWidth = isBoss ? 0.076 : isFemale ? 0.052 : 0.060;
     const noseProfile = Math.exp(-Math.pow(vx / noseWidth, 2));
-    const noseT = clamp((-0.02 - vy) / 0.34, 0, 1);
-    const noseBridge = vy > -0.36 && vy < -0.02 ? Math.pow(Math.sin(noseT * Math.PI * 0.85), 1.05) : 0;
+    const noseT = clamp((-0.05 - vy) / 0.31, 0, 1);
+    const noseBridge = vy > -0.36 && vy < -0.05 ? Math.pow(Math.sin(noseT * Math.PI * 0.85), 1.05) : 0;
     const noseTip =
-      Math.exp(-Math.pow(vx / (isBoss ? 0.080 : 0.066), 2)) *
-      Math.exp(-Math.pow((vy + 0.340) / 0.064, 2));
+      Math.exp(-Math.pow(vx / (isBoss ? 0.080 : isFemale ? 0.054 : 0.064), 2)) *
+      Math.exp(-Math.pow((vy + 0.345) / 0.060, 2));
     const underNose =
-      Math.exp(-Math.pow(vx / 0.092, 2)) *
-      Math.exp(-Math.pow((vy + 0.435) / 0.046, 2));
+      Math.exp(-Math.pow(vx / 0.084, 2)) *
+      Math.exp(-Math.pow((vy + 0.435) / 0.044, 2));
     z +=
-      (noseProfile * noseBridge * (isBoss ? 0.0115 : 0.0102) +
-        noseTip * (isBoss ? 0.0160 : 0.0148) -
-        underNose * 0.0028) *
+      (noseProfile * noseBridge * (isBoss ? 0.0115 : isFemale ? 0.0068 : 0.0094) +
+        noseTip * (isBoss ? 0.0160 : isFemale ? 0.0108 : 0.0140) -
+        underNose * (isFemale ? 0.0020 : 0.0026)) *
       fMask;
 
-    // Subtle crisp anime upper/lower lip silhouette for charming side profile (mouth at vy = -0.58)
-    const mouthW = Math.exp(-Math.pow(vx / 0.185, 2));
-    const upperLip = mouthW * Math.exp(-Math.pow((vy + 0.555) / 0.038, 2));
-    const lowerLip = mouthW * Math.exp(-Math.pow((vy + 0.625) / 0.042, 2));
-    const chinHollow = mouthW * Math.exp(-Math.pow((vy + 0.720) / 0.048, 2));
-    z += (upperLip * 0.0036 + lowerLip * 0.0032 - chinHollow * 0.0026) * fMask;
+    // Soft delicate sculpted upper/lower lip silhouette for charming 3/4 & side profile (mouth at vy = -0.58)
+    const mouthW = Math.exp(-Math.pow(vx / (isFemale ? 0.175 : 0.185), 2));
+    const upperLip = mouthW * Math.exp(-Math.pow((vy + 0.555) / 0.036, 2));
+    const lowerLip = mouthW * Math.exp(-Math.pow((vy + 0.620) / 0.040, 2));
+    const chinHollow = mouthW * Math.exp(-Math.pow((vy + 0.715) / 0.048, 2));
+    z += (upperLip * 0.0034 + lowerLip * 0.0034 - chinHollow * 0.0024) * fMask;
   }
 
   return new THREE.Vector3(x, y, z);
@@ -243,10 +243,11 @@ export function createAnimeHairCapGeometry(options?: {
 
       const p = evalAnimeHeadSurface(vx, vy, vz, headOpts);
 
-      // Lush anime hair crown & occiput volume, cleanly hugging nape/temples at hairline edge
+      // Lush anime hair crown & occiput volume, tucking smoothly into forehead hairline & nape (ZERO helmet visor lip!)
       const backWeight = clamp(-cosP * 0.5 + 0.5, 0, 1);
-      const edgeTuck = tv > 0.88 ? THREE.MathUtils.lerp(1.0, 0.44, (tv - 0.88) / 0.12) : 1.0;
-      const crownFull = 0.86 + 0.48 * Math.sin(tv * Math.PI * 0.84) + backWeight * 0.38 * tv;
+      const frontRimTuck = clamp((cosP - 0.25) / 0.75, 0, 1) * clamp((tv - 0.55) / 0.45, 0, 1);
+      const edgeTuck = (tv > 0.85 ? THREE.MathUtils.lerp(1.0, 0.36, (tv - 0.85) / 0.15) : 1.0) * (1.0 - frontRimTuck * 0.52);
+      const crownFull = 0.82 + 0.44 * Math.sin(tv * Math.PI * 0.82) + backWeight * 0.38 * tv;
       const flowRib = Math.sin(phi * 16.0 + tv * 2.2) * 0.0014 * Math.sin(tv * Math.PI);
       const offset = volLift * crownFull * edgeTuck + flowRib;
 
@@ -312,18 +313,21 @@ export function createAnimeEyeGeometrySet(
   const isFemale = options?.variant === 'female';
   const fierce = options?.fierce ?? options?.variant === 'boss';
 
-  // Classic anime midpoint placement (~47% up from chin to crown — charismatic Genshin Xiao / Li Bai proportion!)
-  const eyeVx0 = side * (fierce ? 0.382 : 0.374);
-  const eyeVy0 = fierce ? -0.070 : -0.090;
+  // Classic Donghua midpoint placement (~45% up from chin to crown for soulful maiden beauty, ~47% for handsome swordsman)
+  const eyeVx0 = side * (fierce ? 0.382 : isFemale ? 0.376 : 0.374);
+  const eyeVy0 = fierce ? -0.070 : isFemale ? -0.108 : -0.094;
   const eyeVz0 = Math.sqrt(Math.max(0.05, 1 - eyeVx0 * eyeVx0 - eyeVy0 * eyeVy0));
   const center = evalAnimeHeadSurface(eyeVx0, eyeVy0, eyeVz0, headOpts);
 
+  const rxNorm = isFemale ? 0.094 : 0.095;
+  const ryNorm = isFemale ? 0.100 : 0.104;
+  const rzNorm = isFemale ? 0.095 : 0.098;
   const projectHead = (vx: number, vy: number, lift: number, relativeToCenter: boolean): THREE.Vector3 => {
     const vz = Math.sqrt(Math.max(0.06, 1 - vx * vx - vy * vy));
     const p = evalAnimeHeadSurface(vx, vy, vz, headOpts);
-    const nx = vx / 0.093;
-    const ny = vy / 0.106;
-    const nz = vz / 0.098;
+    const nx = vx / rxNorm;
+    const ny = vy / ryNorm;
+    const nz = vz / rzNorm;
     const nl = Math.max(1e-4, Math.hypot(nx, ny, nz));
     p.x += (nx / nl) * lift;
     p.y += (ny / nl) * lift;
@@ -332,16 +336,16 @@ export function createAnimeEyeGeometrySet(
     return p;
   };
 
-  // Wider sleek heroic almond (丹凤剑目) for males, sparkling expressive larger anime eyes for female heroines!
-  const halfW = fierce ? 0.186 : isFemale ? 0.214 : 0.196;
-  const halfH = fierce ? 0.078 : isFemale ? 0.114 : 0.092;
-  const tilt = fierce ? 0.026 : isFemale ? 0.014 : 0.018;
+  // Large soulful luminous doe-almond eyes for female heroines, crisp handsome 丹凤剑目 for swordsmen!
+  const halfW = fierce ? 0.186 : isFemale ? 0.248 : 0.220;
+  const halfH = fierce ? 0.080 : isFemale ? 0.150 : 0.112;
+  const tilt = fierce ? 0.026 : isFemale ? 0.016 : 0.022;
 
   const sampleUpperEdge = (u: number): [number, number] => {
     const s = (u - 0.5) * 2.0;
     const vx = eyeVx0 + side * s * halfW;
-    // Sleek poised upper lid arch (flatter across top center so upper iris tucks heroically underneath!)
-    const arch = Math.pow(Math.sin(u * Math.PI), 0.62) * (0.92 + 0.14 * s);
+    // Full open graceful upper lid arch for luminous expressive Donghua eyes
+    const arch = Math.pow(Math.sin(u * Math.PI), isFemale ? 0.54 : 0.60) * (isFemale ? 0.96 + 0.08 * s : 0.94 + 0.12 * s);
     const vy = eyeVy0 + arch * halfH + s * tilt;
     return [vx, vy];
   };
@@ -349,8 +353,8 @@ export function createAnimeEyeGeometrySet(
   const sampleLowerEdge = (u: number): [number, number] => {
     const s = (u - 0.5) * 2.0;
     const vx = eyeVx0 + side * s * halfW;
-    const curve = Math.pow(Math.sin(u * Math.PI), 0.88);
-    const vy = eyeVy0 - curve * halfH * (fierce ? 0.66 : 0.74) + s * (tilt * 0.72);
+    const curve = Math.pow(Math.sin(u * Math.PI), isFemale ? 0.78 : 0.86);
+    const vy = eyeVy0 - curve * halfH * (fierce ? 0.66 : isFemale ? 0.78 : 0.72) + s * (tilt * 0.68);
     return [vx, vy];
   };
 
@@ -397,18 +401,17 @@ export function createAnimeEyeGeometrySet(
     return geo;
   };
 
-  // 1. Curved Ivory Sclera Backing
-  const sclera = buildAlmondPatch(16, 8, 0.0016, 0.0012, true);
+  // 1. Curved Pearl-Ivory Sclera Backing (recessed cleanly behind iris so iris NEVER z-fights or gets clipped!)
+  const sclera = buildAlmondPatch(18, 10, 0.0009, 0.0005, true);
 
-  // 2. Curved 3D Anime Iris Disc — clipped cleanly against the upper eyelid curve so top ~25% tucks under the lash!
+  // 2. Large Sparkling 3D Anime Iris Disc — sitting cleanly (+1.7mm) in front of sclera, tucked under upper lash!
   const buildIrisPatch = (liftBase: number, domeLift: number, radiusScale = 1.0): THREE.BufferGeometry => {
-    const segU = 14;
-    const segV = 14;
-    const irisRx = (fierce ? 0.098 : isFemale ? 0.122 : 0.108) * radiusScale;
-    const irisRy = (fierce ? 0.092 : isFemale ? 0.120 : 0.104) * radiusScale;
-    // Slight inward focus + raised vertical center so top of iris tucks under bold upper lash (confident heroic gaze!)
-    const irisCx = eyeVx0 - side * 0.008;
-    const irisCy = eyeVy0 + (fierce ? 0.010 : 0.014);
+    const segU = 16;
+    const segV = 16;
+    const irisRx = (fierce ? 0.104 : isFemale ? 0.150 : 0.128) * radiusScale;
+    const irisRy = (fierce ? 0.098 : isFemale ? 0.154 : 0.126) * radiusScale;
+    const irisCx = eyeVx0 - side * (isFemale ? 0.005 : 0.007);
+    const irisCy = eyeVy0 + (fierce ? 0.008 : isFemale ? 0.006 : 0.010);
 
     const positions: number[] = [];
     const uvs: number[] = [];
@@ -422,8 +425,7 @@ export function createAnimeEyeGeometrySet(
         const r2 = nx * nx + ny * ny;
         const dome = Math.max(0, 1 - r2) * domeLift;
         const vx = irisCx + nx * irisRx;
-        // Clamp iris top smoothly underneath the upper lid edge so iris NEVER pokes above lash and ZERO white shows on top!
-        const uEye = clamp(((vx - eyeVx0) * side) / (halfW * 2) + 0.5, 0.05, 0.95);
+        const uEye = clamp(((vx - eyeVx0) * side) / (halfW * 2) + 0.5, 0.04, 0.96);
         const [, upperVy] = sampleUpperEdge(uEye);
         const [, lowerVy] = sampleLowerEdge(uEye);
         const rawVy = irisCy + ny * irisRy;
@@ -451,8 +453,8 @@ export function createAnimeEyeGeometrySet(
     return geo;
   };
 
-  const iris = buildIrisPatch(0.0029, 0.0018, 1.0);
-  const cornea = buildIrisPatch(0.0038, 0.0032, 1.04);
+  const iris = buildIrisPatch(0.0026, 0.0014, 1.0);
+  const cornea = buildIrisPatch(0.0041, 0.0016, 1.02);
 
   const buildCurvedRibbon3D = (
     points: Array<{ vx: number; vy: number; halfThickVy: number; lift: number; depth: number }>,
@@ -464,10 +466,10 @@ export function createAnimeEyeGeometrySet(
     for (let i = 0; i < points.length; i++) {
       const pt = points[i];
       const u = i / Math.max(1, points.length - 1);
-      const pBotBack = projectHead(pt.vx, pt.vy - pt.halfThickVy, pt.lift - 0.0006, relative);
+      const pBotBack = projectHead(pt.vx, pt.vy - pt.halfThickVy, pt.lift - 0.0005, relative);
       const pBotFront = projectHead(pt.vx, pt.vy - pt.halfThickVy * 0.85, pt.lift + pt.depth, relative);
       const pTopFront = projectHead(pt.vx, pt.vy + pt.halfThickVy * 0.85, pt.lift + pt.depth, relative);
-      const pTopBack = projectHead(pt.vx, pt.vy + pt.halfThickVy, pt.lift - 0.0006, relative);
+      const pTopBack = projectHead(pt.vx, pt.vy + pt.halfThickVy, pt.lift - 0.0005, relative);
       const ring = [pBotBack, pBotFront, pTopFront, pTopBack];
       for (let k = 0; k < 4; k++) {
         positions.push(ring[k].x, ring[k].y, ring[k].z);
@@ -494,50 +496,53 @@ export function createAnimeEyeGeometrySet(
     return geo;
   };
 
-  // 3. Bold Sleek 3D Upper Eyelash (丹凤剑目 — thick sculpted dark lash curve cleanly capping the top of the iris!)
+  // 3. Silky Refined Curved Winged Upper Eyelash (NEVER a chunky black bar occluding the jewel iris!)
   const upperLashPts: Array<{ vx: number; vy: number; halfThickVy: number; lift: number; depth: number }> = [];
-  const lashSegs = 16;
+  const lashSegs = 18;
   for (let i = 0; i <= lashSegs; i++) {
     const rawU = i / lashSegs;
-    const u = rawU * 1.13;
+    const u = rawU * (isFemale ? 1.15 : 1.12);
     let vx: number;
     let vy: number;
     if (u <= 1.0) {
       [vx, vy] = sampleUpperEdge(u);
     } else {
       const [ox, oy] = sampleUpperEdge(1.0);
-      const wingT = (u - 1.0) / 0.13;
-      vx = ox + side * wingT * 0.036;
-      vy = oy + wingT * (fierce ? 0.026 : 0.020);
+      const wingT = (u - 1.0) / (isFemale ? 0.15 : 0.12);
+      vx = ox + side * wingT * (isFemale ? 0.044 : 0.036);
+      vy = oy + wingT * (fierce ? 0.026 : isFemale ? 0.024 : 0.020);
     }
+    const peakThick = fierce ? 0.022 : isFemale ? 0.0195 : 0.0190;
+    const midThick = fierce ? 0.017 : isFemale ? 0.0155 : 0.0155;
     const thickProfile =
-      u < 0.14
-        ? THREE.MathUtils.lerp(0.008, 0.022, u / 0.14)
-        : u < 0.86
-          ? THREE.MathUtils.lerp(0.022, 0.030, (u - 0.14) / 0.72)
-          : THREE.MathUtils.lerp(0.030, 0.005, (u - 0.86) / 0.27);
+      u < 0.16
+        ? THREE.MathUtils.lerp(0.005, midThick, u / 0.16)
+        : u < 0.84
+          ? THREE.MathUtils.lerp(midThick, peakThick, (u - 0.16) / 0.68)
+          : THREE.MathUtils.lerp(peakThick, 0.0038, (u - 0.84) / (isFemale ? 0.31 : 0.28));
     upperLashPts.push({
       vx,
-      vy: vy + thickProfile * 0.28,
+      vy: vy + thickProfile * 0.45,
       halfThickVy: thickProfile,
-      lift: 0.0042,
-      depth: 0.0030,
+      lift: 0.0044,
+      depth: 0.0016,
     });
   }
   const upperLash = buildCurvedRibbon3D(upperLashPts, true);
 
-  // 4. Crisp 3D Lower Lash Rim (framing lower eye cleanly without looking hollow)
+  // 4. Delicate Whisper-Thin Lower Lash Framing (accenting outer lower eye softly so gaze feels bright & open)
   const lowerLashPts: Array<{ vx: number; vy: number; halfThickVy: number; lift: number; depth: number }> = [];
   for (let i = 0; i <= 10; i++) {
-    const u = THREE.MathUtils.lerp(0.18, 1.02, i / 10);
+    const uStart = isFemale ? 0.30 : 0.22;
+    const u = THREE.MathUtils.lerp(uStart, 1.02, i / 10);
     const [vx, vy] = sampleLowerEdge(Math.min(1, u));
-    const taper = Math.sin(((u - 0.18) / 0.84) * Math.PI);
+    const taper = Math.sin(((u - uStart) / (1.02 - uStart)) * Math.PI);
     lowerLashPts.push({
-      vx: vx + (u > 1 ? side * 0.01 : 0),
-      vy: vy - 0.004,
-      halfThickVy: 0.003 + taper * 0.0075,
-      lift: 0.0035,
-      depth: 0.0018,
+      vx: vx + (u > 1 ? side * 0.008 : 0),
+      vy: vy - 0.003,
+      halfThickVy: 0.0018 + taper * (isFemale ? 0.0038 : 0.0052),
+      lift: 0.0028,
+      depth: 0.0010,
     });
   }
   const lowerLash = buildCurvedRibbon3D(lowerLashPts, true);
@@ -545,43 +550,45 @@ export function createAnimeEyeGeometrySet(
   // 5. Delicate Double-Eyelid Crease Line (双眼皮)
   const foldPts: Array<{ vx: number; vy: number; halfThickVy: number; lift: number; depth: number }> = [];
   for (let i = 0; i <= 10; i++) {
-    const u = THREE.MathUtils.lerp(0.10, 0.96, i / 10);
+    const u = THREE.MathUtils.lerp(0.12, 0.94, i / 10);
     const [vx, vy] = sampleUpperEdge(u);
-    const taper = Math.sin(((u - 0.10) / 0.86) * Math.PI);
+    const taper = Math.sin(((u - 0.12) / 0.82) * Math.PI);
     foldPts.push({
       vx,
-      vy: vy + 0.044 + taper * 0.006,
-      halfThickVy: 0.002 + taper * 0.0035,
-      lift: 0.0018,
-      depth: 0.0012,
+      vy: vy + (isFemale ? 0.032 : 0.036) + taper * 0.005,
+      halfThickVy: 0.0014 + taper * (isFemale ? 0.0024 : 0.0030),
+      lift: 0.0015,
+      depth: 0.0008,
     });
   }
   const eyelidFold = buildCurvedRibbon3D(foldPts, true);
 
-  // 6. Sculpted 3D Heroic Sword Eyebrow (剑眉 — poised firmly above eye at vy ≈ +0.075..+0.155!)
+  // 6. Graceful Slender Willow-Leaf Female Brows (柳叶眉) / Crisp Heroic Sword Brows (剑眉)
   const browPts: Array<{ vx: number; vy: number; halfThickVy: number; lift: number; depth: number }> = [];
-  for (let i = 0; i <= 12; i++) {
-    const t = i / 12;
-    const vx = side * THREE.MathUtils.lerp(fierce ? 0.135 : 0.150, fierce ? 0.635 : 0.620, t);
+  for (let i = 0; i <= 14; i++) {
+    const t = i / 14;
+    const vx = side * THREE.MathUtils.lerp(fierce ? 0.135 : isFemale ? 0.152 : 0.146, fierce ? 0.635 : isFemale ? 0.615 : 0.620, t);
     const archVy = fierce
       ? THREE.MathUtils.lerp(0.055, 0.185, Math.pow(t, 0.86)) - (t > 0.82 ? (t - 0.82) * 0.12 : 0)
-      : THREE.MathUtils.lerp(0.078, 0.158, Math.pow(t, 0.84)) - (t > 0.78 ? (t - 0.78) * 0.11 : 0);
+      : isFemale
+        ? 0.092 + Math.sin(t * Math.PI * 0.86) * 0.046 - (t > 0.68 ? Math.pow((t - 0.68) / 0.32, 1.4) * 0.028 : 0)
+        : THREE.MathUtils.lerp(0.072, 0.144, Math.pow(t, 0.86)) - (t > 0.78 ? (t - 0.78) * 0.11 : 0);
     const halfThick =
-      t < 0.12
-        ? THREE.MathUtils.lerp(isFemale ? 0.009 : 0.015, fierce ? 0.026 : isFemale ? 0.014 : 0.022, t / 0.12)
-        : t < 0.72
+      t < 0.14
+        ? THREE.MathUtils.lerp(isFemale ? 0.0048 : 0.011, fierce ? 0.024 : isFemale ? 0.0088 : 0.0165, t / 0.14)
+        : t < 0.70
           ? THREE.MathUtils.lerp(
-              fierce ? 0.026 : isFemale ? 0.014 : 0.022,
-              fierce ? 0.023 : isFemale ? 0.011 : 0.018,
-              (t - 0.12) / 0.60,
+              fierce ? 0.024 : isFemale ? 0.0088 : 0.0165,
+              fierce ? 0.020 : isFemale ? 0.0068 : 0.0135,
+              (t - 0.14) / 0.56,
             )
-          : THREE.MathUtils.lerp(fierce ? 0.023 : isFemale ? 0.011 : 0.018, 0.003, (t - 0.72) / 0.28);
+          : THREE.MathUtils.lerp(fierce ? 0.020 : isFemale ? 0.0068 : 0.0135, 0.0020, (t - 0.70) / 0.30);
     browPts.push({
       vx,
       vy: archVy,
       halfThickVy: halfThick,
-      lift: 0.0030,
-      depth: 0.0030,
+      lift: 0.0022,
+      depth: 0.0014,
     });
   }
   const brow = buildCurvedRibbon3D(browPts, false);
@@ -599,17 +606,18 @@ export function createAnimeEyeGeometrySet(
 }
 
 /**
- * Clean 512x512 stylized commercial 3D Donghua / Anime face CanvasTexture.
- * Warm peach-ivory skin (#efc2a4 base — NEVER washes out to chalk-grey under studio fill!),
- * warm cheek blush, crisp sculpted anime nose-bridge & tip shading, and a clearly readable
- * confident stylized swordsman mouth calibrated pixel-for-pixel to eyeVy = -0.090 / noseVy = -0.34 / mouthVy = -0.58!
+ * High-res 1024x1024 commercial Chinese Xianxia Donghua / Genshin-inspired face CanvasTexture:
+ * Calibrated rich warm porcelain-peach complexion (NEVER washes out to chalky white under 3-point studio fill!),
+ * soft forehead hair-bangs shadow, warm eyeshadow + glowing tear-trough (卧蚕), diagonal rosy cheek blush (腮红),
+ * refined nose-bridge highlight, glossy gradient cherry/peach lips (点绛唇), and Zhao Linger's crimson-gold lotus mark (眉心花钿)!
  */
 export function createAnimeFaceTexture(style: AnimeFaceStyle): THREE.CanvasTexture {
-  const size = 512;
+  const size = 1024;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
+  const isFemale = style === 'female_linger' || style === 'female_yueru';
 
   const palettes: Record<
     AnimeFaceStyle,
@@ -618,235 +626,407 @@ export function createAnimeFaceTexture(style: AnimeFaceStyle): THREE.CanvasTextu
       foreheadLit: string;
       cheekBlush: string;
       cheekAlpha: number;
+      eyeshadow: string;
       noseShade: string;
       mouthColor: string;
       lipTint: string;
+      lipCore: string;
       jawShade: string;
     }
   > = {
     hero: {
-      base: '#efc2a4',
-      foreheadLit: '#ffe2cc',
-      cheekBlush: '#e37e66',
-      cheekAlpha: 0.25,
-      noseShade: '#c2866a',
-      mouthColor: '#a6564c',
-      lipTint: '#d68274',
-      jawShade: '#cb9478',
+      base: '#e4b394',
+      foreheadLit: '#f6d2ba',
+      cheekBlush: '#dc745e',
+      cheekAlpha: 0.28,
+      eyeshadow: '#be846e',
+      noseShade: '#b87c60',
+      mouthColor: '#9e4c44',
+      lipTint: '#cf7c6e',
+      lipCore: '#b65c52',
+      jawShade: '#c2886c',
     },
     ally: {
-      base: '#eec4a8',
-      foreheadLit: '#ffe4d0',
-      cheekBlush: '#df826c',
-      cheekAlpha: 0.22,
-      noseShade: '#be886e',
-      mouthColor: '#a25850',
-      lipTint: '#d08478',
-      jawShade: '#c8967c',
+      base: '#ca987c',
+      foreheadLit: '#dfbaa2',
+      cheekBlush: '#c86a56',
+      cheekAlpha: 0.26,
+      eyeshadow: '#8c5e54',
+      noseShade: '#9e6850',
+      mouthColor: '#8c3e3a',
+      lipTint: '#be6e62',
+      lipCore: '#a04c46',
+      jawShade: '#a6725a',
     },
     female_linger: {
-      base: '#f9d8c8',
-      foreheadLit: '#fff0e8',
-      cheekBlush: '#f28ca0',
+      base: '#d8a490',
+      foreheadLit: '#ecc2b2',
+      cheekBlush: '#dc5c76',
       cheekAlpha: 0.32,
-      noseShade: '#cf9e90',
-      mouthColor: '#cc6074',
-      lipTint: '#f28ca0',
-      jawShade: '#d8ada0',
+      eyeshadow: '#cc6c78',
+      noseShade: '#b4786a',
+      mouthColor: '#a62c46',
+      lipTint: '#e06880',
+      lipCore: '#c43250',
+      jawShade: '#ba8070',
     },
     female_yueru: {
-      base: '#f6d0ba',
-      foreheadLit: '#ffeae0',
-      cheekBlush: '#f07c86',
+      base: '#d49d84',
+      foreheadLit: '#e8bc9e',
+      cheekBlush: '#da5662',
       cheekAlpha: 0.30,
-      noseShade: '#cc9482',
-      mouthColor: '#c85060',
-      lipTint: '#ee7484',
-      jawShade: '#d4a08e',
+      eyeshadow: '#ca605c',
+      noseShade: '#b0705e',
+      mouthColor: '#a22438',
+      lipTint: '#dc5e6c',
+      lipCore: '#bc2840',
+      jawShade: '#b67864',
     },
     elder_warm: {
-      base: '#e4b896',
-      foreheadLit: '#f6d2b4',
-      cheekBlush: '#cc7a58',
+      base: '#dca884',
+      foreheadLit: '#f0c6a4',
+      cheekBlush: '#c67252',
       cheekAlpha: 0.22,
-      noseShade: '#b27a58',
-      mouthColor: '#8e4e42',
-      lipTint: '#bc7260',
-      jawShade: '#b88262',
+      eyeshadow: '#a87458',
+      noseShade: '#aa7252',
+      mouthColor: '#88483c',
+      lipTint: '#b86c5c',
+      lipCore: '#9c5244',
+      jawShade: '#b27c5c',
     },
     elder: {
-      base: '#e2c5ae',
-      foreheadLit: '#f4dcc8',
-      cheekBlush: '#c28a74',
+      base: '#dcc0a8',
+      foreheadLit: '#f0d6c2',
+      cheekBlush: '#be846e',
       cheekAlpha: 0.16,
-      noseShade: '#ae826c',
-      mouthColor: '#8d584e',
-      lipTint: '#b4786c',
-      jawShade: '#bc9680',
+      eyeshadow: '#a27a6a',
+      noseShade: '#aa7c68',
+      mouthColor: '#8a5248',
+      lipTint: '#b27468',
+      lipCore: '#985c52',
+      jawShade: '#b6907a',
     },
     vanguard: {
-      base: '#d4a484',
-      foreheadLit: '#e8bc9e',
-      cheekBlush: '#ae664a',
+      base: '#d09e7e',
+      foreheadLit: '#e4b698',
+      cheekBlush: '#aa6248',
       cheekAlpha: 0.18,
-      noseShade: '#96664e',
-      mouthColor: '#82463c',
-      lipTint: '#a86454',
-      jawShade: '#a47256',
+      eyeshadow: '#8e624c',
+      noseShade: '#92624a',
+      mouthColor: '#7e4238',
+      lipTint: '#a46050',
+      lipCore: '#8a4c40',
+      jawShade: '#a06e52',
     },
     elite: {
-      base: '#c6aaa0',
-      foreheadLit: '#dac0b6',
-      cheekBlush: '#985656',
+      base: '#c4a69c',
+      foreheadLit: '#d8bcb2',
+      cheekBlush: '#965252',
       cheekAlpha: 0.16,
-      noseShade: '#886660',
-      mouthColor: '#723a3e',
-      lipTint: '#965458',
-      jawShade: '#94726c',
+      eyeshadow: '#825c58',
+      noseShade: '#86625c',
+      mouthColor: '#70383c',
+      lipTint: '#945256',
+      lipCore: '#7a3e42',
+      jawShade: '#906e68',
     },
     boss: {
-      base: '#c2b4c0',
-      foreheadLit: '#d8ccd8',
-      cheekBlush: '#8a586c',
+      base: '#c0b2be',
+      foreheadLit: '#d6cad6',
+      cheekBlush: '#88566a',
       cheekAlpha: 0.14,
-      noseShade: '#826e7e',
-      mouthColor: '#683242',
-      lipTint: '#8a4c5e',
-      jawShade: '#8c7a8c',
+      eyeshadow: '#7a6276',
+      noseShade: '#806c7c',
+      mouthColor: '#663040',
+      lipTint: '#884a5c',
+      lipCore: '#703648',
+      jawShade: '#8a788a',
     },
   };
 
   const pal = palettes[style];
 
-  // 1. Uniform warm peach-ivory anime skin base (matches palette.skin 100% seamlessly on neck, ears, hands!)
+  // 1. Rich uniform warm porcelain-peach anime skin base (seamless with neck, ears, hands!)
   ctx.fillStyle = pal.base;
   ctx.fillRect(0, 0, size, size);
 
-  // 2. Soft luminous anime center-face T-zone lift
-  const tZone = ctx.createRadialGradient(size * 0.5, size * 0.44, size * 0.02, size * 0.5, size * 0.44, size * 0.25);
+  // 2. Soft subtle outer-face oval contour framing so cheeks & jaw feel sculpted, NEVER flat white!
+  const faceVignette = ctx.createRadialGradient(size * 0.5, size * 0.54, size * 0.18, size * 0.5, size * 0.54, size * 0.48);
+  faceVignette.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  faceVignette.addColorStop(1, pal.jawShade);
+  ctx.save();
+  ctx.globalAlpha = isFemale ? 0.24 : 0.28;
+  ctx.fillStyle = faceVignette;
+  ctx.fillRect(0, 0, size, size);
+  ctx.restore();
+
+  // 3. Soft translucent bangs cast-shadow across upper forehead (classic Genshin/Donghua depth secret!)
+  const bangsShadow = ctx.createLinearGradient(0, size * 0.14, 0, size * 0.42);
+  bangsShadow.addColorStop(0, pal.jawShade);
+  bangsShadow.addColorStop(0.55, pal.noseShade);
+  bangsShadow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.save();
+  ctx.globalAlpha = isFemale ? 0.20 : 0.24;
+  ctx.fillStyle = bangsShadow;
+  ctx.fillRect(0, size * 0.14, size, size * 0.28);
+  ctx.restore();
+
+  // 4. Soft luminous center-face T-zone & cheekbone highlight
+  const tZone = ctx.createRadialGradient(size * 0.5, size * 0.48, size * 0.02, size * 0.5, size * 0.48, size * 0.23);
   tZone.addColorStop(0, pal.foreheadLit);
   tZone.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.save();
-  ctx.globalAlpha = 0.36;
+  ctx.globalAlpha = isFemale ? 0.34 : 0.28;
   ctx.fillStyle = tZone;
   ctx.fillRect(0, 0, size, size);
   ctx.restore();
 
-  // 3. Warm living Donghua peach blush across cheek highs (aligned to cheek vy=-0.30 -> canvasY ≈ 0.622)
-  for (const cx of [0.29, 0.71]) {
-    const blush = ctx.createRadialGradient(size * cx, size * 0.620, size * 0.01, size * cx, size * 0.620, size * 0.135);
-    blush.addColorStop(0, pal.cheekBlush);
-    blush.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  // 5. Lush Donghua Rosy Cheek Blush (腮红 — soft diagonal bloom sweeping below eyes toward temples!)
+  const blushY = isFemale ? 0.606 : 0.618;
+  for (const sideSign of [-1, 1]) {
+    const cx = 0.5 + sideSign * (isFemale ? 0.215 : 0.205);
     ctx.save();
+    ctx.translate(size * cx, size * blushY);
+    ctx.rotate(sideSign * -0.18);
+    ctx.scale(1.28, 0.74);
+    const blush = ctx.createRadialGradient(0, 0, size * 0.005, 0, 0, size * (isFemale ? 0.132 : 0.108));
+    blush.addColorStop(0, pal.cheekBlush);
+    blush.addColorStop(0.32, pal.cheekBlush);
+    blush.addColorStop(1, 'rgba(255, 255, 255, 0)');
     ctx.globalAlpha = pal.cheekAlpha;
     ctx.fillStyle = blush;
-    ctx.fillRect(0, 0, size, size);
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 0.138, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
+
+    // Subtle feminine inner-cheek porcelain dew highlight dot (adds radiant Donghua charm!)
+    if (isFemale) {
+      ctx.save();
+      ctx.globalAlpha = 0.26;
+      ctx.fillStyle = '#fff4ee';
+      ctx.beginPath();
+      ctx.ellipse(size * (0.5 + sideSign * 0.21), size * 0.598, size * 0.022, size * 0.011, sideSign * -0.16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
-  // 4. Soft warm upper-eyelid & brow-bridge shading (aligned to eyeVy=-0.090 -> canvasY ≈ 0.522)
-  ctx.save();
-  ctx.globalAlpha = style === 'hero' || style === 'ally' ? 0.22 : 0.34;
-  for (const ex of [0.325, 0.675]) {
-    const lidShade = ctx.createRadialGradient(size * ex, size * 0.495, size * 0.01, size * ex, size * 0.495, size * 0.095);
-    lidShade.addColorStop(0, pal.noseShade);
+  // 6. Warm Painted Eyeshadow, Outer-Corner Blush & Luminous Tear-Trough (卧蚕) framing eyes deeply & soulfully!
+  const eyeCanvasY = isFemale ? 0.526 : 0.518;
+  for (const sideSign of [-1, 1]) {
+    const ex = 0.5 + sideSign * 0.178;
+    // Soft upper eyelid peach-rose / smoky shading
+    ctx.save();
+    ctx.translate(size * ex, size * (eyeCanvasY - 0.028));
+    ctx.scale(1.32, 0.72);
+    const lidShade = ctx.createRadialGradient(0, 0, size * 0.01, 0, 0, size * 0.088);
+    lidShade.addColorStop(0, pal.eyeshadow);
+    lidShade.addColorStop(0.6, pal.eyeshadow);
     lidShade.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.globalAlpha = isFemale ? 0.36 : 0.30;
     ctx.fillStyle = lidShade;
-    ctx.fillRect(0, 0, size, size);
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 0.092, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Outer eye corner warm Xianxia crimson-peach makeup sweep (眼尾晕染) for female heroines!
+    if (isFemale) {
+      ctx.save();
+      const outerX = 0.5 + sideSign * 0.258;
+      const tailTint = ctx.createRadialGradient(size * outerX, size * (eyeCanvasY + 0.002), size * 0.005, size * outerX, size * (eyeCanvasY + 0.002), size * 0.056);
+      tailTint.addColorStop(0, style === 'female_yueru' ? '#d84452' : '#e0647a');
+      tailTint.addColorStop(1, 'rgba(220, 100, 120, 0)');
+      ctx.globalAlpha = 0.34;
+      ctx.fillStyle = tailTint;
+      ctx.fillRect(0, 0, size, size);
+      ctx.restore();
+
+      // Delicate glowing tear-trough highlight (卧蚕) + ultra-soft shadow arc under lower lid
+      ctx.save();
+      ctx.globalAlpha = 0.34;
+      ctx.fillStyle = pal.foreheadLit;
+      ctx.beginPath();
+      ctx.ellipse(size * ex, size * (eyeCanvasY + 0.044), size * 0.064, size * 0.013, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = 0.22;
+      ctx.strokeStyle = pal.noseShade;
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(size * (ex - sideSign * 0.052), size * (eyeCanvasY + 0.052));
+      ctx.quadraticCurveTo(size * ex, size * (eyeCanvasY + 0.062), size * (ex + sideSign * 0.058), size * (eyeCanvasY + 0.050));
+      ctx.stroke();
+      ctx.restore();
+    }
   }
-  ctx.restore();
 
-  // 5. Crisp anime nose-bridge contour shadow + highlight + underside tip shadow (nose tip vy=-0.34 -> canvasY ≈ 0.641)
+  // 7. Delicate Refined Anime Nose Highlight & Whisper-Soft Tip Shading (zero clunky brown blotch!)
   ctx.save();
-  // Subtle warm side-of-nose shading so nose reads crisply from straight-on camera!
-  ctx.globalAlpha = 0.24;
-  ctx.fillStyle = pal.noseShade;
-  ctx.beginPath();
-  ctx.ellipse(size * 0.476, size * 0.585, size * 0.016, size * 0.058, 0.08, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(size * 0.524, size * 0.585, size * 0.012, size * 0.052, -0.08, 0, Math.PI * 2);
-  ctx.fill();
+  if (!isFemale) {
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = pal.noseShade;
+    ctx.beginPath();
+    ctx.ellipse(size * 0.478, size * 0.585, size * 0.014, size * 0.054, 0.08, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(size * 0.522, size * 0.585, size * 0.011, size * 0.048, -0.08, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Whisper-soft rose-peach nose-bridge blush & sunlit center highlight
+    ctx.globalAlpha = 0.16;
+    ctx.fillStyle = pal.cheekBlush;
+    ctx.beginPath();
+    ctx.ellipse(size * 0.5, size * 0.620, size * 0.022, size * 0.014, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
-  // Clean sunlit anime nose bridge highlight
-  ctx.globalAlpha = 0.46;
+  // Sunlit anime nose bridge & tiny nose-tip sparkle highlight
+  ctx.globalAlpha = isFemale ? 0.52 : 0.44;
   ctx.fillStyle = pal.foreheadLit;
   ctx.beginPath();
-  ctx.ellipse(size * 0.502, size * 0.580, size * 0.012, size * 0.055, 0, 0, Math.PI * 2);
+  ctx.ellipse(size * 0.501, size * 0.588, size * (isFemale ? 0.0085 : 0.011), size * 0.044, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(size * 0.501, size * 0.626, size * (isFemale ? 0.007 : 0.008), 0, Math.PI * 2);
   ctx.fill();
 
-  // Crisp small Genshin/anime triangular nose-tip under-shadow
-  ctx.globalAlpha = style === 'hero' || style === 'ally' ? 0.52 : 0.60;
+  // Petite crisp underside nose-tip shadow
+  ctx.globalAlpha = isFemale ? 0.36 : 0.48;
   ctx.fillStyle = pal.noseShade;
   ctx.beginPath();
-  ctx.moveTo(size * 0.478, size * 0.642);
-  ctx.quadraticCurveTo(size * 0.50, size * 0.664, size * 0.522, size * 0.642);
-  ctx.quadraticCurveTo(size * 0.50, size * 0.652, size * 0.478, size * 0.642);
+  ctx.moveTo(size * (isFemale ? 0.486 : 0.479), size * 0.640);
+  ctx.quadraticCurveTo(size * 0.50, size * (isFemale ? 0.654 : 0.660), size * (isFemale ? 0.514 : 0.521), size * 0.640);
+  ctx.quadraticCurveTo(size * 0.50, size * 0.647, size * (isFemale ? 0.486 : 0.479), size * 0.640);
   ctx.fill();
   ctx.restore();
 
-  // 6. Clean, crisp, confident Donghua swordsman mouth (mouth vy=-0.58 -> canvasY ≈ 0.754!)
+  // 8. Lush Painted Donghua Lips (点绛唇 / 咬唇妆 for females; poised heroic mouth for males!)
   ctx.save();
-  const my = size * 0.752;
-  const mw = style === 'boss' || style === 'elite' ? size * 0.072 : size * 0.062;
+  const my = size * (isFemale ? 0.736 : 0.748);
+  const mw = style === 'boss' || style === 'elite' ? size * 0.072 : isFemale ? size * 0.064 : size * 0.062;
 
-  // Soft natural warm lip color wash
-  ctx.globalAlpha = 0.34;
-  ctx.fillStyle = pal.lipTint;
-  ctx.beginPath();
-  ctx.moveTo(size * 0.5 - mw * 0.88, my);
-  ctx.quadraticCurveTo(size * 0.5 - mw * 0.28, my - size * 0.014, size * 0.5, my - size * 0.007);
-  ctx.quadraticCurveTo(size * 0.5 + mw * 0.28, my - size * 0.014, size * 0.5 + mw * 0.88, my);
-  ctx.quadraticCurveTo(size * 0.5, my + size * 0.018, size * 0.5 - mw * 0.88, my);
-  ctx.fill();
+  if (isFemale) {
+    // Soft outer peach-rose feathered lip aura (咬唇妆外晕)
+    const lipGrad = ctx.createRadialGradient(size * 0.5, my + size * 0.004, size * 0.006, size * 0.5, my + size * 0.004, mw * 1.15);
+    lipGrad.addColorStop(0, pal.lipCore);
+    lipGrad.addColorStop(0.55, pal.lipTint);
+    lipGrad.addColorStop(1, 'rgba(235, 130, 145, 0)');
+    ctx.globalAlpha = 0.72;
+    ctx.fillStyle = lipGrad;
+    ctx.beginPath();
+    ctx.moveTo(size * 0.5 - mw * 0.96, my + size * 0.002);
+    ctx.quadraticCurveTo(size * 0.5 - mw * 0.34, my - size * 0.019, size * 0.5, my - size * 0.010);
+    ctx.quadraticCurveTo(size * 0.5 + mw * 0.34, my - size * 0.019, size * 0.5 + mw * 0.96, my + size * 0.002);
+    ctx.quadraticCurveTo(size * 0.5, my + size * 0.032, size * 0.5 - mw * 0.96, my + size * 0.002);
+    ctx.fill();
 
-  // Crisp confident stylized anime mouth line (clearly legible at both close-up AND full-body distance!)
-  ctx.globalAlpha = 0.96;
-  ctx.strokeStyle = pal.mouthColor;
-  ctx.lineWidth = 3.6;
-  ctx.lineCap = 'round';
-  const cornerLift = style === 'hero' || style === 'ally' ? -3.8 : style === 'elder' ? 0 : 3.2;
-  ctx.beginPath();
-  ctx.moveTo(size * 0.5 - mw, my + cornerLift);
-  ctx.quadraticCurveTo(size * 0.5 - mw * 0.36, my + 2.6, size * 0.5, my + 0.8);
-  ctx.quadraticCurveTo(size * 0.5 + mw * 0.36, my + 2.6, size * 0.5 + mw, my + cornerLift);
-  ctx.stroke();
+    // Rich cherry inner center tint (点绛唇核心)
+    ctx.globalAlpha = 0.64;
+    ctx.fillStyle = pal.lipCore;
+    ctx.beginPath();
+    ctx.ellipse(size * 0.5, my + size * 0.005, mw * 0.58, size * 0.012, 0, 0, Math.PI * 2);
+    ctx.fill();
 
-  // Subtle corner shading dots + lower-lip anime shadow dash
-  ctx.fillStyle = pal.mouthColor;
-  ctx.beginPath();
-  ctx.arc(size * 0.5 - mw, my + cornerLift, 2.2, 0, Math.PI * 2);
-  ctx.arc(size * 0.5 + mw, my + cornerLift, 2.2, 0, Math.PI * 2);
-  ctx.fill();
+    // Delicate graceful smiling lip parting line (sweet gentle smile upturn!)
+    const smileLift = style === 'female_yueru' ? -6.5 : -5.5;
+    ctx.globalAlpha = 0.88;
+    ctx.strokeStyle = pal.mouthColor;
+    ctx.lineWidth = 4.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(size * 0.5 - mw * 0.95, my + smileLift);
+    ctx.quadraticCurveTo(size * 0.5 - mw * 0.35, my + 4.0, size * 0.5, my + 1.4);
+    ctx.quadraticCurveTo(size * 0.5 + mw * 0.35, my + 4.0, size * 0.5 + mw * 0.95, my + smileLift);
+    ctx.stroke();
 
-  ctx.globalAlpha = 0.36;
-  ctx.strokeStyle = pal.noseShade;
-  ctx.lineWidth = 3.8;
-  ctx.beginPath();
-  ctx.moveTo(size * 0.468, my + size * 0.032);
-  ctx.quadraticCurveTo(size * 0.5, my + size * 0.040, size * 0.532, my + size * 0.032);
-  ctx.stroke();
+    // Tiny glossy satin lower-lip highlight sparkle + subtle under-lip dimple shadow
+    ctx.globalAlpha = 0.62;
+    ctx.fillStyle = '#fff5f2';
+    ctx.beginPath();
+    ctx.ellipse(size * 0.5, my + size * 0.016, mw * 0.28, size * 0.0055, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.globalAlpha = 0.24;
+    ctx.strokeStyle = pal.noseShade;
+    ctx.lineWidth = 5.0;
+    ctx.beginPath();
+    ctx.moveTo(size * 0.476, my + size * 0.036);
+    ctx.quadraticCurveTo(size * 0.5, my + size * 0.043, size * 0.524, my + size * 0.036);
+    ctx.stroke();
+  } else {
+    ctx.globalAlpha = 0.36;
+    ctx.fillStyle = pal.lipTint;
+    ctx.beginPath();
+    ctx.moveTo(size * 0.5 - mw * 0.88, my);
+    ctx.quadraticCurveTo(size * 0.5 - mw * 0.28, my - size * 0.014, size * 0.5, my - size * 0.007);
+    ctx.quadraticCurveTo(size * 0.5 + mw * 0.28, my - size * 0.014, size * 0.5 + mw * 0.88, my);
+    ctx.quadraticCurveTo(size * 0.5, my + size * 0.019, size * 0.5 - mw * 0.88, my);
+    ctx.fill();
+
+    ctx.globalAlpha = 0.92;
+    ctx.strokeStyle = pal.mouthColor;
+    ctx.lineWidth = 5.8;
+    ctx.lineCap = 'round';
+    const cornerLift = style === 'hero' || style === 'ally' ? -5.5 : style === 'elder' ? 0 : 4.5;
+    ctx.beginPath();
+    ctx.moveTo(size * 0.5 - mw, my + cornerLift);
+    ctx.quadraticCurveTo(size * 0.5 - mw * 0.36, my + 4.0, size * 0.5, my + 1.2);
+    ctx.quadraticCurveTo(size * 0.5 + mw * 0.36, my + 4.0, size * 0.5 + mw, my + cornerLift);
+    ctx.stroke();
+
+    ctx.globalAlpha = 0.32;
+    ctx.strokeStyle = pal.noseShade;
+    ctx.lineWidth = 5.6;
+    ctx.beginPath();
+    ctx.moveTo(size * 0.468, my + size * 0.032);
+    ctx.quadraticCurveTo(size * 0.5, my + size * 0.040, size * 0.532, my + size * 0.032);
+    ctx.stroke();
+  }
   ctx.restore();
 
-  // 7. Archetype-Specific Crisp Donghua Markings (aligned cleanly with lowered eye/brow positions)
+  // 9. Archetype-Specific Crisp Donghua Markings
   if (style === 'female_linger') {
-    // 女娲后人 · 眉心圣灵青莲印
+    // 女娲后人 · 眉心朱砂金蕊三瓣莲花钿 (delicate iconic crimson-vermilion & gold Xianxia forehead lotus mark!)
     ctx.save();
-    ctx.fillStyle = '#5ce8ff';
-    ctx.strokeStyle = '#2498cc';
-    ctx.lineWidth = 2.0;
+    const fx = size * 0.5;
+    const fy = size * 0.398;
+    // Central vermilion-crimson lotus petal
+    const petalGrad = ctx.createLinearGradient(fx, fy - size * 0.032, fx, fy + size * 0.022);
+    petalGrad.addColorStop(0, '#ff4858');
+    petalGrad.addColorStop(0.55, '#d61c34');
+    petalGrad.addColorStop(1, '#8c0e22');
+    ctx.fillStyle = petalGrad;
     ctx.beginPath();
-    ctx.moveTo(size * 0.5, size * 0.375);
-    ctx.quadraticCurveTo(size * 0.514, size * 0.405, size * 0.5, size * 0.432);
-    ctx.quadraticCurveTo(size * 0.486, size * 0.405, size * 0.5, size * 0.375);
+    ctx.moveTo(fx, fy - size * 0.032);
+    ctx.quadraticCurveTo(fx + size * 0.015, fy - size * 0.002, fx, fy + size * 0.022);
+    ctx.quadraticCurveTo(fx - size * 0.015, fy - size * 0.002, fx, fy - size * 0.032);
     ctx.fill();
-    ctx.stroke();
+    // Flanking delicate curved crimson side petals
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(fx + s * size * 0.005, fy + size * 0.012);
+      ctx.quadraticCurveTo(fx + s * size * 0.024, fy - size * 0.014, fx + s * size * 0.028, fy - size * 0.008);
+      ctx.quadraticCurveTo(fx + s * size * 0.018, fy + size * 0.014, fx + s * size * 0.005, fy + size * 0.016);
+      ctx.fill();
+    }
+    // Delicate gold-pearl center dot & tiny lower dot
+    ctx.fillStyle = '#ffe49e';
+    ctx.beginPath();
+    ctx.arc(fx, fy - size * 0.002, size * 0.0042, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#d61c34';
+    ctx.beginPath();
+    ctx.arc(fx, fy + size * 0.030, size * 0.0036, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   } else if (style === 'elder') {
     ctx.save();
     ctx.strokeStyle = '#7e48d8';
     ctx.fillStyle = '#c89eff';
-    ctx.lineWidth = 2.6;
+    ctx.lineWidth = 4.2;
     ctx.beginPath();
     ctx.moveTo(size * 0.5, size * 0.385);
     ctx.lineTo(size * 0.516, size * 0.422);
@@ -859,7 +1039,7 @@ export function createAnimeFaceTexture(style: AnimeFaceStyle): THREE.CanvasTextu
   } else if (style === 'vanguard') {
     ctx.save();
     ctx.strokeStyle = '#9c221c';
-    ctx.lineWidth = 6.5;
+    ctx.lineWidth = 11.0;
     ctx.lineCap = 'round';
     ctx.globalAlpha = 0.80;
     for (const s of [-1, 1]) {
@@ -867,12 +1047,12 @@ export function createAnimeFaceTexture(style: AnimeFaceStyle): THREE.CanvasTextu
       ctx.moveTo(size * (0.5 + s * 0.16), size * 0.605);
       ctx.lineTo(size * (0.5 + s * 0.30), size * 0.578);
       ctx.stroke();
-      ctx.lineWidth = 4.2;
+      ctx.lineWidth = 7.5;
       ctx.beginPath();
       ctx.moveTo(size * (0.5 + s * 0.18), size * 0.642);
       ctx.lineTo(size * (0.5 + s * 0.29), size * 0.622);
       ctx.stroke();
-      ctx.lineWidth = 6.5;
+      ctx.lineWidth = 11.0;
     }
     ctx.restore();
   } else if (style === 'elite' || style === 'boss') {
@@ -888,13 +1068,13 @@ export function createAnimeFaceTexture(style: AnimeFaceStyle): THREE.CanvasTextu
     ctx.quadraticCurveTo(size * 0.478, size * 0.405, size * 0.5, size * 0.355);
     ctx.fill();
     for (const s of [-1, 1]) {
-      ctx.lineWidth = isBossStyle ? 5.2 : 4.2;
+      ctx.lineWidth = isBossStyle ? 9.5 : 7.5;
       ctx.beginPath();
       ctx.moveTo(size * (0.5 + s * 0.22), size * 0.555);
       ctx.quadraticCurveTo(size * (0.5 + s * 0.29), size * 0.615, size * (0.5 + s * 0.22), size * 0.690);
       ctx.stroke();
       if (isBossStyle) {
-        ctx.lineWidth = 3.2;
+        ctx.lineWidth = 5.5;
         ctx.strokeStyle = '#d49a3c';
         ctx.beginPath();
         ctx.moveTo(size * (0.5 + s * 0.26), size * 0.535);
@@ -906,14 +1086,14 @@ export function createAnimeFaceTexture(style: AnimeFaceStyle): THREE.CanvasTextu
     ctx.restore();
   }
 
-  // 8. Soft chin-under transition shade
-  const chinShade = ctx.createLinearGradient(0, size * 0.89, 0, size);
+  // 10. Soft chin-under transition shade
+  const chinShade = ctx.createLinearGradient(0, size * 0.87, 0, size);
   chinShade.addColorStop(0, 'rgba(0,0,0,0)');
   chinShade.addColorStop(1, pal.jawShade);
   ctx.save();
-  ctx.globalAlpha = 0.26;
+  ctx.globalAlpha = 0.32;
   ctx.fillStyle = chinShade;
-  ctx.fillRect(0, size * 0.89, size, size * 0.11);
+  ctx.fillRect(0, size * 0.87, size, size * 0.13);
   ctx.restore();
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -924,117 +1104,123 @@ export function createAnimeFaceTexture(style: AnimeFaceStyle): THREE.CanvasTextu
 }
 
 /**
- * Crisp 256x256 deeply saturated jewel-like 3D Anime Eye Iris Texture:
- * deep rich upper ocean/gem tone -> vibrant mid-iris -> glowing luminous lower crescent,
- * crisp dark pupil, bold upper eyelid shadow arc, thick dark limbal ring & twin glossy white catchlights.
- * Engineered to stay richly colored and jewel-like under studio fill lighting (ZERO pale grey washout!).
+ * Radiant 512x512 multi-tone crystalline Genshin/Donghua 3D Anime Eye Iris Texture:
+ * Luminous jewel gradient (deep gem top -> saturated mid-iris -> glowing pearl-crescent bottom),
+ * refined deep-tinted limbal ring, sparkling prism facets, crisp pupil, and twin vivid white catchlights!
  */
 export function createAnimeIrisTexture(
   primaryHex: string,
   brightHex: string,
   pupilHex = '#0a0d16',
 ): THREE.CanvasTexture {
-  const size = 256;
+  const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
   const cx = size * 0.5;
   const cy = size * 0.5;
-  const r = size * 0.45;
+  const r = size * 0.46;
 
   ctx.clearRect(0, 0, size, size);
 
   const primaryCol = new THREE.Color(primaryHex);
-  const deepUpperCol = primaryCol.clone().multiplyScalar(0.26);
+  const deepUpperCol = primaryCol.clone().multiplyScalar(0.24);
   const deepUpperHex = `#${deepUpperCol.getHexString()}`;
-  const richMidCol = primaryCol.clone().multiplyScalar(0.68);
+  const richMidCol = primaryCol.clone().multiplyScalar(0.62);
   const richMidHex = `#${richMidCol.getHexString()}`;
+  const limbalCol = primaryCol.clone().multiplyScalar(0.14);
+  const limbalHex = `#${limbalCol.getHexString()}`;
 
   ctx.save();
   ctx.beginPath();
   ctx.ellipse(cx, cy, r * 0.96, r, 0, 0, Math.PI * 2);
   ctx.clip();
 
-  // 1. Rich deeply saturated vertical jewel gradient (deep dark top -> intense primaryHex -> radiant lower crescent)
+  // 1. Deep richly saturated jewel gradient (stays vivid & soulful under 7x studio irradiance — ZERO white washout!)
   const baseGrad = ctx.createLinearGradient(0, cy - r, 0, cy + r);
-  baseGrad.addColorStop(0.0, '#09101a');
-  baseGrad.addColorStop(0.24, deepUpperHex);
-  baseGrad.addColorStop(0.50, richMidHex);
-  baseGrad.addColorStop(0.74, primaryHex);
+  baseGrad.addColorStop(0.0, '#070a14');
+  baseGrad.addColorStop(0.26, deepUpperHex);
+  baseGrad.addColorStop(0.52, richMidHex);
+  baseGrad.addColorStop(0.76, primaryHex);
   baseGrad.addColorStop(0.92, brightHex);
-  baseGrad.addColorStop(1.0, primaryHex);
+  baseGrad.addColorStop(1.0, richMidHex);
   ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, size, size);
 
-  // 2. Vibrant glowing lower jewel crescent (classic Genshin / Donghua eye depth!)
-  const glowCrescent = ctx.createRadialGradient(cx, cy + r * 0.46, r * 0.04, cx, cy + r * 0.42, r * 0.54);
+  // 2. Radiant jewel lower crescent (color-saturated, never flat white!)
+  const glowCrescent = ctx.createRadialGradient(cx, cy + r * 0.44, r * 0.04, cx, cy + r * 0.38, r * 0.56);
   glowCrescent.addColorStop(0.0, brightHex);
   glowCrescent.addColorStop(0.55, primaryHex);
   glowCrescent.addColorStop(1.0, 'rgba(0,0,0,0)');
   ctx.save();
-  ctx.globalAlpha = 0.88;
+  ctx.globalAlpha = 0.85;
   ctx.fillStyle = glowCrescent;
   ctx.fillRect(0, 0, size, size);
   ctx.restore();
 
-  // 3. Crystalline radial iris fibers
+  // 3. Crystalline radial iris starburst fibers
   ctx.save();
   ctx.translate(cx, cy);
-  for (let i = 0; i < 32; i++) {
-    const a = (i / 32) * Math.PI * 2;
-    ctx.strokeStyle = i % 2 === 0 ? brightHex : '#080c14';
-    ctx.globalAlpha = i % 2 === 0 ? 0.30 : 0.28;
-    ctx.lineWidth = i % 3 === 0 ? 3.0 : 1.6;
+  for (let i = 0; i < 36; i++) {
+    const a = (i / 36) * Math.PI * 2;
+    ctx.strokeStyle = i % 2 === 0 ? brightHex : '#080c16';
+    ctx.globalAlpha = i % 2 === 0 ? 0.34 : 0.32;
+    ctx.lineWidth = i % 3 === 0 ? 5.0 : 2.6;
     ctx.beginPath();
-    ctx.moveTo(Math.cos(a) * r * 0.30, Math.sin(a) * r * 0.30);
+    ctx.moveTo(Math.cos(a) * r * 0.28, Math.sin(a) * r * 0.28);
     ctx.lineTo(Math.cos(a) * r * 0.90, Math.sin(a) * r * 0.90);
     ctx.stroke();
   }
   ctx.restore();
 
-  // 4. Crisp bold dark anime pupil + delicate inner crescent rim highlight
-  const pupilR = r * 0.38;
+  // 4. Bold deep dark anime pupil (clearly legible at full-body lobby distance!) + delicate bright lower arc
+  const pupilR = r * 0.41;
   ctx.save();
   ctx.fillStyle = pupilHex;
   ctx.beginPath();
-  ctx.ellipse(cx, cy + r * 0.03, pupilR * 0.92, pupilR * 1.04, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy + r * 0.01, pupilR * 0.92, pupilR * 1.04, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = brightHex;
-  ctx.globalAlpha = 0.65;
-  ctx.lineWidth = 3.8;
+  ctx.globalAlpha = 0.82;
+  ctx.lineWidth = 7.0;
   ctx.beginPath();
-  ctx.arc(cx, cy + r * 0.05, pupilR * 1.08, Math.PI * 0.16, Math.PI * 0.84);
+  ctx.arc(cx, cy + r * 0.04, pupilR * 1.16, Math.PI * 0.16, Math.PI * 0.84);
   ctx.stroke();
   ctx.restore();
 
-  // 5. Bold upper eyelid cast shadow across upper ~38% of iris (cool composed charismatic anime gaze!)
-  const upperShadow = ctx.createLinearGradient(0, cy - r, 0, cy + r * 0.05);
-  upperShadow.addColorStop(0.0, 'rgba(6, 10, 18, 0.88)');
-  upperShadow.addColorStop(0.55, 'rgba(8, 12, 22, 0.56)');
-  upperShadow.addColorStop(1.0, 'rgba(8, 12, 22, 0.0)');
+  // 5. Deep upper eyelid shadow arc (~30% for soulful Donghua depth!)
+  const upperShadow = ctx.createLinearGradient(0, cy - r, 0, cy - r * 0.04);
+  upperShadow.addColorStop(0.0, 'rgba(6, 9, 18, 0.88)');
+  upperShadow.addColorStop(0.55, 'rgba(10, 14, 26, 0.52)');
+  upperShadow.addColorStop(1.0, 'rgba(10, 14, 26, 0.0)');
   ctx.fillStyle = upperShadow;
-  ctx.fillRect(0, cy - r, size, r * 1.1);
+  ctx.fillRect(0, cy - r, size, r * 1.02);
 
-  // 6. Thick deep dark outer limbal ring giving crisp contrast against ivory sclera
-  ctx.strokeStyle = '#0c101a';
-  ctx.lineWidth = 18;
+  // 6. Crisp deep outer limbal ring giving unmistakable iris definition against soft pearl sclera!
+  ctx.strokeStyle = limbalHex;
+  ctx.lineWidth = 26;
   ctx.beginPath();
-  ctx.ellipse(cx, cy, r * 0.92, r * 0.98, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy, r * 0.92, r * 0.97, 0, 0, Math.PI * 2);
   ctx.stroke();
 
-  // 7. Crisp dual white anime catchlights (iconic upper-left diamond/oval + bright lower-right sparkle!)
+  // 7. Vivid crisp anime dual white catchlights!
   ctx.fillStyle = '#ffffff';
   ctx.save();
   ctx.translate(cx - r * 0.34, cy - r * 0.24);
-  ctx.rotate(-0.32);
+  ctx.rotate(-0.28);
   ctx.beginPath();
-  ctx.ellipse(0, 0, r * 0.20, r * 0.14, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, r * 0.22, r * 0.16, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
   ctx.beginPath();
-  ctx.arc(cx + r * 0.32, cy + r * 0.28, r * 0.095, 0, Math.PI * 2);
+  ctx.arc(cx + r * 0.32, cy + r * 0.28, r * 0.11, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.globalAlpha = 0.80;
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.18, cy + r * 0.44, r * 0.065, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.restore();

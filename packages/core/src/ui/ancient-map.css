@@ -21,7 +21,7 @@
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.24s ease, visibility 0s linear 0.24s;
+  transition: opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.18s;
   overflow: hidden;
   box-sizing: border-box;
 }
@@ -30,7 +30,7 @@
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
-  transition: opacity 0.24s ease, visibility 0s linear 0s;
+  transition: opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0s;
 }
 
 #ancient-map-overlay:not(.visible),
@@ -1015,19 +1015,33 @@
   }
 }
 
-/* Extra-compact Mobile Landscape (e.g. 844x390) */
-@media (orientation: landscape) and (max-height: 460px) {
+/* Extra-compact Mobile Landscape (e.g. 844x390, 740x360) */
+@media (orientation: landscape) and (max-height: 540px) {
   #ancient-map-overlay.ancient-map-overlay {
     padding:
-      max(4px, env(safe-area-inset-top))
-      max(6px, env(safe-area-inset-right))
-      max(4px, env(safe-area-inset-bottom))
-      max(6px, env(safe-area-inset-left));
+      max(14px, env(safe-area-inset-top))
+      max(16px, env(safe-area-inset-right))
+      max(14px, env(safe-area-inset-bottom))
+      max(16px, env(safe-area-inset-left));
+  }
+
+  .amap-scroll {
+    width: min(88vw, 740px);
+    max-width: 88vw;
+    height: min(84dvh, 460px);
+    max-height: 84dvh;
   }
 
   .amap-header {
     padding: 3px 8px;
-    min-height: 46px;
+    min-height: 40px;
+  }
+
+  .amap-close-btn {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0 8px;
+    font-size: 15px;
   }
 
   .amap-title {
@@ -1040,7 +1054,7 @@
 
   .amap-loc-strip {
     padding: 3px 8px;
-    min-height: 28px;
+    min-height: 26px;
     font-size: 11px;
   }
 
@@ -1056,8 +1070,8 @@
 
   .amap-drawer,
   .amap-drawer.collapsed {
-    flex: 0 0 264px;
-    width: 264px;
+    flex: 0 0 224px;
+    width: 224px;
     padding: 6px 8px;
     gap: 4px;
   }
@@ -1091,15 +1105,30 @@
   .amap-act-btn {
     min-width: 0;
     width: 100%;
-    min-height: 44px;
-    padding: 5px 6px;
-    font-size: 11.5px;
+    min-height: 36px;
+    padding: 4px 6px;
+    font-size: 11px;
     white-space: nowrap;
   }
 }
 
-/* Compact Mobile Portrait (<= 430px wide) */
-@media (max-width: 430px) and (orientation: portrait) {
+/* Compact Mobile Portrait (<= 740px wide portrait) */
+@media (max-width: 740px) and (orientation: portrait), (max-width: 560px) {
+  #ancient-map-overlay.ancient-map-overlay {
+    padding:
+      max(14px, env(safe-area-inset-top))
+      max(14px, env(safe-area-inset-right))
+      max(14px, env(safe-area-inset-bottom))
+      max(14px, env(safe-area-inset-left));
+  }
+
+  .amap-scroll {
+    width: min(90vw, 480px);
+    max-width: 90vw;
+    height: min(84dvh, 720px);
+    max-height: 84dvh;
+  }
+
   .amap-header {
     padding: 5px 7px 5px 9px;
   }

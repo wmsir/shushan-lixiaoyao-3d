@@ -16,6 +16,28 @@ export type GlbBodyBuild =
   | 'heavy_general'
   | 'sovereign_boss';
 
+export type GlbPoseProfile =
+  | 'default'
+  | 'linger'
+  | 'yueru'
+  | 'xuanying'
+  | 'jiujianxian'
+  | 'enemy'
+  | 'boss';
+
+export interface HeroGlbRigOptions {
+  modelUrl?: string;
+  prototypeId?: string;
+  nativeTextures?: boolean;
+  targetHeight?: number;
+  flowingSkirt?: boolean;
+  rimHex?: string;
+  rimStrength?: number;
+  emissiveLiftHex?: string;
+  emissiveLift?: number;
+  poseProfile?: GlbPoseProfile;
+}
+
 export interface HeroGlbStats {
   loaded: boolean;
   failed: boolean;
@@ -25,6 +47,7 @@ export interface HeroGlbStats {
   bodyBuild?: GlbBodyBuild;
   skinId?: string;
   prototypeId?: string;
+  modelUrl?: string;
 }
 
 export const HERO_BONE_NAMES = [
@@ -172,25 +195,99 @@ export const DEFAULT_HERO_GLB_LANDMARKS: HeroGlbLandmarks = {
   leftHandPalmOffset: [0.036, -0.052, 0.008],
 };
 
+function buildBaseLandmarksForBuild(targetHeight: number, bodyBuild: GlbBodyBuild): HeroGlbLandmarks {
+  const h = targetHeight / 1.82;
+  let wScale = 1.0;
+  let waistMul = 1.0;
+  let hipMul = 1.0;
+  let armSpanMul = 1.0;
+
+  if (bodyBuild === 'hero_female') {
+    wScale = 0.85;
+    waistMul = 0.80;
+    hipMul = 0.88;
+    armSpanMul = 0.90;
+  } else if (bodyBuild === 'sovereign_boss') {
+    wScale = 1.15;
+    waistMul = 1.12;
+    hipMul = 1.08;
+    armSpanMul = 1.06;
+  } else if (bodyBuild === 'heavy_general') {
+    wScale = 1.10;
+    waistMul = 1.08;
+    hipMul = 1.05;
+    armSpanMul = 1.04;
+  } else if (bodyBuild === 'armored_vanguard') {
+    wScale = 1.05;
+    waistMul = 1.04;
+    hipMul = 1.02;
+    armSpanMul = 1.02;
+  } else if (bodyBuild === 'elder_master') {
+    wScale = 1.0;
+    waistMul = 1.02;
+    hipMul = 1.04;
+    armSpanMul = 1.02;
+  }
+
+  const d = DEFAULT_HERO_GLB_LANDMARKS;
+  const xS = h * wScale;
+  const aS = h * armSpanMul;
+  return {
+    targetHeight,
+    hipsY: d.hipsY * h,
+    spineY: d.spineY * h,
+    chestY: d.chestY * h,
+    neckY: d.neckY * h,
+    headY: d.headY * h,
+    headZ: d.headZ * h,
+    headTopY: targetHeight,
+    crotchY: d.crotchY * h,
+    kneeY: d.kneeY * h,
+    ankleY: d.ankleY * h,
+    shoulderCollarX: d.shoulderCollarX * xS,
+    shoulderJointX: d.shoulderJointX * xS,
+    shoulderY: d.shoulderY * h,
+    elbowX: d.elbowX * aS,
+    elbowY: d.elbowY * h,
+    elbowZ: d.elbowZ * h,
+    wristX: d.wristX * aS,
+    wristY: d.wristY * h,
+    wristZ: d.wristZ * h,
+    hipX: d.hipX * h * hipMul,
+    kneeX: d.kneeX * h * hipMul,
+    kneeZ: d.kneeZ * h,
+    ankleX: d.ankleX * h * hipMul,
+    ankleZ: d.ankleZ * h,
+    torsoHalfWidthChest: d.torsoHalfWidthChest * xS,
+    torsoHalfWidthWaist: d.torsoHalfWidthWaist * h * waistMul,
+    torsoHalfWidthHip: d.torsoHalfWidthHip * h * hipMul,
+    headCrownOffset: [d.headCrownOffset[0] * h, d.headCrownOffset[1] * h, d.headCrownOffset[2] * h],
+    backSocketOffset: [d.backSocketOffset[0] * h, d.backSocketOffset[1] * h, d.backSocketOffset[2] * h],
+    rightHandPalmOffset: [-0.022 * h, -0.026 * h, 0.014 * h],
+    leftHandPalmOffset: [0.022 * h, -0.026 * h, 0.014 * h],
+  };
+}
+
 function buildRestPositions(lm: HeroGlbLandmarks): Record<HeroBoneName, THREE.Vector3> {
+  const h = lm.targetHeight / 1.82;
   return {
     Hips: new THREE.Vector3(0, lm.hipsY, 0),
-    Spine: new THREE.Vector3(0, lm.spineY, 0.004),
-    Chest: new THREE.Vector3(0, lm.chestY, 0.006),
-    Neck: new THREE.Vector3(0, lm.neckY, 0.002),
+    Spine: new THREE.Vector3(0, lm.spineY, 0.004 * h),
+    Chest: new THREE.Vector3(0, lm.chestY, 0.006 * h),
+    Neck: new THREE.Vector3(0, lm.neckY, 0.002 * h),
     Head: new THREE.Vector3(0, lm.headY, lm.headZ),
-    LeftShoulder: new THREE.Vector3(lm.shoulderCollarX, lm.shoulderY + 0.018, -0.004),
-    LeftUpperArm: new THREE.Vector3(lm.shoulderJointX, lm.shoulderY, -0.008),
+    LeftShoulder: new THREE.Vector3(lm.shoulderCollarX, lm.shoulderY + 0.018 * h, -0.004 * h),
+    LeftUpperArm: new THREE.Vector3(lm.shoulderJointX, lm.shoulderY, -0.008 * h),
     LeftForearm: new THREE.Vector3(lm.elbowX, lm.elbowY, lm.elbowZ),
     LeftHand: new THREE.Vector3(lm.wristX, lm.wristY, lm.wristZ),
-    RightShoulder: new THREE.Vector3(-lm.shoulderCollarX, lm.shoulderY + 0.018, -0.004),
-    RightUpperArm: new THREE.Vector3(-lm.shoulderJointX, lm.shoulderY, -0.008),
+    RightShoulder: new THREE.Vector3(-lm.shoulderCollarX, lm.shoulderY + 0.018 * h, -0.004 * h),
+    RightUpperArm: new THREE.Vector3(-lm.shoulderJointX, lm.shoulderY, -0.008 * h),
     RightForearm: new THREE.Vector3(-lm.elbowX, lm.elbowY, lm.elbowZ),
     RightHand: new THREE.Vector3(-lm.wristX, lm.wristY, lm.wristZ),
-    LeftThigh: new THREE.Vector3(lm.hipX, lm.hipsY - 0.06, -0.008),
+    LeftThigh: new THREE.Vector3(lm.hipX, lm.hipsY - 0.06 * h, -0.008 * h),
     LeftShin: new THREE.Vector3(lm.kneeX, lm.kneeY, lm.kneeZ),
     LeftFoot: new THREE.Vector3(lm.ankleX, lm.ankleY, lm.ankleZ),
-    RightThigh: new THREE.Vector3(-lm.hipX, lm.hipsY - 0.06, -0.008),
+    RightThigh: new THREE.Vector3(-lm.hipX, lm.hipsY - 0.06 * h, -0.008 * h),
     RightShin: new THREE.Vector3(-lm.kneeX, lm.kneeY, lm.kneeZ),
     RightFoot: new THREE.Vector3(-lm.ankleX, lm.ankleY, lm.ankleZ),
   };
@@ -322,40 +419,41 @@ function pointToSegmentDistSq(
 }
 
 function buildBoneCapsules(rest: Record<HeroBoneName, THREE.Vector3>, lm: HeroGlbLandmarks): BoneCapsule[] {
+  const h = lm.targetHeight / 1.82;
   const handExtL = rest.LeftHand.clone()
     .sub(rest.LeftForearm)
     .normalize()
-    .multiplyScalar(0.11)
+    .multiplyScalar(0.11 * h)
     .add(rest.LeftHand);
   const handExtR = rest.RightHand.clone()
     .sub(rest.RightForearm)
     .normalize()
-    .multiplyScalar(0.11)
+    .multiplyScalar(0.11 * h)
     .add(rest.RightHand);
-  const footToeL = new THREE.Vector3(rest.LeftFoot.x, 0.03, rest.LeftFoot.z + 0.13);
-  const footToeR = new THREE.Vector3(rest.RightFoot.x, 0.03, rest.RightFoot.z + 0.13);
-  const headCrown = new THREE.Vector3(0, lm.headTopY - 0.04, 0.0);
+  const footToeL = new THREE.Vector3(rest.LeftFoot.x, 0.03 * h, rest.LeftFoot.z + 0.13 * h);
+  const footToeR = new THREE.Vector3(rest.RightFoot.x, 0.03 * h, rest.RightFoot.z + 0.13 * h);
+  const headCrown = new THREE.Vector3(0, lm.headTopY - 0.04 * h, 0.0);
 
   return [
-    { boneIdx: BONE_INDEX.Hips, a: new THREE.Vector3(0, lm.crotchY + 0.02, 0), b: rest.Spine, sigma: 0.155 },
-    { boneIdx: BONE_INDEX.Spine, a: rest.Hips, b: rest.Chest, sigma: 0.145 },
-    { boneIdx: BONE_INDEX.Chest, a: rest.Spine, b: rest.Neck, sigma: 0.155 },
-    { boneIdx: BONE_INDEX.Neck, a: rest.Chest.clone().lerp(rest.Neck, 0.55), b: rest.Head, sigma: 0.075 },
-    { boneIdx: BONE_INDEX.Head, a: rest.Head, b: headCrown, sigma: 0.135 },
-    { boneIdx: BONE_INDEX.LeftShoulder, a: rest.LeftShoulder, b: rest.LeftUpperArm, sigma: 0.095 },
-    { boneIdx: BONE_INDEX.LeftUpperArm, a: rest.LeftUpperArm, b: rest.LeftForearm, sigma: 0.092 },
-    { boneIdx: BONE_INDEX.LeftForearm, a: rest.LeftForearm, b: rest.LeftHand, sigma: 0.088 },
-    { boneIdx: BONE_INDEX.LeftHand, a: rest.LeftHand, b: handExtL, sigma: 0.068 },
-    { boneIdx: BONE_INDEX.RightShoulder, a: rest.RightShoulder, b: rest.RightUpperArm, sigma: 0.095 },
-    { boneIdx: BONE_INDEX.RightUpperArm, a: rest.RightUpperArm, b: rest.RightForearm, sigma: 0.092 },
-    { boneIdx: BONE_INDEX.RightForearm, a: rest.RightForearm, b: rest.RightHand, sigma: 0.088 },
-    { boneIdx: BONE_INDEX.RightHand, a: rest.RightHand, b: handExtR, sigma: 0.068 },
-    { boneIdx: BONE_INDEX.LeftThigh, a: rest.LeftThigh, b: rest.LeftShin, sigma: 0.115 },
-    { boneIdx: BONE_INDEX.LeftShin, a: rest.LeftShin, b: rest.LeftFoot, sigma: 0.095 },
-    { boneIdx: BONE_INDEX.LeftFoot, a: rest.LeftFoot, b: footToeL, sigma: 0.082 },
-    { boneIdx: BONE_INDEX.RightThigh, a: rest.RightThigh, b: rest.RightShin, sigma: 0.115 },
-    { boneIdx: BONE_INDEX.RightShin, a: rest.RightShin, b: rest.RightFoot, sigma: 0.095 },
-    { boneIdx: BONE_INDEX.RightFoot, a: rest.RightFoot, b: footToeR, sigma: 0.082 },
+    { boneIdx: BONE_INDEX.Hips, a: new THREE.Vector3(0, lm.crotchY + 0.02 * h, 0), b: rest.Spine, sigma: 0.155 * h },
+    { boneIdx: BONE_INDEX.Spine, a: rest.Hips, b: rest.Chest, sigma: 0.145 * h },
+    { boneIdx: BONE_INDEX.Chest, a: rest.Spine, b: rest.Neck, sigma: 0.155 * h },
+    { boneIdx: BONE_INDEX.Neck, a: rest.Chest.clone().lerp(rest.Neck, 0.55), b: rest.Head, sigma: 0.075 * h },
+    { boneIdx: BONE_INDEX.Head, a: rest.Head, b: headCrown, sigma: 0.135 * h },
+    { boneIdx: BONE_INDEX.LeftShoulder, a: rest.LeftShoulder, b: rest.LeftUpperArm, sigma: 0.095 * h },
+    { boneIdx: BONE_INDEX.LeftUpperArm, a: rest.LeftUpperArm, b: rest.LeftForearm, sigma: 0.092 * h },
+    { boneIdx: BONE_INDEX.LeftForearm, a: rest.LeftForearm, b: rest.LeftHand, sigma: 0.088 * h },
+    { boneIdx: BONE_INDEX.LeftHand, a: rest.LeftHand, b: handExtL, sigma: 0.068 * h },
+    { boneIdx: BONE_INDEX.RightShoulder, a: rest.RightShoulder, b: rest.RightUpperArm, sigma: 0.095 * h },
+    { boneIdx: BONE_INDEX.RightUpperArm, a: rest.RightUpperArm, b: rest.RightForearm, sigma: 0.092 * h },
+    { boneIdx: BONE_INDEX.RightForearm, a: rest.RightForearm, b: rest.RightHand, sigma: 0.088 * h },
+    { boneIdx: BONE_INDEX.RightHand, a: rest.RightHand, b: handExtR, sigma: 0.068 * h },
+    { boneIdx: BONE_INDEX.LeftThigh, a: rest.LeftThigh, b: rest.LeftShin, sigma: 0.115 * h },
+    { boneIdx: BONE_INDEX.LeftShin, a: rest.LeftShin, b: rest.LeftFoot, sigma: 0.095 * h },
+    { boneIdx: BONE_INDEX.LeftFoot, a: rest.LeftFoot, b: footToeL, sigma: 0.082 * h },
+    { boneIdx: BONE_INDEX.RightThigh, a: rest.RightThigh, b: rest.RightShin, sigma: 0.115 * h },
+    { boneIdx: BONE_INDEX.RightShin, a: rest.RightShin, b: rest.RightFoot, sigma: 0.095 * h },
+    { boneIdx: BONE_INDEX.RightFoot, a: rest.RightFoot, b: footToeR, sigma: 0.082 * h },
   ];
 }
 
@@ -376,57 +474,155 @@ function evalTorsoHalfWidth(y: number, lm: HeroGlbLandmarks): number {
 }
 
 /**
- * Preserves the calibrated landmarks when the loaded GLB matches the expected normalized
- * Li Xiaoyao proportions (width ~1.03m), and only adapts wrist/elbow reach if a differently
- * proportioned fallback GLB is ever substituted.
+ * Auto-calibrates 19-bone landmarks from normalized mesh bounds & vertex cross-sections:
+ * - Preserves exact calibrated landmarks for legacy lixiaoyao.glb (~0.514m half-span).
+ * - Measures actual arm-span, wrist X/Y/Z, and waist/chest/hip torso widths for bespoke Hunyuan3D-2 GLBs
+ *   so female heroines, wide-sleeve Daoists, armored enemies, and broad bosses rig accurately!
  */
 function resolveCalibratedLandmarks(
   geometries: THREE.BufferGeometry[],
   base: HeroGlbLandmarks,
+  isLegacyXiaoyao = true,
 ): HeroGlbLandmarks {
   const lm: HeroGlbLandmarks = { ...base };
+  const H = lm.targetHeight;
+  const h = H / 1.82;
   let maxAbsXUpper = 0;
+
+  const armBandMinY = 0.40 * H;
+  const armBandMaxY = 0.84 * H;
   for (const geo of geometries) {
     const pos = geo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < pos.count; i++) {
       const y = pos.getY(i);
-      if (y > 0.72 && y < 1.52) {
+      if (y > armBandMinY && y < armBandMaxY) {
         const ax = Math.abs(pos.getX(i));
         if (ax > maxAbsXUpper) maxAbsXUpper = ax;
       }
     }
   }
-  // If arm span matches calibrated lixiaoyao.glb (~0.514m half-span), keep exact calibrated landmarks!
-  if (Math.abs(maxAbsXUpper - 0.514) < 0.06) {
+
+  // Legacy Li Xiaoyao GLB: preserve exact hand-calibrated landmarks when arm-span matches
+  if (isLegacyXiaoyao && Math.abs(maxAbsXUpper - 0.514) < 0.06) {
     return lm;
   }
-  if (maxAbsXUpper > 0.36) {
-    lm.wristX = clamp(maxAbsXUpper - 0.064, 0.34, 0.72);
+
+  // Measure outer arm tip Y/Z centroid + waist/chest density profiles for bespoke Hunyuan3D-2 GLBs
+  const tipThresh = Math.max(0.26 * h, maxAbsXUpper * 0.86);
+  let tipYSum = 0;
+  let tipZSum = 0;
+  let tipCount = 0;
+
+  // 24 radial bins across [0, 0.36 * h] to separate central torso core from separated A-pose arms
+  const BINS = 24;
+  const binMaxX = 0.36 * h;
+  const waistBins = new Int32Array(BINS);
+  const chestBins = new Int32Array(BINS);
+  const hipBins = new Int32Array(BINS);
+
+  const waistLo = 0.56 * H;
+  const waistHi = 0.64 * H;
+  const chestLo = 0.69 * H;
+  const chestHi = 0.76 * H;
+  const hipLo = 0.47 * H;
+  const hipHi = 0.55 * H;
+
+  for (const geo of geometries) {
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const ax = Math.abs(x);
+
+      if (y > armBandMinY && y < armBandMaxY && ax >= tipThresh) {
+        tipYSum += y;
+        tipZSum += z;
+        tipCount++;
+      }
+
+      if (ax < binMaxX) {
+        const b = Math.min(BINS - 1, Math.floor((ax / binMaxX) * BINS));
+        if (y >= waistLo && y <= waistHi) waistBins[b]++;
+        else if (y >= chestLo && y <= chestHi) chestBins[b]++;
+        else if (y >= hipLo && y <= hipHi) hipBins[b]++;
+      }
+    }
+  }
+
+  const measureCoreHalfWidth = (bins: Int32Array, minR: number, maxR: number, fallback: number): number => {
+    let peak = 0;
+    const minBin = Math.max(1, Math.floor((minR / binMaxX) * BINS));
+    const maxBin = Math.min(BINS - 1, Math.ceil((maxR / binMaxX) * BINS));
+    for (let b = 0; b <= maxBin; b++) {
+      if (bins[b] > peak) peak = bins[b];
+    }
+    if (peak < 8) return fallback;
+    const dropThresh = Math.max(2, peak * 0.16);
+    let edgeBin = minBin;
+    for (let b = minBin; b <= maxBin; b++) {
+      if (bins[b] <= dropThresh) {
+        edgeBin = b;
+        break;
+      }
+      edgeBin = b;
+    }
+    return clamp(((edgeBin + 0.5) / BINS) * binMaxX, minR, maxR);
+  };
+
+  if (!isLegacyXiaoyao) {
+    const measuredWaist = measureCoreHalfWidth(waistBins, 0.10 * h, 0.22 * h, lm.torsoHalfWidthWaist);
+    const measuredChest = measureCoreHalfWidth(chestBins, 0.125 * h, 0.25 * h, lm.torsoHalfWidthChest);
+    const measuredHip = measureCoreHalfWidth(hipBins, 0.135 * h, 0.26 * h, lm.torsoHalfWidthHip);
+
+    lm.torsoHalfWidthWaist = lerp(lm.torsoHalfWidthWaist, measuredWaist, 0.55);
+    lm.torsoHalfWidthChest = lerp(lm.torsoHalfWidthChest, measuredChest, 0.50);
+    lm.torsoHalfWidthHip = lerp(lm.torsoHalfWidthHip, measuredHip, 0.50);
+    lm.shoulderJointX = clamp(
+      lerp(lm.shoulderJointX, lm.torsoHalfWidthChest * 1.12, 0.45),
+      0.145 * h,
+      0.26 * h,
+    );
+    lm.shoulderCollarX = lm.shoulderJointX * 0.45;
+  }
+
+  if (maxAbsXUpper > 0.30 * h) {
+    lm.wristX = clamp(maxAbsXUpper - 0.058 * h, 0.30 * h, 0.68 * h);
+    if (tipCount > 8) {
+      const avgTipY = tipYSum / tipCount;
+      const avgTipZ = tipZSum / tipCount;
+      lm.wristY = clamp(lerp(lm.wristY, avgTipY, 0.65), 0.45 * H, 0.64 * H);
+      lm.wristZ = clamp(lerp(lm.wristZ, avgTipZ, 0.55), -0.06 * h, 0.12 * h);
+    }
     lm.elbowX = lerp(lm.shoulderJointX, lm.wristX, 0.52);
+    lm.elbowY = lerp(lm.shoulderY, lm.wristY, 0.48);
+    lm.elbowZ = lerp(-0.01 * h, lm.wristZ, 0.40);
   }
   return lm;
 }
 
 /**
  * Computes clean 19-bone anatomical capsule-distance skin weights for a normalized A-pose mesh,
- * welding UV-seam coincident vertices and running 2 topology-aware Laplacian smoothing passes
- * so lowering A-pose arms never pinches ribs, tears armpits, or splits UV seams.
+ * welding UV-seam coincident vertices and running topology-aware Laplacian smoothing passes
+ * so lowering A-pose arms never pinches ribs, tears armpits, splits UV seams, or rips flowing skirts.
  */
 function computeAnatomicalSkinWeights(
   geo: THREE.BufferGeometry,
   rest: Record<HeroBoneName, THREE.Vector3>,
   lm: HeroGlbLandmarks,
+  flowingSkirt = false,
 ): void {
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const vCount = pos.count;
   const boneCount = HERO_BONE_NAMES.length;
   const capsules = buildBoneCapsules(rest, lm);
+  const h = lm.targetHeight / 1.82;
 
   // Arm direction vectors for projecting vertices along A-pose arm axes
   const armDirL = rest.LeftHand.clone().sub(rest.LeftUpperArm).normalize();
   const armDirR = rest.RightHand.clone().sub(rest.RightUpperArm).normalize();
-  const armLenL = Math.max(0.25, rest.LeftHand.distanceTo(rest.LeftUpperArm));
-  const armLenR = Math.max(0.25, rest.RightHand.distanceTo(rest.RightUpperArm));
+  const armLenL = Math.max(0.22 * h, rest.LeftHand.distanceTo(rest.LeftUpperArm));
+  const armLenR = Math.max(0.22 * h, rest.RightHand.distanceTo(rest.RightUpperArm));
 
   // Step 1: Weld coincident vertices (1mm spatial hash) so UV seams stay 100% watertight
   const quantScale = 1000;
@@ -458,7 +654,7 @@ function computeAnatomicalSkinWeights(
   const rigidMask = new Uint8Array(uniqueCount); // 1 = keep sharp (e.g. face/head core)
   const legSideLock = new Int8Array(uniqueCount); // -1 = R leg below knee, +1 = L leg below knee, 0 = free
 
-  const armpitY = lm.shoulderY - 0.105;
+  const armpitY = lm.shoulderY - 0.105 * h;
   const rawW = new Float32Array(boneCount);
 
   for (let u = 0; u < uniqueCount; u++) {
@@ -469,11 +665,12 @@ function computeAnatomicalSkinWeights(
     rawW.fill(0);
 
     // Determine anatomical regions cleanly:
-    // (A) Head & Neck region (including back hair/ponytail smooth transition)
-    const headBaseY = lm.neckY - 0.020;
-    const isBackHairZone = z < -0.085 && y < lm.neckY + 0.03 && y > lm.chestY - 0.16 && ax < 0.16;
-    const headMask = smoothstep(headBaseY - 0.025, lm.headY - 0.01, y);
-    if (y > lm.headY + 0.01 && !isBackHairZone) {
+    // (A) Head & Neck region (including back & shoulder-draping long hair smooth transition)
+    const headBaseY = lm.neckY - 0.024 * h;
+    const isBackHairZone =
+      z < -0.045 * h && y < lm.neckY + 0.04 * h && y > lm.chestY - 0.18 * h && ax < 0.21 * h;
+    const headMask = smoothstep(headBaseY - 0.030 * h, lm.headY - 0.005 * h, y);
+    if (y > lm.headY + 0.01 * h && !isBackHairZone) {
       rigidMask[u] = 1;
     }
 
@@ -488,37 +685,39 @@ function computeAnatomicalSkinWeights(
     const dyS = y - shPos.y;
     const dzS = z - shPos.z;
     const armProj = dxS * armDir.x + dyS * armDir.y + dzS * armDir.z;
-    const armProjClamped = clamp(armProj, 0, armLen + 0.16);
+    const armProjClamped = clamp(armProj, 0, armLen + 0.16 * h);
     const closestArmX = shPos.x + armDir.x * armProjClamped;
     const closestArmY = shPos.y + armDir.y * armProjClamped;
     const closestArmZ = shPos.z + armDir.z * armProjClamped;
     const distToArmAxis = Math.hypot(x - closestArmX, y - closestArmY, z - closestArmZ);
 
-    // Account for hanging Xianxia sleeves & fingertips (down to y = 0.857 at |x| = 0.514) while keeping hip/gourd untouched!
+    // Account for hanging Xianxia sleeves & fingertips while keeping hip/gourd/skirt untouched!
+    const sleeveDropPad = (flowingSkirt ? 0.23 : 0.18) * h;
+    const sleeveAxisMax = (flowingSkirt ? 0.28 : 0.25) * h;
     const lateralOutsideTorso = ax - torsoR;
     const inArmVerticalBand =
-      y < lm.shoulderY + 0.12 &&
-      y > lm.wristY - 0.18 &&
-      (y > armpitY - 0.09 || lateralOutsideTorso > 0.055);
+      y < lm.shoulderY + 0.12 * h &&
+      y > lm.wristY - sleeveDropPad &&
+      (y > armpitY - 0.09 * h || lateralOutsideTorso > 0.055 * h);
 
     let armMask = 0;
     if (inArmVerticalBand && headMask < 0.85) {
-      const latFactor = smoothstep(-0.022, 0.048, lateralOutsideTorso);
-      const axisProx = 1.0 - smoothstep(0.115, 0.25, distToArmAxis);
-      const projFactor = smoothstep(-0.065, 0.032, armProj);
-      // Vertices clearly outside the hip/gourd silhouette (|x| > 0.275) in the arm height band belong 100% to arm/hand!
+      const latFactor = smoothstep(-0.022 * h, 0.048 * h, lateralOutsideTorso);
+      const axisProx = 1.0 - smoothstep(0.115 * h, sleeveAxisMax, distToArmAxis);
+      const projFactor = smoothstep(-0.065 * h, 0.032 * h, armProj);
       const farOutside =
-        smoothstep(0.065, 0.115, lateralOutsideTorso) * smoothstep(lm.wristY - 0.18, lm.wristY - 0.05, y);
+        smoothstep(0.065 * h, 0.115 * h, lateralOutsideTorso) *
+        smoothstep(lm.wristY - sleeveDropPad, lm.wristY - 0.05 * h, y);
       armMask = clamp(Math.max(latFactor * axisProx * projFactor, farOutside * axisProx), 0, 1);
       // Never let head vertices leak into arm mask
       armMask *= 1 - headMask;
     }
 
-    // (C) Lower body / Legs vs Torso (with smooth coat-tail blending along x=0 above knees)
-    const legMask = (1 - armMask) * (1 - headMask) * (1 - smoothstep(lm.crotchY - 0.02, lm.hipsY + 0.06, y));
+    // (C) Lower body / Legs vs Torso (with smooth coat-tail / flowing dress blending along x=0)
+    const legMask = (1 - armMask) * (1 - headMask) * (1 - smoothstep(lm.crotchY - 0.02 * h, lm.hipsY + 0.06 * h, y));
     const torsoMask = clamp(1 - armMask - headMask - legMask, 0, 1);
 
-    if (y < lm.kneeY + 0.02 && legMask > 0.6) {
+    if (y < lm.kneeY + 0.02 * h && legMask > 0.6 && (!flowingSkirt || ax > 0.095 * h)) {
       legSideLock[u] = x >= 0 ? 1 : -1;
     }
 
@@ -535,12 +734,12 @@ function computeAnatomicalSkinWeights(
     // 1. Head & Neck region
     if (headMask > 1e-3) {
       if (isBackHairZone) {
-        const tailT = smoothstep(lm.chestY - 0.16, lm.neckY + 0.02, y);
+        const tailT = smoothstep(lm.chestY - 0.16 * h, lm.neckY + 0.02 * h, y);
         rawW[BONE_INDEX.Head] += headMask * (0.25 + 0.65 * tailT);
         rawW[BONE_INDEX.Neck] += headMask * 0.25 * (1 - Math.abs(tailT - 0.5) * 2);
         rawW[BONE_INDEX.Chest] += headMask * 0.65 * (1 - tailT);
       } else {
-        const jawBlend = smoothstep(lm.neckY - 0.01, lm.headY + 0.015, y);
+        const jawBlend = smoothstep(lm.neckY - 0.01 * h, lm.headY + 0.015 * h, y);
         rawW[BONE_INDEX.Head] += headMask * (0.15 + 0.85 * jawBlend);
         rawW[BONE_INDEX.Neck] += headMask * (1 - jawBlend) * 0.85;
       }
@@ -556,9 +755,9 @@ function computeAnatomicalSkinWeights(
       // Project cleanly along the arm chain so hanging sleeves follow their exact parent bone!
       const uLen = rest.LeftUpperArm.distanceTo(rest.LeftForearm);
       const fLen = rest.LeftForearm.distanceTo(rest.LeftHand);
-      const shFrac = clamp(1 - smoothstep(-0.02, 0.095, armProj), 0, 1);
-      const elbowT = smoothstep(uLen - 0.065, uLen + 0.065, armProj);
-      const wristT = smoothstep(uLen + fLen - 0.045, uLen + fLen + 0.035, armProj);
+      const shFrac = clamp(1 - smoothstep(-0.02 * h, 0.095 * h, armProj), 0, 1);
+      const elbowT = smoothstep(uLen - 0.065 * h, uLen + 0.065 * h, armProj);
+      const wristT = smoothstep(uLen + fLen - 0.045 * h, uLen + fLen + 0.035 * h, armProj);
 
       // Weight strictly along anatomical arm segments (prevents hanging sleeve cuff from pulling UpperArm!)
       rawW[bSh] += armMask * shFrac * 0.65;
@@ -572,40 +771,47 @@ function computeAnatomicalSkinWeights(
       addCapsule(BONE_INDEX.Hips, torsoMask, 1.0);
       addCapsule(BONE_INDEX.Spine, torsoMask, 1.0);
       addCapsule(BONE_INDEX.Chest, torsoMask, 1.05);
-      if (y > lm.chestY + 0.02 && ax > 0.075) {
-        const collarBlend = smoothstep(0.075, lm.shoulderJointX, ax) * smoothstep(lm.chestY + 0.02, lm.shoulderY, y);
+      if (y > lm.chestY + 0.02 * h && ax > 0.075 * h) {
+        const collarBlend =
+          smoothstep(0.075 * h, lm.shoulderJointX, ax) * smoothstep(lm.chestY + 0.02 * h, lm.shoulderY, y);
         const bSh = isLeftSide ? BONE_INDEX.LeftShoulder : BONE_INDEX.RightShoulder;
         rawW[bSh] += torsoMask * collarBlend * 0.35;
       }
-      if (y > lm.neckY - 0.05) {
+      if (y > lm.neckY - 0.05 * h) {
         addCapsule(BONE_INDEX.Neck, torsoMask * 0.45, 0.9);
       }
     }
 
-    // 4. Lower Body / Legs + Flowing Hanfu Coat-Tails
+    // 4. Lower Body / Legs + Flowing Hanfu Skirts / Coat-Tails
     if (legMask > 1e-3) {
-      // Smooth midline blend width: wider near hips/upper-thigh coat-tails, razor-sharp below knees!
-      const kneeFactor = smoothstep(lm.kneeY - 0.04, lm.crotchY + 0.04, y);
-      const midHalfWidth = lerp(0.012, 0.055, kneeFactor);
+      const kneeFactor = smoothstep(lm.kneeY - 0.04 * h, lm.crotchY + 0.04 * h, y);
+      // Wide continuous midline blend for flowing dresses/robes prevents jagged center splits!
+      const midHalfWidth = flowingSkirt
+        ? lerp(0.078 * h, 0.132 * h, kneeFactor)
+        : lerp(0.012 * h, 0.055 * h, kneeFactor);
       const leftRatio = smoothstep(-midHalfWidth, midHalfWidth, x);
       const rightRatio = 1 - leftRatio;
 
-      // Upper pelvis/sash skirt anchor so waist never creases when striding
-      const hipAnchor = smoothstep(lm.crotchY - 0.16, lm.hipsY + 0.02, y) * 0.55;
+      // Upper pelvis/skirt anchor so waist & flowing hem drape continuously without tearing
+      const hipAnchor = flowingSkirt
+        ? lerp(0.18, 0.56, smoothstep(lm.ankleY + 0.05 * h, lm.hipsY + 0.02 * h, y))
+        : smoothstep(lm.crotchY - 0.16 * h, lm.hipsY + 0.02 * h, y) * 0.55;
       const legBodyW = legMask * (1 - hipAnchor);
       if (hipAnchor > 1e-3) {
         rawW[BONE_INDEX.Hips] += legMask * hipAnchor;
       }
 
+      const thighSigma = flowingSkirt ? 1.25 : 1.05;
+      const shinSigma = flowingSkirt ? 1.15 : 0.95;
       if (leftRatio > 1e-3) {
-        addCapsule(BONE_INDEX.LeftThigh, legBodyW * leftRatio, 1.05);
-        addCapsule(BONE_INDEX.LeftShin, legBodyW * leftRatio, 0.95);
-        addCapsule(BONE_INDEX.LeftFoot, legBodyW * leftRatio, 0.90);
+        addCapsule(BONE_INDEX.LeftThigh, legBodyW * leftRatio, thighSigma);
+        addCapsule(BONE_INDEX.LeftShin, legBodyW * leftRatio, shinSigma);
+        addCapsule(BONE_INDEX.LeftFoot, legBodyW * leftRatio, 0.92);
       }
       if (rightRatio > 1e-3) {
-        addCapsule(BONE_INDEX.RightThigh, legBodyW * rightRatio, 1.05);
-        addCapsule(BONE_INDEX.RightShin, legBodyW * rightRatio, 0.95);
-        addCapsule(BONE_INDEX.RightFoot, legBodyW * rightRatio, 0.90);
+        addCapsule(BONE_INDEX.RightThigh, legBodyW * rightRatio, thighSigma);
+        addCapsule(BONE_INDEX.RightShin, legBodyW * rightRatio, shinSigma);
+        addCapsule(BONE_INDEX.RightFoot, legBodyW * rightRatio, 0.92);
       }
     }
 
@@ -633,11 +839,11 @@ function computeAnatomicalSkinWeights(
     }
   }
 
-  // Step 3: Build topology-aware welded vertex adjacency for 2-pass Laplacian smoothing
+  // Step 3: Build topology-aware welded vertex adjacency for smooth Laplacian diffusion
   const neighbors: number[][] = Array.from({ length: uniqueCount }, () => []);
   const addEdge = (a: number, b: number) => {
     if (a === b) return;
-    // Do NOT smooth across opposite legs below the knees!
+    // Do NOT smooth across opposite legs below the knees (except center of flowing skirts)!
     if (legSideLock[a] !== 0 && legSideLock[b] !== 0 && legSideLock[a] !== legSideLock[b]) return;
     const listA = neighbors[a];
     if (listA.length < 16 && !listA.includes(b)) listA.push(b);
@@ -667,10 +873,11 @@ function computeAnatomicalSkinWeights(
     }
   }
 
-  // 2 passes of smooth Laplacian diffusion (preserving rigid head & clean L/R leg split)
+  // 2 passes standard (3 passes on flowing skirts for ultra-smooth cloth draping!)
+  const smoothPasses = flowingSkirt ? 3 : 2;
   let src = weightsA;
   let dst = weightsB;
-  for (let pass = 0; pass < 2; pass++) {
+  for (let pass = 0; pass < smoothPasses; pass++) {
     for (let u = 0; u < uniqueCount; u++) {
       const off = u * boneCount;
       const nbs = neighbors[u];
@@ -1965,30 +2172,52 @@ interface HeroGlbTemplate {
   triangles: number;
   landmarks: HeroGlbLandmarks;
   restPositions: Record<HeroBoneName, THREE.Vector3>;
+  nativeTextures: boolean;
 }
 
-let SHARED_TEMPLATE_PROMISE: Promise<HeroGlbTemplate> | null = null;
-let SHARED_TEMPLATE_FAILED = false;
+interface TemplateLoadSpec {
+  modelUrl: string;
+  targetHeight: number;
+  bodyBuild: GlbBodyBuild;
+  flowingSkirt: boolean;
+  nativeTextures: boolean;
+  emissiveLiftHex: string;
+  emissiveLift: number;
+}
 
-function resolveHeroGlbUrl(): string {
+const TEMPLATE_PROMISE_CACHE = new Map<string, Promise<HeroGlbTemplate>>();
+const TEMPLATE_FAILED_CACHE = new Set<string>();
+
+function resolveHeroGlbUrl(modelUrl = 'models/lixiaoyao.glb'): string {
+  const clean =
+    modelUrl.startsWith('./') || modelUrl.startsWith('/') || /^https?:\/\//i.test(modelUrl)
+      ? modelUrl
+      : `./${modelUrl}`;
   if (typeof window !== 'undefined' && window.location?.href) {
     try {
-      return new URL('./models/lixiaoyao.glb', window.location.href).href;
+      return new URL(clean, window.location.href).href;
     } catch {
-      return './models/lixiaoyao.glb';
+      return clean;
     }
   }
-  return './models/lixiaoyao.glb';
+  return clean;
 }
 
-function loadHeroGlbTemplate(): Promise<HeroGlbTemplate> {
-  if (SHARED_TEMPLATE_PROMISE) return SHARED_TEMPLATE_PROMISE;
+function getTemplateCacheKey(spec: TemplateLoadSpec): string {
+  const url = resolveHeroGlbUrl(spec.modelUrl);
+  return `${url}::${spec.targetHeight.toFixed(3)}::${spec.bodyBuild}::${spec.flowingSkirt ? 'skirt' : 'std'}::${spec.nativeTextures ? 'native' : 'tint'}`;
+}
 
-  const url = resolveHeroGlbUrl();
+function loadHeroGlbTemplate(spec: TemplateLoadSpec): Promise<HeroGlbTemplate> {
+  const cacheKey = getTemplateCacheKey(spec);
+  const existing = TEMPLATE_PROMISE_CACHE.get(cacheKey);
+  if (existing) return existing;
+
+  const url = resolveHeroGlbUrl(spec.modelUrl);
   const loader = new GLTFLoader();
-  const patternPreload = ensureDetailPatternsLoaded();
+  const patternPreload = spec.nativeTextures ? Promise.resolve() : ensureDetailPatternsLoaded();
 
-  SHARED_TEMPLATE_PROMISE = new Promise<HeroGlbTemplate>((resolve, reject) => {
+  const promise = new Promise<HeroGlbTemplate>((resolve, reject) => {
     loader.load(
       url,
       (gltf) => {
@@ -2017,7 +2246,7 @@ function loadHeroGlbTemplate(): Promise<HeroGlbTemplate> {
               });
 
               if (rawParts.length === 0) {
-                throw new Error('lixiaoyao.glb contains no meshes');
+                throw new Error(`${spec.modelUrl} contains no meshes`);
               }
 
               // Compute overall bounding box across all meshes
@@ -2034,14 +2263,16 @@ function loadHeroGlbTemplate(): Promise<HeroGlbTemplate> {
               const rawSize = new THREE.Vector3();
               box.getSize(rawSize);
               if (rawSize.y < 1e-4) {
-                throw new Error('lixiaoyao.glb has degenerate height');
+                throw new Error(`${spec.modelUrl} has degenerate height`);
               }
 
               const rawCenter = new THREE.Vector3();
               box.getCenter(rawCenter);
+              const isLegacyXiaoyao = !spec.nativeTextures;
               const alreadyNormalized =
+                isLegacyXiaoyao &&
                 Math.abs(box.min.y) < 0.015 &&
-                Math.abs(rawSize.y - DEFAULT_HERO_GLB_LANDMARKS.targetHeight) < 0.025 &&
+                Math.abs(rawSize.y - spec.targetHeight) < 0.025 &&
                 Math.abs(rawCenter.x) < 0.04 &&
                 Math.abs(rawCenter.z) < 0.04;
 
@@ -2065,7 +2296,7 @@ function loadHeroGlbTemplate(): Promise<HeroGlbTemplate> {
                 }
                 const centerX = coreCount > 16 ? sumX / coreCount : rawCenter.x;
                 const centerZ = coreCount > 16 ? sumZ / coreCount : rawCenter.z;
-                const scaleFactor = DEFAULT_HERO_GLB_LANDMARKS.targetHeight / rawSize.y;
+                const scaleFactor = spec.targetHeight / rawSize.y;
                 normMatrix = new THREE.Matrix4()
                   .makeScale(scaleFactor, scaleFactor, scaleFactor)
                   .multiply(new THREE.Matrix4().makeTranslation(-centerX, -box.min.y, -centerZ));
@@ -2088,11 +2319,14 @@ function loadHeroGlbTemplate(): Promise<HeroGlbTemplate> {
                   : Math.floor(part.geometry.attributes.position.count / 3);
               }
 
-              const landmarks = resolveCalibratedLandmarks(normalizedGeos, DEFAULT_HERO_GLB_LANDMARKS);
+              const baseLandmarks = isLegacyXiaoyao
+                ? DEFAULT_HERO_GLB_LANDMARKS
+                : buildBaseLandmarksForBuild(spec.targetHeight, spec.bodyBuild);
+              const landmarks = resolveCalibratedLandmarks(normalizedGeos, baseLandmarks, isLegacyXiaoyao);
               const restPositions = buildRestPositions(landmarks);
 
               const templateParts: HeroGlbTemplatePart[] = rawParts.map((part) => {
-                computeAnatomicalSkinWeights(part.geometry, restPositions, landmarks);
+                computeAnatomicalSkinWeights(part.geometry, restPositions, landmarks, spec.flowingSkirt);
                 const srcMat = part.material as THREE.MeshStandardMaterial;
                 const stdMat =
                   srcMat instanceof THREE.MeshStandardMaterial
@@ -2100,7 +2334,7 @@ function loadHeroGlbTemplate(): Promise<HeroGlbTemplate> {
                     : new THREE.MeshStandardMaterial({
                         map: 'map' in srcMat ? (srcMat as { map?: THREE.Texture | null }).map ?? null : null,
                         color: '#ffffff',
-                        roughness: 0.55,
+                        roughness: 0.62,
                         metalness: 0.12,
                       });
 
@@ -2108,14 +2342,35 @@ function loadHeroGlbTemplate(): Promise<HeroGlbTemplate> {
                   stdMat.map.colorSpace = THREE.SRGBColorSpace;
                   stdMat.map.anisotropy = 8;
                 }
-                // Calibrated Honor-of-Kings luminous matte-silk PBR response (ZERO dark crush, ZERO glare washout!)
-                stdMat.envMapIntensity = 0.68;
-                stdMat.roughness = clamp(Math.max(0.64, stdMat.roughness ?? 0.64), 0.58, 0.88);
-                stdMat.metalness = clamp(stdMat.metalness ?? 0.08, 0.0, 0.14);
+                stdMat.color.set('#ffffff');
                 stdMat.side = THREE.FrontSide;
+
+                if (spec.nativeTextures) {
+                  // Preserve native Hunyuan3D-2 painted PBR face & outfit texture with ACES-calibrated exposure!
+                  // Gentle 0.86 albedo balance prevents bright Title Lobby 6-light setup from blowing out fair skin & white silk,
+                  // while subtle emissiveMap lift keeps faces warm and readable in dark combat shadows!
+                  stdMat.color.set('#dbd6d2');
+                  stdMat.envMapIntensity = 0.54;
+                  stdMat.roughness = clamp(Math.max(0.68, stdMat.roughness ?? 0.68), 0.66, 0.84);
+                  stdMat.metalness = clamp(stdMat.metalness ?? 0.08, 0.0, 0.16);
+                  if (stdMat.map && !stdMat.emissiveMap) {
+                    stdMat.emissiveMap = stdMat.map;
+                  }
+                  stdMat.emissive.set(spec.emissiveLiftHex);
+                  stdMat.emissiveIntensity = spec.emissiveLift;
+                } else {
+                  // Calibrated Honor-of-Kings luminous matte-silk PBR response for Li Xiaoyao skins
+                  stdMat.envMapIntensity = 0.68;
+                  stdMat.roughness = clamp(Math.max(0.64, stdMat.roughness ?? 0.64), 0.58, 0.88);
+                  stdMat.metalness = clamp(stdMat.metalness ?? 0.08, 0.0, 0.14);
+                }
                 stdMat.needsUpdate = true;
 
-                const posAtlas = stdMat.map ? buildUvPositionAtlas(part.geometry, stdMat.map.flipY, 512) : null;
+                // Only build CPU UV-to-3D atlas when Xiaoyao color-remapping is enabled!
+                const posAtlas =
+                  !spec.nativeTextures && stdMat.map
+                    ? buildUvPositionAtlas(part.geometry, stdMat.map.flipY, 512)
+                    : null;
 
                 return {
                   name: part.name,
@@ -2124,7 +2379,7 @@ function loadHeroGlbTemplate(): Promise<HeroGlbTemplate> {
                   originalMap: stdMat.map ?? null,
                   originalNormalMap: stdMat.normalMap ?? null,
                   posAtlas,
-                  morphedByBuild: { hero_male: part.geometry },
+                  morphedByBuild: { [spec.bodyBuild]: part.geometry },
                 };
               });
 
@@ -2133,25 +2388,30 @@ function loadHeroGlbTemplate(): Promise<HeroGlbTemplate> {
                 triangles,
                 landmarks,
                 restPositions,
+                nativeTextures: spec.nativeTextures,
               });
             } catch (err) {
-              SHARED_TEMPLATE_FAILED = true;
+              TEMPLATE_FAILED_CACHE.add(cacheKey);
+              TEMPLATE_PROMISE_CACHE.delete(cacheKey);
               reject(err);
             }
           });
       },
       undefined,
       (err) => {
-        SHARED_TEMPLATE_FAILED = true;
+        TEMPLATE_FAILED_CACHE.add(cacheKey);
+        TEMPLATE_PROMISE_CACHE.delete(cacheKey);
         reject(err);
       },
     );
   });
 
-  return SHARED_TEMPLATE_PROMISE;
+  TEMPLATE_PROMISE_CACHE.set(cacheKey, promise);
+  return promise;
 }
 
 function getGeometryForBuild(tpl: HeroGlbTemplate, part: HeroGlbTemplatePart, build: GlbBodyBuild): THREE.BufferGeometry {
+  if (tpl.nativeTextures) return part.geometry;
   const existing = part.morphedByBuild[build];
   if (existing) return existing;
   const morphed = morphGlbGeometryForBuild(part.geometry, build, tpl.restPositions, tpl.landmarks);
@@ -2213,6 +2473,12 @@ export class HeroGlbRig {
   private currentBodyBuild: GlbBodyBuild = 'hero_male';
   private currentSkinId = 'skin_xiaoyao';
   private currentSkinVisual: HeroSkinVisual | null = null;
+  private readonly modelUrl: string;
+  private readonly prototypeId: string | undefined;
+  private readonly nativeTextures: boolean;
+  private readonly targetHeight: number;
+  private readonly flowingSkirt: boolean;
+  private readonly poseProfile: GlbPoseProfile;
   private baseRimHex = '#b4ecfa';
   private baseRimStrength = 0.14;
   private baseEmissiveColor = new THREE.Color('#000000');
@@ -2254,9 +2520,26 @@ export class HeroGlbRig {
     onFail?: () => void,
     initialBodyBuild: GlbBodyBuild = 'hero_male',
     initialSkinId = 'skin_xiaoyao',
+    options?: HeroGlbRigOptions,
   ) {
     this.currentBodyBuild = initialBodyBuild;
     this.currentSkinId = initialSkinId;
+    this.modelUrl = options?.modelUrl ?? 'models/lixiaoyao.glb';
+    this.prototypeId = options?.prototypeId;
+    const isXiaoyaoModel = this.modelUrl.endsWith('lixiaoyao.glb');
+    this.nativeTextures = options?.nativeTextures ?? !isXiaoyaoModel;
+    this.targetHeight =
+      options?.targetHeight ??
+      (initialBodyBuild === 'hero_female' ? 1.72 : initialBodyBuild === 'sovereign_boss' ? 1.88 : 1.82);
+    this.flowingSkirt = options?.flowingSkirt ?? false;
+    this.poseProfile = options?.poseProfile ?? 'default';
+
+    if (this.nativeTextures) {
+      this.baseRimHex = options?.rimHex ?? '#b4ecfa';
+      this.baseRimStrength = options?.rimStrength ?? 0.22;
+      this.baseEmissiveColor.set(options?.emissiveLiftHex ?? '#fff8f2');
+      this.baseEmissiveIntensity = options?.emissiveLift ?? 0.06;
+    }
 
     this.root.name = 'HeroGlbRoot';
     this.skeletonRoot.name = 'Root';
@@ -2272,22 +2555,41 @@ export class HeroGlbRig {
     this.rightShoulderSocket.name = 'rightShoulderSocket';
     this.hipSocket.name = 'hipSocket';
 
-    if (SHARED_TEMPLATE_FAILED) {
+    const loadSpec: TemplateLoadSpec = {
+      modelUrl: this.modelUrl,
+      targetHeight: this.targetHeight,
+      bodyBuild: this.currentBodyBuild,
+      flowingSkirt: this.flowingSkirt,
+      nativeTextures: this.nativeTextures,
+      emissiveLiftHex: options?.emissiveLiftHex ?? '#fff8f2',
+      emissiveLift: options?.emissiveLift ?? 0.06,
+    };
+
+    const cacheKey = getTemplateCacheKey(loadSpec);
+    if (TEMPLATE_FAILED_CACHE.has(cacheKey)) {
       this.failed = true;
       onFail?.();
       return;
     }
 
-    loadHeroGlbTemplate()
+    loadHeroGlbTemplate(loadSpec)
       .then((tpl) => {
         this.buildFromTemplate(tpl);
         onReady?.();
       })
       .catch((err) => {
         this.failed = true;
-        console.warn('[HeroGlbRig] Falling back to procedural rig:', err);
+        console.warn(`[HeroGlbRig] Falling back to procedural rig for ${this.modelUrl}:`, err);
         onFail?.();
       });
+  }
+
+  resetPoseSmoothing(): void {
+    this.hasAppliedPose = false;
+  }
+
+  getLandmarks(): HeroGlbLandmarks {
+    return this.landmarks;
   }
 
   setBaseRootScale(scale: number): void {
@@ -2325,10 +2627,13 @@ export class HeroGlbRig {
       boneCount: this.skeleton ? this.skeleton.bones.length : 0,
       bodyBuild: this.currentBodyBuild,
       skinId: this.currentSkinId,
+      prototypeId: this.prototypeId,
+      modelUrl: this.modelUrl,
     };
   }
 
   setBodyBuild(build: GlbBodyBuild): void {
+    if (this.nativeTextures) return;
     if (this.currentBodyBuild === build) return;
     this.currentBodyBuild = build;
     if (!this.loaded || !this.templateRef || !this.skeleton) return;
@@ -2424,7 +2729,13 @@ export class HeroGlbRig {
 
     for (const part of tpl.parts) {
       const mat = part.baseMaterial.clone();
-      applySilhouetteRim(mat, '#b4ecfa', 0.14, 3.2, this.rimHandles);
+      applySilhouetteRim(
+        mat,
+        this.nativeTextures ? this.baseRimHex : '#b4ecfa',
+        this.nativeTextures ? this.baseRimStrength : 0.14,
+        3.1,
+        this.rimHandles,
+      );
       this.materials.push(mat);
       this.originalMaps.push(part.originalMap);
       this.originalNormalMaps.push(part.originalNormalMap);
@@ -2444,8 +2755,10 @@ export class HeroGlbRig {
 
     this.loaded = true;
 
-    // Immediately apply curated archetype / skin theme & opacity
-    this.applySkinTheme(this.currentSkinVisual ?? FALLBACK_SKIN_VISUAL, this.currentSkinId);
+    // Immediately apply curated archetype / skin theme (legacy Xiaoyao) or preserve native Hunyuan3D-2 PBR
+    if (!this.nativeTextures) {
+      this.applySkinTheme(this.currentSkinVisual ?? FALLBACK_SKIN_VISUAL, this.currentSkinId);
+    }
     if (this.phase2Active) {
       this.setPhase2(true);
     }
@@ -2456,13 +2769,30 @@ export class HeroGlbRig {
 
   /**
    * Non-destructive multi-character & boss PBR skin theming:
-   * - `skin_xiaoyao`: preserves 100% original crisp azure-white-gold PBR texture!
-   * - All other heroes, NPCs, allies, enemies & 5 Bosses: cached 3D-coordinate-aware
-   *   1024px PBR Albedo + 3D cylindrical Shanwen/Iron/Brocade Normal Maps + calibrated rim glow!
+   * - Bespoke Hunyuan3D-2 character/boss/enemy GLBs (`nativeTextures === true`): preserves 100% native
+   *   painted PBR face & outfit texture (`SRGBColorSpace`) with balanced luminance & rim light!
+   * - Legacy `lixiaoyao.glb` (`nativeTextures === false`): supports all Li Xiaoyao skins (`skin_xiaoyao`,
+   *   `skin_shuangxue`, `skin_chiyan`, `skin_zixiao`, `skin_jinwu`, `skin_taixu_xian`).
    */
   applySkinTheme(skinVisual: HeroSkinVisual, skinId: string): void {
     this.currentSkinVisual = skinVisual;
     this.currentSkinId = skinId;
+
+    if (this.nativeTextures) {
+      // NEVER overwrite native Hunyuan3D-2 painted PBR texture with Xiaoyao recoloring!
+      if (!this.loaded) return;
+      for (const mat of this.materials) {
+        mat.emissive.copy(this.phase2Active ? new THREE.Color('#ff4a2e') : this.baseEmissiveColor);
+        mat.emissiveIntensity = this.phase2Active
+          ? Math.max(0.28, this.baseEmissiveIntensity * 3.2)
+          : this.baseEmissiveIntensity;
+      }
+      for (const h of this.rimHandles) {
+        h.uRimColor.value.set(this.phase2Active ? '#ff5828' : this.baseRimHex);
+        h.uRimStrength.value = this.phase2Active ? Math.max(0.86, this.baseRimStrength * 1.65) : this.baseRimStrength;
+      }
+      return;
+    }
 
     const preset = getSkinShaderPreset(skinVisual, skinId);
     this.baseEmissiveColor.set(preset.emissiveHex);
@@ -2520,9 +2850,13 @@ export class HeroGlbRig {
   setPhase2(active: boolean): void {
     this.phase2Active = active;
     if (!this.loaded) return;
+    const p2Color = this.nativeTextures ? new THREE.Color('#ff4a2e') : new THREE.Color('#4a1014');
+    const p2Intensity = this.nativeTextures
+      ? Math.max(0.28, this.baseEmissiveIntensity * 3.2)
+      : Math.max(0.24, this.baseEmissiveIntensity * 1.7);
     for (const mat of this.materials) {
-      mat.emissive.copy(active ? new THREE.Color('#4a1014') : this.baseEmissiveColor);
-      mat.emissiveIntensity = active ? Math.max(0.24, this.baseEmissiveIntensity * 1.7) : this.baseEmissiveIntensity;
+      mat.emissive.copy(active ? p2Color : this.baseEmissiveColor);
+      mat.emissiveIntensity = active ? p2Intensity : this.baseEmissiveIntensity;
     }
     for (const h of this.rimHandles) {
       h.uRimColor.value.set(active ? '#ff5828' : this.baseRimHex);
@@ -2534,13 +2868,22 @@ export class HeroGlbRig {
     if (!this.loaded) return;
     if (strength > 0.01) {
       for (const mat of this.materials) {
-        mat.emissive.setRGB(strength * 0.62, strength * 0.16, strength * 0.14);
-        mat.emissiveIntensity = 0.82;
+        if (this.nativeTextures) {
+          mat.emissive.setRGB(strength * 1.05, strength * 0.24, strength * 0.20);
+          mat.emissiveIntensity = 0.92;
+        } else {
+          mat.emissive.setRGB(strength * 0.62, strength * 0.16, strength * 0.14);
+          mat.emissiveIntensity = 0.82;
+        }
       }
     } else {
+      const p2Color = this.nativeTextures ? new THREE.Color('#ff4a2e') : new THREE.Color('#4a1014');
+      const p2Intensity = this.nativeTextures
+        ? Math.max(0.28, this.baseEmissiveIntensity * 3.2)
+        : Math.max(0.24, this.baseEmissiveIntensity * 1.7);
       for (const mat of this.materials) {
-        mat.emissive.copy(this.phase2Active ? new THREE.Color('#4a1014') : this.baseEmissiveColor);
-        mat.emissiveIntensity = this.phase2Active ? Math.max(0.24, this.baseEmissiveIntensity * 1.7) : this.baseEmissiveIntensity;
+        mat.emissive.copy(this.phase2Active ? p2Color : this.baseEmissiveColor);
+        mat.emissiveIntensity = this.phase2Active ? p2Intensity : this.baseEmissiveIntensity;
       }
     }
   }
@@ -2653,36 +2996,111 @@ export class HeroGlbRig {
     let lambda = 18;
 
     if (pose === 'idle') {
-      // Natural relaxed Shushan swordsman poise: arms draped cleanly beside Hanfu hips (ZERO bowed elbows!),
-      // sword held gracefully downward-back clearing boots & robes!
-      pelY = -0.010 + Math.sin(elapsed * 1.9) * 0.009;
-      tPitch = 0.012 + Math.sin(elapsed * 1.9) * 0.010;
-      tYaw = -0.07 + Math.sin(elapsed * 0.9) * 0.02;
-      tRoll = Math.sin(elapsed * 1.1) * 0.010;
-      hYaw = 0.07 + Math.sin(elapsed * 0.85) * 0.05;
-      hPitch = -0.012 + Math.sin(elapsed * 1.4) * 0.014;
-      rHand = [-0.250, 0.885 + Math.sin(elapsed * 1.9) * 0.010, 0.070];
-      lHand = [0.235, 0.890 - Math.sin(elapsed * 1.9) * 0.009, 0.055];
-      swordDir = [-0.24, -0.56, -0.79];
-      rFoot = [-0.155, 0, -0.04];
-      lFoot = [0.160, 0, 0.05];
-      lambda = 14;
+      const bi = Math.sin(elapsed * 1.9);
+      if (this.poseProfile === 'linger') {
+        // 赵灵儿 · 仙灵优雅立姿（右手轻执天蛇灵杖立于身侧不遮面，左手轻扬兰花指，莲步轻敛绝不拉裂流仙裙！）
+        pelX = 0.005;
+        pelY = -0.008 + bi * 0.008;
+        tPitch = 0.006 + bi * 0.008;
+        tYaw = -0.05 + Math.sin(elapsed * 0.85) * 0.015;
+        tRoll = 0.012 + Math.sin(elapsed * 1.05) * 0.006;
+        hYaw = 0.045 + Math.sin(elapsed * 0.78) * 0.030;
+        hPitch = -0.008 + Math.sin(elapsed * 1.35) * 0.010;
+        rHand = [-0.285, 0.960 + bi * 0.009, 0.130];
+        lHand = [0.245, 0.955 - bi * 0.010, 0.160];
+        swordDir = [-0.08, 0.988, 0.10];
+        rFoot = [-0.112, 0, -0.022];
+        lFoot = [0.115, 0, 0.028];
+        lambda = 14;
+      } else if (this.poseProfile === 'yueru') {
+        // 林月如 · 江南女侠飒爽持剑立姿（越女金蛇剑斜指身侧外下方，舒展挺拔不遮面且剑尖清朗不穿台！）
+        pelX = -0.006;
+        pelY = -0.010 + bi * 0.009;
+        tPitch = 0.010 + bi * 0.008;
+        tYaw = -0.07 + Math.sin(elapsed * 0.85) * 0.018;
+        tRoll = -0.012 + Math.sin(elapsed * 1.05) * 0.006;
+        hYaw = 0.055 + Math.sin(elapsed * 0.82) * 0.032;
+        hPitch = -0.008 + Math.sin(elapsed * 1.35) * 0.010;
+        rHand = [-0.295, 0.945 + bi * 0.009, 0.110];
+        lHand = [0.235, 0.935 - bi * 0.009, 0.115];
+        swordDir = [-0.56, -0.66, 0.50];
+        rFoot = [-0.126, 0, -0.036];
+        lFoot = [0.130, 0, 0.052];
+        lambda = 14;
+      } else if (this.poseProfile === 'xuanying') {
+        // 玄影 · 蜀山暗影剑客冷峻持刃立姿（青冥暗影剑斜垂身侧后下方，孤傲峻冷！）
+        pelY = -0.012 + bi * 0.009;
+        tPitch = 0.014 + bi * 0.008;
+        tYaw = -0.09 + Math.sin(elapsed * 0.78) * 0.018;
+        tRoll = -0.008 + Math.sin(elapsed * 1.0) * 0.006;
+        hYaw = 0.08 + Math.sin(elapsed * 0.75) * 0.030;
+        hPitch = -0.008 + Math.sin(elapsed * 1.3) * 0.010;
+        rHand = [-0.278, 0.910 + bi * 0.009, 0.085];
+        lHand = [0.248, 0.905 - bi * 0.009, 0.075];
+        swordDir = [-0.36, -0.74, -0.56];
+        rFoot = [-0.148, 0, -0.044];
+        lFoot = [0.154, 0, 0.062];
+        lambda = 14;
+      } else if (this.poseProfile === 'jiujianxian') {
+        // 酒剑仙 · 逍遥剑仙松弛洒脱立姿（广袖自然垂落，气定神闲）
+        pelY = -0.008 + bi * 0.009;
+        tPitch = 0.006 + bi * 0.009;
+        tYaw = -0.06 + Math.sin(elapsed * 0.75) * 0.025;
+        tRoll = Math.sin(elapsed * 0.95) * 0.012;
+        hYaw = 0.06 + Math.sin(elapsed * 0.70) * 0.055;
+        hPitch = -0.012 + Math.sin(elapsed * 1.2) * 0.014;
+        rHand = [-0.285, 0.900 + bi * 0.010, 0.085];
+        lHand = [0.270, 0.920 - bi * 0.010, 0.095];
+        swordDir = [-0.26, -0.62, -0.74];
+        rFoot = [-0.145, 0, -0.032];
+        lFoot = [0.148, 0, 0.042];
+        lambda = 14;
+      } else if (this.poseProfile === 'boss') {
+        // 魔尊首领 · 威严压迫持剑立姿（宽肩稳步，重剑外展斜指地面！）
+        pelY = -0.016 + bi * 0.011;
+        tPitch = 0.022 + bi * 0.010;
+        tYaw = -0.10 + Math.sin(elapsed * 0.72) * 0.02;
+        tRoll = Math.sin(elapsed * 0.9) * 0.010;
+        hYaw = 0.10 + Math.sin(elapsed * 0.65) * 0.035;
+        rHand = [-0.335, 0.920 + bi * 0.010, 0.120];
+        lHand = [0.315, 0.935 - bi * 0.010, 0.105];
+        swordDir = [-0.38, -0.72, 0.58];
+        rFoot = [-0.175, 0, -0.05];
+        lFoot = [0.180, 0, 0.06];
+        lambda = 14;
+      } else {
+        // Natural relaxed Shushan swordsman poise: arms draped cleanly beside Hanfu hips (ZERO bowed elbows!),
+        // sword held gracefully downward-back clearing boots & robes!
+        pelY = -0.010 + bi * 0.009;
+        tPitch = 0.012 + bi * 0.010;
+        tYaw = -0.07 + Math.sin(elapsed * 0.9) * 0.02;
+        tRoll = Math.sin(elapsed * 1.1) * 0.010;
+        hYaw = 0.07 + Math.sin(elapsed * 0.85) * 0.05;
+        hPitch = -0.012 + Math.sin(elapsed * 1.4) * 0.014;
+        rHand = [-0.250, 0.885 + bi * 0.010, 0.070];
+        lHand = [0.235, 0.890 - bi * 0.009, 0.055];
+        swordDir = [-0.24, -0.56, -0.79];
+        rFoot = [-0.155, 0, -0.04];
+        lFoot = [0.160, 0, 0.05];
+        lambda = 14;
+      }
     } else if (pose === 'run') {
-      const cyc = elapsed * 11.2;
+      const cyc = elapsed * (this.poseProfile === 'boss' ? 7.6 : 11.2);
       const stride = Math.sin(cyc);
-      const liftR = Math.max(0, Math.cos(cyc)) * 0.18;
-      const liftL = Math.max(0, -Math.cos(cyc)) * 0.18;
+      const skirtScale = this.flowingSkirt ? 0.66 : 1.0;
+      const liftR = Math.max(0, Math.cos(cyc)) * 0.18 * skirtScale;
+      const liftL = Math.max(0, -Math.cos(cyc)) * 0.18 * skirtScale;
       pelY = -0.055 + Math.abs(Math.sin(cyc)) * 0.065;
-      tPitch = 0.20;
+      tPitch = this.flowingSkirt ? 0.15 : 0.20;
       tYaw = stride * 0.15;
       tRoll = -stride * 0.042;
       hYaw = -tYaw * 0.7;
       hPitch = -0.10;
       rHand = [-0.36, 1.04 + stride * 0.07, -0.16 - stride * 0.12];
       lHand = [0.34, 1.10 - stride * 0.07, 0.22 + stride * 0.18];
-      swordDir = [-0.32, -0.22, -0.92];
-      rFoot = [-0.15, liftR, stride * 0.40];
-      lFoot = [0.15, liftL, -stride * 0.40];
+      swordDir = this.poseProfile === 'linger' ? [-0.16, 0.88, -0.44] : [-0.32, -0.22, -0.92];
+      rFoot = [this.flowingSkirt ? -0.125 : -0.15, liftR, stride * 0.40 * skirtScale];
+      lFoot = [this.flowingSkirt ? 0.125 : 0.15, liftL, -stride * 0.40 * skirtScale];
       lambda = 26;
     } else if (pose === 'combo1' || pose === 'combo2' || pose === 'combo3' || pose === 'parryCounter') {
       const table =
@@ -2857,6 +3275,28 @@ export class HeroGlbRig {
       swordDir = f.swordDir;
       rFoot = f.rFoot;
       lFoot = f.lFoot;
+
+      // Blend cleanly into each hero's signature non-obstructing Showcase pose
+      if (this.poseProfile === 'linger') {
+        const s = settleBreath;
+        rHand = [lerp(rHand[0], -0.285, s), lerp(rHand[1], 0.965 + sb * 0.01, s), lerp(rHand[2], 0.135, s)];
+        lHand = [lerp(lHand[0], 0.240, s), lerp(lHand[1], 0.960 - sb * 0.01, s), lerp(lHand[2], 0.165, s)];
+        swordDir = [lerp(swordDir[0], -0.10, s), lerp(swordDir[1], 0.985, s), lerp(swordDir[2], 0.12, s)];
+        rFoot = [-0.112, 0, -0.022];
+        lFoot = [0.115, 0, 0.028];
+      } else if (this.poseProfile === 'yueru') {
+        const s = settleBreath;
+        rHand = [lerp(rHand[0], -0.275, s), lerp(rHand[1], 0.910 + sb * 0.01, s), lerp(rHand[2], 0.100, s)];
+        lHand = [lerp(lHand[0], 0.225, s), lerp(lHand[1], 0.935 - sb * 0.01, s), lerp(lHand[2], 0.110, s)];
+        swordDir = [lerp(swordDir[0], -0.46, s), lerp(swordDir[1], -0.78, s), lerp(swordDir[2], 0.42, s)];
+        rFoot = [-0.126, 0, -0.040];
+        lFoot = [0.130, 0, 0.058];
+      } else if (this.poseProfile === 'xuanying') {
+        const s = settleBreath;
+        rHand = [lerp(rHand[0], -0.268, s), lerp(rHand[1], 0.895 + sb * 0.01, s), lerp(rHand[2], 0.080, s)];
+        lHand = [lerp(lHand[0], 0.240, s), lerp(lHand[1], 0.900 - sb * 0.01, s), lerp(lHand[2], 0.070, s)];
+        swordDir = [lerp(swordDir[0], -0.34, s), lerp(swordDir[1], -0.76, s), lerp(swordDir[2], -0.55, s)];
+      }
       lambda = 32;
     } else if (pose === 'dead') {
       const u = easeOutQuart(clamp(t, 0, 1));
@@ -2868,6 +3308,25 @@ export class HeroGlbRig {
       rFoot = [-0.18, 0, 0.2];
       lFoot = [0.18, 0, 0.24];
       lambda = 24;
+    }
+
+    // Scale spatial pose coordinates proportionally to this model's normalized height (1.72m female / 1.82m hero / 1.88m boss)
+    const hScale = this.landmarks.targetHeight / 1.82;
+    if (Math.abs(hScale - 1.0) > 0.005) {
+      pelX *= hScale;
+      pelY *= hScale;
+      pelZ *= hScale;
+      rHand = [rHand[0] * hScale, rHand[1] * hScale, rHand[2] * hScale];
+      lHand = [lHand[0] * hScale, lHand[1] * hScale, lHand[2] * hScale];
+      rFoot = [rFoot[0] * hScale, rFoot[1] * hScale, rFoot[2] * hScale];
+      lFoot = [lFoot[0] * hScale, lFoot[1] * hScale, lFoot[2] * hScale];
+    }
+
+    // Ensure relaxed idle/showcase arms stay cleanly clear of wider skirts or broad boss hip armor
+    if (pose === 'idle' || (pose === 'showcaseFlourish' && t >= 0.72)) {
+      const minClearX = Math.max(0.22 * hScale, this.landmarks.torsoHalfWidthHip + 0.055 * hScale);
+      if (Math.abs(rHand[0]) < minClearX) rHand = [-minClearX, rHand[1], rHand[2]];
+      if (Math.abs(lHand[0]) < minClearX) lHand = [minClearX, lHand[1], lHand[2]];
     }
 
     // Smoothly damp pose targets (or snap immediately on first frame so A-pose NEVER flashes!)

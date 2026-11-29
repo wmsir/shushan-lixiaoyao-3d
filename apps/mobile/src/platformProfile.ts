@@ -18,6 +18,7 @@ export const MOBILE_PLATFORM_PROFILE: PlatformProfile = {
   worldGuideChestHint: '靠近后点击下方「互动」开启宝箱',
   worldGuideOrbHint: '点击右侧「御剑」靠近自动吸收',
   talismanSectionTitle: '随身法宝 · 战斗特技（右侧轮盘小键释放）',
+  dlgTalismanLabel: '随身法宝：',
   talismanEquippedToast: (name) => `已装备随身法宝【${name}】，战斗时点击右侧法宝键即可释放`,
   talismanSlotTitle: (name, desc) => `${name}：${desc}`,
   orbOfferHint: (availOrbs) => `可献灵珠：${availOrbs} 颗（亦可在传送锚点旁点击「互动」供奉）`,

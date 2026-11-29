@@ -14,22 +14,22 @@
       <!-- Floating World Damage & Parry Callouts -->
       <div id="callout-layer" aria-hidden="true"></div>
 
-      <!-- v1.73 Overhead 3D Projected Titles, Quick Chat Bubbles & Escort Caravan Tags -->
+      <!-- v1.74 Overhead 3D Projected Titles, Quick Chat Bubbles & Escort Caravan Tags -->
       <div id="overhead-bubbles-layer" class="overhead-bubbles-layer" aria-hidden="true"></div>
 
-      <!-- v1.73 Kill-Streak Calligraphy Banner (双杀 / 三连斩 / 四方诛邪 / 一剑破军) -->
+      <!-- v1.74 Kill-Streak Calligraphy Banner (双杀 / 三连斩 / 四方诛邪 / 一剑破军) -->
       <div id="kill-streak-banner" class="kill-streak-banner" role="status" aria-live="polite">
         <div id="kill-streak-title" class="kill-streak-title">双 杀</div>
         <div id="kill-streak-sub" class="kill-streak-sub">双剑合璧 · 斩妖除魔</div>
       </div>
 
-      <!-- v1.73 Legendary Loot Full-Room Announcement Ticker -->
+      <!-- v1.74 Legendary Loot Full-Room Announcement Ticker -->
       <div id="legendary-loot-banner" class="legendary-loot-banner" role="status" aria-live="polite">
         <span class="leg-banner-icon" aria-hidden="true">✦</span>
         <span id="legendary-loot-text" class="leg-banner-text"></span>
       </div>
 
-      <!-- v1.73 Achievement Unlock Toast Banner -->
+      <!-- v1.74 Achievement Unlock Toast Banner -->
       <div id="achievement-toast-banner" class="achievement-toast-banner" role="status" aria-live="polite">
         <span class="ach-toast-seal" aria-hidden="true">功</span>
         <div class="ach-toast-col">
@@ -67,8 +67,8 @@
           <header class="title-top-header">
             <div class="title-top-bar">
               <div class="title-kicker">
-                <span class="title-kicker-en">SHUSHAN DEMON-LOCK COURT · 25 STAGES</span>
-                <span id="app-version-badge" class="version-pill">v1.73</span>
+                <span class="title-kicker-en">蜀山剑录 · 25关</span>
+                <span id="app-version-badge" class="version-pill">v1.74</span>
               </div>
               <div class="title-top-utils" aria-label="快捷入口">
                 <button id="btn-open-retention" class="title-util-pill retention-pill" type="button" title="七日签到 · 每日委托 · 成就与随身法宝">
@@ -149,7 +149,7 @@
               <span><b>御剑·万剑·天剑</b> 弧形技能轮盘</span>
               <span><b>灵葫</b> 回春续战</span>
             </div>
-            <div id="title-combo-codex" class="title-controls-grid combo-codex title-combo-codex"></div>
+            <div id="title-combo-codex" class="title-controls-grid combo-codex title-combo-codex lobby-codex-collapsed" hidden></div>
           </div>
         </div>
       </section>
@@ -247,7 +247,7 @@
             <div class="preview-top-pills">
               <span id="preview-angle-badge" class="preview-angle-badge" aria-label="当前观赏角度">0°</span>
               <button id="btn-preview-fullscreen" class="preview-fs-btn" type="button" title="切换全屏360°纯享鉴赏">⛶ 全屏360°</button>
-              <button id="btn-preview-fs-close" class="preview-fs-close-btn" type="button" title="关闭鉴赏并返回">✕ 返回</button>
+              <button id="btn-preview-fs-close" class="preview-fs-close-btn" type="button" title="返回藏宝阁清单">返回清单</button>
             </div>
           </div>
           <!-- Transparent Center 3D Live Character Window -->
@@ -264,7 +264,7 @@
               <button class="preview-preset-btn" type="button" data-preview-preset="top">俯视</button>
               <button class="preview-preset-btn" type="button" data-preview-preset="face">看脸</button>
               <button id="btn-preview-bar-spin" class="preview-preset-btn spin-btn" type="button" data-preview-preset="spin">自转</button>
-              <button id="btn-preview-exit-fs" class="preview-preset-btn exit-fs-btn" type="button" data-preview-preset="exitFullscreen">退出全屏</button>
+              <button id="btn-preview-exit-fs" class="preview-preset-btn exit-fs-btn" type="button" data-preview-preset="exitFullscreen">返回清单</button>
             </div>
             <div class="preview-slider-row">
               <span id="preview-degree-readout" class="preview-degree-readout">0°</span>
@@ -295,14 +295,15 @@
         <div class="shop-modal">
           <div class="shop-head">
             <div class="shop-head-left">
-              <h2 class="campaign-title">蜀山藏宝阁 · 神兵与皮肤</h2>
+              <h2 class="campaign-title">藏宝阁</h2>
               <span id="shop-jade-balance" class="jade-badge">◆ 280 灵石</span>
-              <span id="shop-power-pill" class="realm-badge">剑道战力 460</span>
+              <span id="shop-power-pill" class="realm-badge">战力 460</span>
               <span id="shop-toast" class="shop-toast" role="status" aria-live="polite"></span>
             </div>
             <div class="shop-head-actions">
-              <button id="btn-shop-craft" class="util-btn craft-util-btn" type="button">炼丹合成</button>
-              <button id="btn-close-shop" class="util-btn" type="button">返回</button>
+              <button id="btn-shop-preview-toggle" class="util-btn shop-preview-toggle-btn" type="button" title="360°试穿鉴赏">3D试穿</button>
+              <button id="btn-shop-craft" class="util-btn craft-util-btn" type="button">炼丹</button>
+              <button id="btn-close-shop" class="util-btn shop-close-btn" type="button" aria-label="关闭藏宝阁">✕</button>
             </div>
           </div>
           <div id="shop-tabs" class="shop-tabs" role="tablist" aria-label="藏宝阁分类"></div>
@@ -311,7 +312,7 @@
           <div id="shop-bag-bar" class="shop-bag-bar"></div>
           <div id="shop-item-grid" class="shop-grid"></div>
           <div class="shop-footer">
-            <div id="shop-power-summary" class="shop-power-summary">当前加护：气血+0 · 剑伤+0% · 暴击8%</div>
+            <div id="shop-power-summary" class="shop-power-summary">加护：血+0 · 伤+0% · 暴8%</div>
             <button id="btn-shop-battle" class="xianxia-btn primary" type="button">穿戴出征</button>
           </div>
         </div>
@@ -484,7 +485,7 @@
         <div class="top-right-stack">
           <div id="hud-util-row" class="util-row">
                                     <button id="btn-hud-map" class="util-btn hud-map-btn" type="button" title="展开中国古代九州舆图">舆图</button>
-            <button id="btn-hud-menu-toggle" class="util-btn hud-menu-toggle-btn" type="button" aria-expanded="false" aria-controls="hud-menu-drawer" title="展开战斗辅助菜单">菜单☰</button>
+            <button id="btn-hud-menu-toggle" class="util-btn hud-menu-toggle-btn" type="button" aria-expanded="false" aria-controls="hud-menu-drawer" title="展开战斗辅助菜单">更多 ▾</button>
             <div id="hud-menu-drawer" class="hud-menu-drawer">
               <button id="btn-hud-retention" class="util-btn" type="button" title="查看签到/每日委托/成就/法宝">仙途</button>
               <button id="btn-hud-roster" class="util-btn hud-roster-btn" type="button" title="查看角色物理属性与人物志">人物</button>
@@ -553,7 +554,7 @@
           </div>
           <div class="world-corner-dock">
             <button id="btn-world-map" class="util-btn world-map-btn" type="button">舆图</button>
-            <button id="btn-world-menu-toggle" class="util-btn hud-menu-toggle-btn" type="button" aria-expanded="false" aria-controls="world-menu-drawer" title="展开九州功能菜单">菜单☰</button>
+            <button id="btn-world-menu-toggle" class="util-btn hud-menu-toggle-btn" type="button" aria-expanded="false" aria-controls="world-menu-drawer" title="展开九州功能菜单">更多 ▾</button>
             <button id="btn-world-pause" class="util-btn hud-corner-pause-btn" type="button" title="暂停菜单">暂停</button>
           </div>
         </div>
@@ -609,7 +610,7 @@
           <div class="camp-corner-dock">
             <button id="btn-camp-map" class="util-btn world-map-btn" type="button">舆图</button>
             <button id="btn-camp-depart" class="xianxia-btn primary camp-depart-btn" type="button">启程 · 第 1 集</button>
-            <button id="btn-camp-menu-toggle" class="util-btn hud-menu-toggle-btn" type="button" aria-expanded="false" aria-controls="camp-menu-drawer" title="展开剑庐功能菜单">菜单☰</button>
+            <button id="btn-camp-menu-toggle" class="util-btn hud-menu-toggle-btn" type="button" aria-expanded="false" aria-controls="camp-menu-drawer" title="展开剑庐功能菜单">更多 ▾</button>
           </div>
         </div>
 
@@ -700,7 +701,7 @@
         <div class="modal-card pause-modal-card">
           <div class="modal-head-row">
             <h2 class="modal-title">暂歇剑势</h2>
-            <span id="pause-version-badge" class="version-pill">v1.73</span>
+            <span id="pause-version-badge" class="version-pill">v1.74</span>
           </div>
           <div id="pause-combo-codex" class="combo-codex"></div>
           <p id="pause-desc" class="modal-desc">暂歇剑势，随时继续试剑。</p>
@@ -860,7 +861,7 @@
         </div>
       </section>
 
-      <!-- v1.73 Offline Idle Rewards Settlement Modal -->
+      <!-- v1.74 Offline Idle Rewards Settlement Modal -->
       <section id="offline-reward-modal" class="overlay">
         <div class="modal-card offline-card">
           <div class="offline-head">
@@ -876,7 +877,7 @@
         </div>
       </section>
 
-      <!-- v1.73 Redesigned Centered Frosted-Glass Multiplayer Modal (蜀山联机阁) -->
+      <!-- v1.74 Redesigned Centered Frosted-Glass Multiplayer Modal (蜀山联机阁) -->
       <section id="mp-modal-overlay" class="overlay mp-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="mp-modal-title">
         <div id="mp-lobby-drawer" class="mp-lobby mp-modal-shell">
           <div class="mp-lobby-head">

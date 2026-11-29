@@ -1,4 +1,5 @@
 import type { EpisodeChoiceDef, StageDef, StageDialogueDef, StageDialogueLine } from './CampaignData';
+import { getActivePlatformProfile } from '../platform/PlatformProfile';
 
 export interface EpisodeStoryScript {
   lines: StageDialogueLine[];
@@ -1770,8 +1771,12 @@ export function getXuanyingCampDialogue(nextStage: StageDef, clearedCount: numbe
         id: 'camp_ally_spar',
         title: '剑庐试招 · 木人演武',
         subtitle: '补满真气与 100% 剑意，测试连携招式',
-        storyHint: '趁热打铁在木人桩前试一遍 Q→Q 追影与天剑',
-        heroReply: '「不急，待我先借剑庐木人桩把 Q 追影与三印万剑归宗演练熟稔，再出征不迟！」',
+        storyHint: getActivePlatformProfile().isMobile
+          ? '趁热打铁在木人桩前试一遍踏剑追影与天剑'
+          : '趁热打铁在木人桩前试一遍 Q→Q 追影与天剑',
+        heroReply: getActivePlatformProfile().isMobile
+          ? '「不急，待我先借剑庐木人桩把御剑追影与三印万剑归宗演练熟稔，再出征不迟！」'
+          : '「不急，待我先借剑庐木人桩把 Q 追影与三印万剑归宗演练熟稔，再出征不迟！」',
       },
     ],
     tipText: '可选择直接出征下一集，或留在剑庐补满真气剑意自由演武',

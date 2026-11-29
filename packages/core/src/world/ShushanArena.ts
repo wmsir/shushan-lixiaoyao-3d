@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
   batchStaticMeshesInGroup,
   disposeGroupContents,
@@ -13,11 +14,12 @@ import {
   resolveCircleVsCircle,
 } from '../utils/math';
 import {
+  applySkyDomeTexture,
   createArchwayPlaqueTexture,
+  createArenaStonePbrMaps,
   createCampWoodTexture,
   createCanyonCliffMaps,
   createCarvedStoneTexture,
-  createCourtyardStoneMaps,
   createJadeBridgeDeckMaps,
   createLacquerWoodTexture,
   createLavaCrustMaps,
@@ -27,7 +29,11 @@ import {
   createSoftParticleTexture,
   createStreamStoneMaps,
 } from './Materials';
-import skyUrl from '../assets/shushan-sky.jpg';
+import skyCh1Url from '../assets/env/sky-ch1.jpg';
+import skyCh2Url from '../assets/env/sky-ch2.jpg';
+import skyCh3Url from '../assets/env/sky-ch3.jpg';
+import skyCh4Url from '../assets/env/sky-ch4.jpg';
+import skyCh5Url from '../assets/env/sky-ch5.jpg';
 import { OcclusionFader, type OcclusionBlocker, type OcclusionSample } from '../systems/OcclusionFader';
 import {
   WORLD_BOUND,
@@ -262,6 +268,171 @@ function buildBambooCrownGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
+export type ShushanPropGlbKey =
+  | 'prop_shushan_arch'
+  | 'prop_dragon_pillar'
+  | 'prop_suoyao_pagoda'
+  | 'prop_sword_monolith';
+
+const CHAPTER_SKY_URLS: Record<1 | 2 | 3 | 4 | 5, string> = {
+  1: skyCh1Url,
+  2: skyCh2Url,
+  3: skyCh3Url,
+  4: skyCh4Url,
+  5: skyCh5Url,
+};
+
+const PROP_GLB_CACHE = new Map<ShushanPropGlbKey, Promise<THREE.Group | null>>();
+const PROP_GLB_LOADED = new Set<ShushanPropGlbKey>();
+const PROP_GLB_FAILED = new Set<ShushanPropGlbKey>();
+
+function resolvePropGlbUrl(key: ShushanPropGlbKey): string {
+  const rel = `./models/${key}.glb`;
+  if (typeof window !== 'undefined' && window.location?.href) {
+    try {
+      return new URL(rel, window.location.href).href;
+    } catch {
+      return rel;
+    }
+  }
+  return rel;
+}
+
+function loadPropGlbTemplate(key: ShushanPropGlbKey): Promise<THREE.Group | null> {
+  const existing = PROP_GLB_CACHE.get(key);
+  if (existing) return existing;
+  const loader = new GLTFLoader();
+  const url = resolvePropGlbUrl(key);
+  const p = new Promise<THREE.Group | null>((resolve) => {
+    loader.load(
+      url,
+      (gltf) => {
+        const root = gltf.scene || gltf.scenes?.[0];
+        if (!root) {
+          PROP_GLB_FAILED.add(key);
+          resolve(null);
+          return;
+        }
+        root.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(root);
+        const size = new THREE.Vector3();
+        const center = new THREE.Vector3();
+        box.getSize(size);
+        box.getCenter(center);
+        if (size.y < 1e-4) {
+          PROP_GLB_FAILED.add(key);
+          resolve(null);
+          return;
+        }
+        const norm = new THREE.Group();
+        norm.name = `glb_${key}_template`;
+        const invH = 1.0 / size.y;
+        root.position.set(-center.x * invH, -box.min.y * invH, -center.z * invH);
+        root.scale.setScalar(invH);
+        root.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const m of mats) {
+            if (!m) continue;
+            const std = m as THREE.MeshStandardMaterial;
+            if (std.map) {
+              std.map.colorSpace = THREE.SRGBColorSpace;
+              std.map.anisotropy = 4;
+            }
+            if (typeof std.metalness === 'number') {
+              std.metalness = Math.min(std.metalness, 0.34);
+            }
+            if (typeof std.roughness === 'number') {
+              std.roughness = clamp(std.roughness, 0.44, 0.88);
+            }
+            if (std.emissive && std.emissiveIntensity !== undefined && std.emissiveIntensity < 0.05) {
+              std.emissive.set('#1e1c18');
+              std.emissiveIntensity = 0.08;
+            }
+            std.needsUpdate = true;
+          }
+        });
+        norm.add(root);
+        PROP_GLB_LOADED.add(key);
+        resolve(norm);
+      },
+      undefined,
+      () => {
+        PROP_GLB_FAILED.add(key);
+        resolve(null);
+      },
+    );
+  });
+  PROP_GLB_CACHE.set(key, p);
+  return p;
+}
+
+function clonePropGlbInstance(
+  template: THREE.Group,
+  cloneMaterialsForFade: boolean,
+  cloneGeometryForDisposableGroup = false,
+): {
+  group: THREE.Group;
+  materials: Array<THREE.MeshStandardMaterial | THREE.MeshBasicMaterial>;
+  sharedMaterials: THREE.Material[];
+  sharedTextures: THREE.Texture[];
+} {
+  const cloned = template.clone(true);
+  const materials: Array<THREE.MeshStandardMaterial | THREE.MeshBasicMaterial> = [];
+  const sharedMaterials: THREE.Material[] = [];
+  const sharedTextures: THREE.Texture[] = [];
+  cloned.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    if (cloneGeometryForDisposableGroup && mesh.geometry) {
+      mesh.geometry = mesh.geometry.clone();
+    }
+    const collectTex = (m: THREE.Material) => {
+      const rec = m as unknown as Record<string, unknown>;
+      for (const texKey of ['map', 'normalMap', 'bumpMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'alphaMap']) {
+        const tex = rec[texKey];
+        if (tex instanceof THREE.Texture) sharedTextures.push(tex);
+      }
+    };
+    const pushFadeMat = (cm: THREE.Material) => {
+      if (cm instanceof THREE.MeshStandardMaterial || cm instanceof THREE.MeshBasicMaterial) {
+        materials.push(cm);
+      }
+    };
+    if (cloneMaterialsForFade) {
+      if (Array.isArray(mesh.material)) {
+        const next = mesh.material.map((m) => {
+          collectTex(m);
+          const cm = m.clone();
+          cm.transparent = true;
+          cm.opacity = 1;
+          pushFadeMat(cm);
+          return cm;
+        });
+        mesh.material = next;
+      } else if (mesh.material) {
+        collectTex(mesh.material);
+        const cm = mesh.material.clone();
+        cm.transparent = true;
+        cm.opacity = 1;
+        pushFadeMat(cm);
+        mesh.material = cm;
+      }
+    } else if (mesh.material) {
+      const arr = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of arr) {
+        if (!m) continue;
+        sharedMaterials.push(m);
+        collectTex(m);
+      }
+    }
+  });
+  return { group: cloned, materials, sharedMaterials, sharedTextures };
+}
+
 export class ShushanArena {
   readonly group = new THREE.Group();
   readonly circleObstacles: CircleObstacle[] = [];
@@ -269,6 +440,10 @@ export class ShushanArena {
   playableRadius = 17.4;
 
   private readonly skyDome: THREE.Mesh;
+  private readonly skyTexLoader = new THREE.TextureLoader();
+  private readonly skyTextures = new Map<1 | 2 | 3 | 4 | 5, THREE.Texture>();
+  private activeSkyChapter: 1 | 2 | 3 | 4 | 5 = 1;
+  private stonePbrReady = false;
   private readonly baguaMat: THREE.ShaderMaterial;
   private readonly baguaPlane: THREE.Mesh;
   private readonly bossSealMat: THREE.ShaderMaterial;
@@ -473,28 +648,31 @@ export class ShushanArena {
   constructor(rng: () => number) {
     this.rng = rng;
 
-    // 1. Moonlit Shushan Sky Dome
-    this.skyDome = createShushanSkyDome(skyUrl);
+    // 1. Per-Chapter Panoramic Shushan Sky Dome (defaults to Ch1 sunlit Shushan cloud sea)
+    this.skyDome = createShushanSkyDome();
     this.group.add(this.skyDome);
+    this.syncChapterSkybox();
 
-    // 2. Courtyard Stone Flagstone Platform & Stepped Cliff Base
-    const stoneMaps = createCourtyardStoneMaps();
+    // 2. Seamless Carved Bluestone PBR Flagstone Platform & Stepped Cliff Base
+    const stoneMaps = createArenaStonePbrMaps(() => {
+      this.stonePbrReady = true;
+    });
     const carvedTex = createCarvedStoneTexture();
     const lacquerTex = createLacquerWoodTexture();
     this.carvedTex = carvedTex;
     this.lacquerTex = lacquerTex;
-    for (const tex of [stoneMaps.map, stoneMaps.bumpMap, stoneMaps.roughnessMap, carvedTex, lacquerTex]) {
+    for (const tex of [stoneMaps.map, stoneMaps.normalMap, stoneMaps.roughnessMap, carvedTex, lacquerTex]) {
       this.sharedTextures.add(tex);
     }
 
     this.floorMat = new THREE.MeshStandardMaterial({
       map: stoneMaps.map,
-      bumpMap: stoneMaps.bumpMap,
-      bumpScale: 0.11,
+      normalMap: stoneMaps.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
       roughnessMap: stoneMaps.roughnessMap,
-      roughness: 0.86,
-      metalness: 0.04,
-      color: new THREE.Color('#dce6ec'),
+      roughness: 0.80,
+      metalness: 0.06,
+      color: new THREE.Color('#dfe6e8'),
     });
 
     const terrace = new THREE.Mesh(new THREE.CylinderGeometry(19.6, 20.8, 1.4, 32), this.floorMat);
@@ -565,7 +743,7 @@ export class ShushanArena {
         void main() {
           float r = length(vUv);
           if (r > 1.0) discard;
-          float a = atan(vUv.y, vUv.x);
+          float a = atan(vUv.y, vUv.x + 1e-5);
 
           float outerRing = smoothstep(0.018, 0.004, abs(r - 0.94));
           float outerRim = smoothstep(0.010, 0.002, abs(r - 0.985));
@@ -574,7 +752,7 @@ export class ShushanArena {
           float coreRing = smoothstep(0.011, 0.003, abs(r - 0.16));
 
           float octA = mod(a + 0.3927, 0.7854) - 0.3927;
-          float octR = 0.82 / cos(octA);
+          float octR = 0.82 / max(0.35, cos(octA));
           float octLine = smoothstep(0.014, 0.003, abs(r - octR));
           float compassTicks = step(0.86, cos(a * 24.0)) * smoothstep(0.024, 0.006, abs(r - 0.962));
 
@@ -636,7 +814,7 @@ export class ShushanArena {
         void main() {
           if (uIntensity < 0.01) discard;
           float r = length(vUv);
-          float a = atan(vUv.y, vUv.x);
+          float a = atan(vUv.y, vUv.x + 1e-5);
           float outer = smoothstep(0.018, 0.003, abs(r - 0.96));
           float inner = smoothstep(0.014, 0.003, abs(r - 0.91));
           float runeTicks = step(0.45, sin(a * 36.0 + uTime * 1.4)) * smoothstep(0.025, 0.005, abs(r - 0.935));
@@ -741,6 +919,9 @@ export class ShushanArena {
   ): void {
     const arch = this.archwayGroup;
     arch.position.set(0, 0, -16.6);
+    const fallbackGroup = new THREE.Group();
+    fallbackGroup.name = 'archway_procedural_fallback';
+    arch.add(fallbackGroup);
 
     const pillarMat = new THREE.MeshStandardMaterial({
       map: lacquerTex,
@@ -801,34 +982,34 @@ export class ShushanArena {
       base.position.set(x, 0.425, 0);
       base.castShadow = true;
       base.receiveShadow = true;
-      arch.add(base);
+      fallbackGroup.add(base);
 
       const col = new THREE.Mesh(tall ? colTallGeo : colShortGeo, pillarMat);
       col.position.set(x, 0.85 + h * 0.5, 0);
       col.castShadow = true;
       col.receiveShadow = true;
-      arch.add(col);
+      fallbackGroup.add(col);
 
       const ring = new THREE.Mesh(ringGeo, goldMat);
       ring.rotation.x = Math.PI / 2;
       ring.position.set(x, h + 0.15, 0);
-      arch.add(ring);
+      fallbackGroup.add(ring);
     }
 
     const mainBeam = new THREE.Mesh(new THREE.BoxGeometry(11.8, 0.54, 0.6), pillarMat);
     mainBeam.position.set(0, 5.1, 0);
     mainBeam.castShadow = true;
-    arch.add(mainBeam);
+    fallbackGroup.add(mainBeam);
 
     const upperBeam = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.48, 0.64), pillarMat);
     upperBeam.position.set(0, 6.65, 0);
     upperBeam.castShadow = true;
-    arch.add(upperBeam);
+    fallbackGroup.add(upperBeam);
 
     // Carved gold calligraphy plaque 「锁妖剑台」
     const plaque = new THREE.Mesh(new THREE.BoxGeometry(2.85, 1.02, 0.22), plaqueMat);
     plaque.position.set(0, 5.88, 0.24);
-    arch.add(plaque);
+    fallbackGroup.add(plaque);
 
     const tipGeo = new THREE.ConeGeometry(0.42, 1.05, 4);
     const buildEaves = (w: number, y: number, x: number) => {
@@ -847,7 +1028,7 @@ export class ShushanArena {
         tip.position.set(s * (w * 0.5 + 0.24), 0.26, 0);
         roof.add(tip);
       }
-      arch.add(roof);
+      fallbackGroup.add(roof);
     };
 
     buildEaves(6.8, 7.2, 0);
@@ -856,7 +1037,7 @@ export class ShushanArena {
 
     // Warm crimson-gold hanging lanterns
     const glowMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(1.85, 0.9, 0.34),
+      color: new THREE.Color(1.45, 0.85, 0.34),
       transparent: true,
       opacity: 1,
     });
@@ -865,11 +1046,11 @@ export class ShushanArena {
     for (const lx of [-1.75, 1.75]) {
       const cord = new THREE.Mesh(cordGeo, goldMat);
       cord.position.set(lx, 4.5, 0.18);
-      arch.add(cord);
+      fallbackGroup.add(cord);
       const globe = new THREE.Mesh(globeGeo, glowMat);
       globe.scale.set(0.85, 1.22, 0.85);
       globe.position.set(lx, 4.0, 0.18);
-      arch.add(globe);
+      fallbackGroup.add(globe);
     }
 
     this.group.add(arch);
@@ -881,6 +1062,18 @@ export class ShushanArena {
       currentOpacity: 1,
     };
     this.occludables.push(this.archwayOccludable);
+
+    // Upgrade seamlessly to sculpted Colab 3D archway (prop_shushan_arch.glb) when ready
+    void loadPropGlbTemplate('prop_shushan_arch').then((tpl) => {
+      if (!tpl) return;
+      const inst = clonePropGlbInstance(tpl, true);
+      inst.group.name = 'glb_prop_shushan_arch';
+      inst.group.scale.setScalar(8.4);
+      arch.add(inst.group);
+      fallbackGroup.visible = false;
+      this.archwayOccludable.materials.push(...inst.materials);
+      this.occlusionFader?.markDirty();
+    });
 
     this.arenaArchwayCapsules.push(
       { ax: -5.6, az: -16.6, bx: -2.4, bz: -16.6, r: 0.75 },
@@ -909,6 +1102,8 @@ export class ShushanArena {
     for (const [px, pz, sy] of pillarPositions) {
       const pGroup = new THREE.Group();
       pGroup.position.set(px, 0, pz);
+      const pFallback = new THREE.Group();
+      pGroup.add(pFallback);
 
       const matStone = new THREE.MeshStandardMaterial({
         map: carvedTex,
@@ -941,43 +1136,57 @@ export class ShushanArena {
       base.position.y = 0.325;
       base.castShadow = true;
       base.receiveShadow = true;
-      pGroup.add(base);
+      pFallback.add(base);
 
       const shaft = new THREE.Mesh(pShaftGeo, matStone);
       shaft.scale.y = sy;
       shaft.position.y = 0.65 + 4.9 * sy * 0.5;
       shaft.castShadow = true;
       shaft.receiveShadow = true;
-      pGroup.add(shaft);
+      pFallback.add(shaft);
 
       const band = new THREE.Mesh(pBandGeo, matRune);
       band.rotation.x = Math.PI / 2;
       band.position.y = 2.4;
-      pGroup.add(band);
+      pFallback.add(band);
 
       const topY = 0.65 + 4.9 * sy;
       const collar = new THREE.Mesh(pBandGeo, matBronze);
       collar.rotation.x = Math.PI / 2;
       collar.scale.setScalar(1.06);
       collar.position.y = topY - 0.12;
-      pGroup.add(collar);
+      pFallback.add(collar);
 
       const cap = new THREE.Mesh(pCapGeo, matStone);
       cap.position.y = topY + 0.22;
       cap.castShadow = true;
-      pGroup.add(cap);
+      pFallback.add(cap);
 
       const finial = new THREE.Mesh(pFinialGeo, matBronze);
       finial.position.y = topY + 0.84;
-      pGroup.add(finial);
+      pFallback.add(finial);
 
       this.group.add(pGroup);
       this.zone0Obstacles.push({ x: px, z: pz, r: 0.92 });
-      this.occludables.push({
+      const occ: OccludableProp = {
         position: new THREE.Vector3(px, 2.5, pz),
         radius: 2.2,
         materials: [matStone, matRune, matBronze],
         currentOpacity: 1,
+      };
+      this.occludables.push(occ);
+
+      // Upgrade seamlessly to sculpted Colab 3D dragon lantern pillar (prop_dragon_pillar.glb)
+      void loadPropGlbTemplate('prop_dragon_pillar').then((tpl) => {
+        if (!tpl) return;
+        const inst = clonePropGlbInstance(tpl, true);
+        inst.group.name = 'glb_prop_dragon_pillar';
+        inst.group.scale.setScalar(6.2 * sy);
+        inst.group.rotation.y = Math.atan2(-px, -pz);
+        pGroup.add(inst.group);
+        pFallback.visible = false;
+        occ.materials.push(...inst.materials);
+        this.occlusionFader?.markDirty();
       });
     }
 
@@ -1796,7 +2005,9 @@ export class ShushanArena {
         baseY: cRing.position.y,
       });
 
+      const peakSkip = new Set<THREE.Object3D>([wf, plume, cRing]);
       if (hasPavilion) {
+        const pavFallback = new THREE.Group();
         const plinth = new THREE.Mesh(pavPlinthGeo, goldMat);
         plinth.position.y = 1.25;
         const core1 = new THREE.Mesh(pavCoreGeo, warmWindowMat);
@@ -1811,7 +2022,7 @@ export class ShushanArena {
         spire.position.y = 5.72;
         const orb = new THREE.Mesh(pavOrbGeo, warmWindowMat);
         orb.position.y = 6.32;
-        peak.add(plinth, core1, roof1, core2, roof2, spire, orb);
+        pavFallback.add(plinth, core1, roof1, core2, roof2, spire, orb);
 
         // 6 curved upturned pagoda eave tips ringing tier-1 roof
         for (let e = 0; e < 6; e++) {
@@ -1819,11 +2030,28 @@ export class ShushanArena {
           const tip = new THREE.Mesh(pavEaveTipGeo, goldMat);
           tip.position.set(Math.cos(ea) * 2.55, 2.74, Math.sin(ea) * 2.55);
           tip.rotation.set(0, -ea, -0.92);
-          peak.add(tip);
+          pavFallback.add(tip);
         }
+        peak.add(pavFallback);
+        peakSkip.add(pavFallback);
+
+        // Upgrade seamlessly to sculpted Colab 3D Demon-Lock Pagoda (prop_suoyao_pagoda.glb)
+        const pagodaMount = new THREE.Group();
+        pagodaMount.position.y = 1.05;
+        peak.add(pagodaMount);
+        peakSkip.add(pagodaMount);
+        const pagodaHeight = i >= 4 ? 9.2 : 7.6;
+        void loadPropGlbTemplate('prop_suoyao_pagoda').then((tpl) => {
+          if (!tpl) return;
+          const inst = clonePropGlbInstance(tpl, false);
+          inst.group.name = 'glb_prop_suoyao_pagoda';
+          inst.group.scale.setScalar(pagodaHeight);
+          inst.group.rotation.y = Math.atan2(-px, -pz);
+          pagodaMount.add(inst.group);
+          pavFallback.visible = false;
+        });
       }
 
-      const peakSkip = new Set<THREE.Object3D>([wf, plume, cRing]);
       const pStats = batchStaticMeshesInGroup(peak, {
         cellSize: 0,
         skipObjects: peakSkip,
@@ -4247,6 +4475,38 @@ export class ShushanArena {
     screenGroup.add(screenFrame, screenPanel);
     this.campPropsGroup.add(screenGroup);
     this.campObstacles.push({ x: -8.2, z: 6.4, r: 0.75 });
+
+    // 6g. Iconic Giant Sword Shrine Monolith (蜀山镇岳巨剑碑 · prop_sword_monolith.glb) at (-5.6, 0, -12.2)
+    const campMonolithMount = new THREE.Group();
+    campMonolithMount.position.set(-5.6, 0, -12.2);
+    campMonolithMount.rotation.y = 0.32;
+    const campMonolithFallback = new THREE.Group();
+    const mPed = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.42, 0.55, 8), teaStoneMat);
+    mPed.position.y = 0.275;
+    mPed.castShadow = true;
+    const mBlade = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 4.4, 0.14),
+      new THREE.MeshStandardMaterial({ color: '#9eb8c8', metalness: 0.65, roughness: 0.32 }),
+    );
+    mBlade.position.y = 2.7;
+    mBlade.castShadow = true;
+    const mGuard = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.24, 0.26), sanctumGoldMat);
+    mGuard.position.y = 4.25;
+    campMonolithFallback.add(mPed, mBlade, mGuard);
+    campMonolithMount.add(campMonolithFallback);
+    this.campPropsGroup.add(campMonolithMount);
+    this.campObstacles.push({ x: -5.6, z: -12.2, r: 1.85 });
+    void loadPropGlbTemplate('prop_sword_monolith').then((tpl) => {
+      if (!tpl || !campMonolithMount.parent) return;
+      const inst = clonePropGlbInstance(tpl, false, true);
+      for (const m of inst.sharedMaterials) this.sharedMaterials.add(m);
+      for (const t of inst.sharedTextures) this.sharedTextures.add(t);
+      inst.group.name = 'glb_prop_sword_monolith_camp';
+      inst.group.scale.setScalar(5.6);
+      campMonolithMount.add(inst.group);
+      campMonolithFallback.visible = false;
+      this.occlusionFader?.markDirty();
+    });
   }
 
   private buildHealingShrine(carvedTex: THREE.CanvasTexture): void {
@@ -5958,7 +6218,7 @@ export class ShushanArena {
     const cryptRuneMat = new THREE.MeshStandardMaterial({
       color: '#48f0d8',
       emissive: new THREE.Color('#20d8c0'),
-      emissiveIntensity: 1.4,
+      emissiveIntensity: 0.92,
       roughness: 0.24,
       metalness: 0.4,
     });
@@ -5972,39 +6232,43 @@ export class ShushanArena {
     }
 
     // Monumental Carved Cavern Archway at z = -54 (wide 9.6m pillar spacing so hero & bosses glide cleanly through)
+    // Dedicated materials + excluded from static cell batching so OcclusionFader cleanly fades the archway when looking north!
+    const cryptGateStoneMat = cryptStoneMat.clone();
+    const cryptGateRoofMat = cryptRoofMat.clone();
+    const cryptGateRuneMat = cryptRuneMat.clone();
     const cryptGate = new THREE.Group();
     cryptGate.position.set(0, 0, -54);
     for (const sgn of [-1, 1]) {
       const px = 4.8 * sgn;
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 1.16, 1.1, 8), cryptStoneMat);
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 1.16, 1.1, 8), cryptGateStoneMat);
       base.position.set(px, 0.55, 0);
       base.castShadow = true;
-      const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.42, 6.1, 1.48), cryptStoneMat);
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.42, 6.1, 1.48), cryptGateStoneMat);
       pillar.position.set(px, 3.6, 0);
       pillar.castShadow = true;
       pillar.receiveShadow = true;
-      const runeStrip = new THREE.Mesh(new THREE.BoxGeometry(0.22, 4.4, 1.56), cryptRuneMat);
-      runeStrip.position.set(px - sgn * 0.22, 3.55, 0);
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.48, 1.92), cryptRoofMat);
+      const runeStrip = new THREE.Mesh(new THREE.BoxGeometry(0.10, 3.6, 0.24), cryptGateRuneMat);
+      runeStrip.position.set(px - sgn * 0.68, 3.55, 0.62);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.48, 1.92), cryptGateRoofMat);
       cap.position.set(px, 6.75, 0);
       cryptGate.add(base, pillar, runeStrip, cap);
       this.openWorldObstacles.push({ x: px, z: -54, r: 1.02 });
     }
-    const lintel = new THREE.Mesh(new THREE.BoxGeometry(12.4, 1.05, 1.85), cryptStoneMat);
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(12.4, 1.05, 1.85), cryptGateStoneMat);
     lintel.position.set(0, 7.15, 0);
     lintel.castShadow = true;
-    const eaves = new THREE.Mesh(new THREE.BoxGeometry(14.0, 0.42, 2.75), cryptRoofMat);
+    const eaves = new THREE.Mesh(new THREE.BoxGeometry(14.0, 0.42, 2.75), cryptGateRoofMat);
     eaves.position.set(0, 7.82, 0);
-    const upperRidge = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.55, 1.4), cryptRoofMat);
+    const upperRidge = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.55, 1.4), cryptGateRoofMat);
     upperRidge.position.set(0, 8.26, 0);
-    const sealKeystone = new THREE.Mesh(new THREE.OctahedronGeometry(0.68, 0), cryptRuneMat);
-    sealKeystone.scale.set(1.0, 1.45, 0.45);
-    sealKeystone.position.set(0, 6.25, 0.85);
+    const sealKeystone = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), cryptGateRuneMat);
+    sealKeystone.scale.set(1.0, 1.35, 0.45);
+    sealKeystone.position.set(0, 8.55, 0.72);
     const sealHalo = new THREE.Mesh(
-      new THREE.TorusGeometry(0.98, 0.06, 8, 24),
-      new THREE.MeshBasicMaterial({ color: '#58ffe8', transparent: true, opacity: 0.82 }),
+      new THREE.TorusGeometry(0.54, 0.04, 8, 24),
+      new THREE.MeshBasicMaterial({ color: '#46d8c8', transparent: true, opacity: 0.45 }),
     );
-    sealHalo.position.set(0, 6.25, 0.88);
+    sealHalo.position.set(0, 8.55, 0.75);
     cryptGate.add(lintel, eaves, upperRidge, sealKeystone, sealHalo);
     ow.add(cryptGate);
 
@@ -6033,7 +6297,7 @@ export class ShushanArena {
       new THREE.MeshBasicMaterial({
         color: '#2af2dc',
         transparent: true,
-        opacity: 0.36,
+        opacity: 0.22,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
@@ -6072,7 +6336,7 @@ export class ShushanArena {
     const cryptRuneRingMat = new THREE.MeshBasicMaterial({
       color: '#46f8e2',
       transparent: true,
-      opacity: 0.76,
+      opacity: 0.42,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -6085,7 +6349,7 @@ export class ShushanArena {
       new THREE.MeshBasicMaterial({
         color: '#9c78ff',
         transparent: true,
-        opacity: 0.7,
+        opacity: 0.36,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
@@ -6124,17 +6388,17 @@ export class ShushanArena {
       const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), mat);
       orb.position.y = 1.65;
       const beam = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.16, 0.38, 11.0, 10, 1, true),
+        new THREE.CylinderGeometry(0.14, 0.32, 7.2, 10, 1, true),
         new THREE.MeshBasicMaterial({
           color: '#4cf8e8',
           transparent: true,
-          opacity: 0.28,
+          opacity: 0.16,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
           side: THREE.DoubleSide,
         }),
       );
-      beam.position.y = 5.6;
+      beam.position.y = 3.7;
       beam.visible = false;
       g.add(ped, orb, beam);
       ow.add(g);
@@ -6166,12 +6430,12 @@ export class ShushanArena {
       const glowMat = new THREE.MeshBasicMaterial({
         color: glowCol,
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.26,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
-      const glow = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 2.2, 12, 1, true), glowMat);
-      glow.position.y = 1.1;
+      const glow = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.56, 1.4, 12, 1, true), glowMat);
+      glow.position.y = 0.72;
       cg.add(base, band, lid, glow);
       ow.add(cg);
       this.chestVisuals.set(ch.id, { lid, glow, mat: glowMat, opened: false });
@@ -6182,14 +6446,14 @@ export class ShushanArena {
     const orbCoreMat = new THREE.MeshStandardMaterial({
       color: '#5cf5e6',
       emissive: new THREE.Color('#2bd8d0'),
-      emissiveIntensity: 1.55,
+      emissiveIntensity: 0.95,
       roughness: 0.16,
       metalness: 0.65,
     });
     const orbRingMat = new THREE.MeshBasicMaterial({
       color: '#ffe384',
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.46,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -6197,7 +6461,7 @@ export class ShushanArena {
     const orbBeamMat = new THREE.MeshBasicMaterial({
       color: '#56ffea',
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.13,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -6258,7 +6522,7 @@ export class ShushanArena {
     });
 
     const herbRingGeo = new THREE.RingGeometry(0.68, 0.88, 24);
-    const herbBeamGeo = new THREE.CylinderGeometry(0.12, 0.34, 2.6, 10, 1, true);
+    const herbBeamGeo = new THREE.CylinderGeometry(0.10, 0.26, 1.6, 10, 1, true);
     const herbOrbGeo = new THREE.OctahedronGeometry(0.2, 0);
 
     WORLD_HERB_NODES.forEach((herb, idx) => {
@@ -6361,7 +6625,7 @@ export class ShushanArena {
       const ringMat = new THREE.MeshBasicMaterial({
         color: herb.accentHex,
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.40,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
@@ -6373,13 +6637,13 @@ export class ShushanArena {
       const beamMat = new THREE.MeshBasicMaterial({
         color: herb.accentHex,
         transparent: true,
-        opacity: 0.2,
+        opacity: 0.12,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
       });
       const beam = new THREE.Mesh(herbBeamGeo, beamMat);
-      beam.position.y = 1.38;
+      beam.position.y = 0.88;
 
       hg.add(coreWrap, ring, beam);
       ow.add(hg);
@@ -6415,8 +6679,38 @@ export class ShushanArena {
     for (const fl of this.owFortressFlames) dynamicSkip.add(fl.mesh);
     for (const bn of this.owFortressBanners) dynamicSkip.add(bn.mesh);
     for (const wm of this.owValleyWaterMeshes) dynamicSkip.add(wm);
+    // Iconic Giant Sword Shrine Monolith overlooking central Shushan Cloud Terrace at (-13.2, 0, -16.8)
+    const owMonolithMount = new THREE.Group();
+    owMonolithMount.position.set(-13.2, 0, -16.8);
+    owMonolithMount.rotation.y = 0.42;
+    const owMonolithFallback = new THREE.Group();
+    const owMPed = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.68, 0.68, 8), wpPedMat);
+    owMPed.position.y = 0.34;
+    const owMBlade = new THREE.Mesh(
+      new THREE.BoxGeometry(0.54, 5.4, 0.18),
+      new THREE.MeshStandardMaterial({ color: '#9eb8c8', metalness: 0.65, roughness: 0.32 }),
+    );
+    owMBlade.position.y = 3.3;
+    owMonolithFallback.add(owMPed, owMBlade);
+    owMonolithMount.add(owMonolithFallback);
+    ow.add(owMonolithMount);
+    this.openWorldObstacles.push({ x: -13.2, z: -16.8, r: 2.35 });
+    void loadPropGlbTemplate('prop_sword_monolith').then((tpl) => {
+      if (!tpl || !owMonolithMount.parent) return;
+      const inst = clonePropGlbInstance(tpl, false, true);
+      for (const m of inst.sharedMaterials) this.sharedMaterials.add(m);
+      for (const t of inst.sharedTextures) this.sharedTextures.add(t);
+      inst.group.name = 'glb_prop_sword_monolith_openworld';
+      inst.group.scale.setScalar(7.2);
+      owMonolithMount.add(inst.group);
+      owMonolithFallback.visible = false;
+      this.occlusionFader?.markDirty();
+    });
+
     if (this.cryptRuneRing) dynamicSkip.add(this.cryptRuneRing);
     if (this.cryptInnerSigil) dynamicSkip.add(this.cryptInnerSigil);
+    dynamicSkip.add(cryptGate);
+    dynamicSkip.add(owMonolithMount);
     for (const fl of this.cryptFlames) dynamicSkip.add(fl);
 
     // Build 18 Elemental Mechanism Shrines across the 6 open-world regions
@@ -6764,8 +7058,76 @@ export class ShushanArena {
     }
   }
 
+  private resolveSkyChapter(): 1 | 2 | 3 | 4 | 5 {
+    if (this.layout === 'openworld' || this.currentBiome === 'haven_camp') {
+      return 1;
+    }
+    const stageCh: 1 | 2 | 3 | 4 | 5 =
+      this.lastStageNum <= 5
+        ? 1
+        : this.lastStageNum <= 10
+          ? 2
+          : this.lastStageNum <= 15
+            ? 3
+            : this.lastStageNum <= 20
+              ? 4
+              : 5;
+    if (stageCh !== 1) return stageCh;
+    if (this.currentBiome === 'sword_graveyard') return 2;
+    if (this.currentBiome === 'lava_abyss') return 3;
+    if (this.currentBiome === 'celestial_sanctum') return 4;
+    if (this.currentBiome === 'astral_void') return 5;
+    return 1;
+  }
+
+  private syncChapterSkybox(): void {
+    const ch = this.resolveSkyChapter();
+    this.activeSkyChapter = ch;
+    const cached = this.skyTextures.get(ch);
+    if (cached) {
+      applySkyDomeTexture(this.skyDome, cached);
+      return;
+    }
+    const url = CHAPTER_SKY_URLS[ch];
+    this.skyTexLoader.load(
+      url,
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.anisotropy = 4;
+        this.skyTextures.set(ch, tex);
+        this.sharedTextures.add(tex);
+        if (this.activeSkyChapter === ch) {
+          applySkyDomeTexture(this.skyDome, tex);
+        }
+      },
+      undefined,
+      () => {},
+    );
+  }
+
+  getEnvUpgradeStats(): {
+    skyChapter: 1 | 2 | 3 | 4 | 5;
+    skyLoadedChapters: number[];
+    stonePbrReady: boolean;
+    loadedProps: ShushanPropGlbKey[];
+    failedProps: ShushanPropGlbKey[];
+  } {
+    return {
+      skyChapter: this.activeSkyChapter,
+      skyLoadedChapters: Array.from(this.skyTextures.keys()).sort(),
+      stonePbrReady: this.stonePbrReady,
+      loadedProps: Array.from(PROP_GLB_LOADED).sort() as ShushanPropGlbKey[],
+      failedProps: Array.from(PROP_GLB_FAILED).sort() as ShushanPropGlbKey[],
+    };
+  }
+
   private applyBiomeVisuals(): void {
     const b = this.currentBiome;
+    this.syncChapterSkybox();
 
     // 1. Lazy-build only the active biome and dispose unused biomes to keep GPU memory & draw calls lean
     const isCorridor = this.layout === 'corridor';
@@ -6812,10 +7174,10 @@ export class ShushanArena {
     if (this.plungeFoamMat) this.plungeFoamMat.uniforms.uWaterMode.value = waterMode;
 
     // 3. Biome-specific stone, cliff, sky, mist, and particle palettes
-    const ch =
-      this.lastStageNum <= 5 ? 1 : this.lastStageNum <= 10 ? 2 : this.lastStageNum <= 15 ? 3 : this.lastStageNum <= 20 ? 4 : 5;
-    const stageSkyTint = ch === 5 ? '#c6dcff' : ch === 4 ? '#f0b8c8' : ch === 3 ? '#f4cca8' : ch === 2 ? '#d6c8f6' : '#ffffff';
-    const stageFloorHex = ch === 5 ? '#96aad0' : ch === 4 ? '#b8a4b0' : ch === 3 ? '#c4b09e' : ch === 2 ? '#ada8c8' : '#b4c2be';
+    // Keep skyTint near #ffffff so each chapter's bespoke painted panorama (sky-ch1..sky-ch5) shines faithfully!
+    const ch = this.activeSkyChapter;
+    const stageSkyTint = '#ffffff';
+    const stageFloorHex = ch === 5 ? '#bccce8' : ch === 4 ? '#d8e4ee' : ch === 3 ? '#d2bab0' : ch === 2 ? '#c6c6dc' : '#dfe6e8';
 
     const palette: Record<WorldBiome, {
       floor: string;
@@ -6843,14 +7205,14 @@ export class ShushanArena {
         slab: '#96b4bc',
         bridgeDeck: '#d6e6ee',
         skyTint: stageSkyTint,
-        skyAdd: '#081822',
+        skyAdd: '#040a10',
         mist: '#f6fcff',
         fogMountain: '#6ea8bc',
         petal: '#ffe4ee',
         orb: '#e8ffef',
       },
       peach_shrine: {
-        floor: '#c8b6c2',
+        floor: '#dad0d6',
         cliff: '#7c647e',
         trim: '#e2d2dc',
         canyonCliff: '#b6a4b8',
@@ -6858,15 +7220,15 @@ export class ShushanArena {
         streamBed: '#9e8c9c',
         slab: '#b6a4b4',
         bridgeDeck: '#e4d6e0',
-        skyTint: '#ffdae8',
-        skyAdd: '#2c1420',
+        skyTint: '#fff0f5',
+        skyAdd: '#0c060a',
         mist: '#ffd0e2',
         fogMountain: '#a87c9a',
         petal: '#ffbdd6',
         orb: '#ffe4bc',
       },
       sword_graveyard: {
-        floor: '#b8bad4',
+        floor: '#c8cadc',
         cliff: '#4a4e70',
         trim: '#b2b4d0',
         canyonCliff: '#868ca8',
@@ -6874,15 +7236,15 @@ export class ShushanArena {
         streamBed: '#707498',
         slab: '#8288a8',
         bridgeDeck: '#b8bce0',
-        skyTint: '#cfc2f0',
-        skyAdd: '#181430',
+        skyTint: '#f4f2ff',
+        skyAdd: '#060812',
         mist: '#b8a8e4',
-        fogMountain: '#666a96',
+        fogMountain: '#526288',
         petal: '#cfc0ee',
         orb: '#c69eff',
       },
       lava_abyss: {
-        floor: '#9a7c78',
+        floor: '#c4a69c',
         cliff: '#583834',
         trim: '#a4827c',
         canyonCliff: '#845e56',
@@ -6890,15 +7252,15 @@ export class ShushanArena {
         streamBed: '#724a44',
         slab: '#7a5852',
         bridgeDeck: '#a2807a',
-        skyTint: '#f4a886',
-        skyAdd: '#461808',
+        skyTint: '#fff2ec',
+        skyAdd: '#100604',
         mist: '#ee8858',
-        fogMountain: '#8a4634',
+        fogMountain: '#7a3c2e',
         petal: '#ff9044',
         orb: '#ffd468',
       },
       celestial_sanctum: {
-        floor: '#eaf6fc',
+        floor: '#e2ecf4',
         cliff: '#628aa6',
         trim: '#e4f2f8',
         canyonCliff: '#a4c8dc',
@@ -6906,15 +7268,15 @@ export class ShushanArena {
         streamBed: '#98cce0',
         slab: '#cce6f2',
         bridgeDeck: '#e6f4fa',
-        skyTint: '#def4ff',
-        skyAdd: '#143248',
-        mist: '#ccf0ff',
-        fogMountain: '#76b0d0',
+        skyTint: '#ffffff',
+        skyAdd: '#080a16',
+        mist: '#dcd2f8',
+        fogMountain: '#7c76b4',
         petal: '#ebfbff',
         orb: '#fff0a4',
       },
       astral_void: {
-        floor: '#a8b8e0',
+        floor: '#bccae8',
         cliff: '#3e4c80',
         trim: '#b2c8ee',
         canyonCliff: '#7c90c2',
@@ -6922,15 +7284,15 @@ export class ShushanArena {
         streamBed: '#647cb6',
         slab: '#7e94c8',
         bridgeDeck: '#a8bce6',
-        skyTint: '#bcd8ff',
-        skyAdd: '#141e4c',
+        skyTint: '#f6fbff',
+        skyAdd: '#040a18',
         mist: '#9ee2ff',
-        fogMountain: '#4c62a0',
+        fogMountain: '#4468a8',
         petal: '#9af6ff',
         orb: '#ffe69c',
       },
       haven_camp: {
-        floor: '#bcc4be',
+        floor: '#e0e6e4',
         cliff: '#647e88',
         trim: '#dce0dc',
         canyonCliff: '#9cb6be',
@@ -6938,8 +7300,8 @@ export class ShushanArena {
         streamBed: '#7aa6ae',
         slab: '#9cb6bc',
         bridgeDeck: '#dae4e6',
-        skyTint: '#ffe8d4',
-        skyAdd: '#22180e',
+        skyTint: '#fff8ef',
+        skyAdd: '#0a0804',
         mist: '#fae2c4',
         fogMountain: '#849aa8',
         petal: '#ffd2e2',
@@ -7082,7 +7444,13 @@ export class ShushanArena {
       this.zone0OpenCurb.visible = false;
       this.archwayGroup.visible = false;
       this.baguaPlane.scale.setScalar(0.55);
+      this.bossIntensity = 0;
+      this.baguaMat.uniforms.uBossIntensity.value = 0;
+      this.bossSealMat.uniforms.uIntensity.value = 0;
+      this.bossRingPlane.visible = false;
       this.bossRingPlane.position.set(0, 0.036, 0);
+      this.monolithGroup.visible = false;
+      this.leylineZoneGroup.visible = false;
       this.skySwordRing.position.set(0, 14.5, -26);
     } else if (layout === 'arena' || layout === 'pillars' || layout === 'islands') {
       this.baguaPlane.scale.setScalar(1.0);
@@ -7093,6 +7461,7 @@ export class ShushanArena {
       const archZ = layout === 'arena' ? -16.6 : -19.8;
       this.archwayGroup.position.set(0, 0, archZ);
       this.archwayOccludable.position.set(0, 3.0, archZ);
+      this.bossRingPlane.visible = true;
       this.bossRingPlane.position.set(0, 0.036, 0);
       this.skySwordRing.position.set(0, 11.2, -23);
     } else {
@@ -7114,6 +7483,7 @@ export class ShushanArena {
       const archZ = this.maxZone === 2 ? -101.0 : this.maxZone === 1 ? -58.0 : -16.6;
       this.archwayGroup.position.set(0, 0, archZ);
       this.archwayOccludable.position.set(0, 3.0, archZ);
+      this.bossRingPlane.visible = true;
       this.bossRingPlane.position.set(0, 0.036, this.getZoneCenterZ(this.maxZone));
       this.skySwordRing.position.set(0, 12.8, this.getZoneCenterZ(this.maxZone) - 18);
     }
@@ -7514,7 +7884,7 @@ export class ShushanArena {
       }
       for (const ch of this.chestVisuals.values()) {
         if (!ch.opened) {
-          ch.mat.opacity = 0.45 + Math.sin(elapsed * 3.2) * 0.14;
+          ch.mat.opacity = 0.22 + Math.sin(elapsed * 3.2) * 0.08;
         }
       }
       for (const orb of this.spiritOrbVisuals.values()) {
@@ -7543,7 +7913,7 @@ export class ShushanArena {
         h.ring.scale.setScalar(pulse);
         h.ring.rotation.z = elapsed * 0.55 + h.phase;
         const bm = h.beam.material as THREE.MeshBasicMaterial;
-        bm.opacity = 0.16 + 0.09 * Math.sin(elapsed * 2.8 + h.phase);
+        bm.opacity = 0.10 + 0.05 * Math.sin(elapsed * 2.8 + h.phase);
       }
       for (const cl of this.owCelestialClouds) {
         cl.mesh.position.y = cl.baseY + Math.sin(elapsed * 0.8 + cl.phase) * 0.24;

@@ -1,5 +1,5 @@
 /* ==========================================================================
- * @shushan/desktop — Pure Desktop / Web Browser Stylesheet
+ * @shushan/desktop — Pure Desktop / Web Browser Commercial Stylesheet
  * Evolves independently from @shushan/mobile.
  * Zero touch joystick, zero mobile wheel clutter, refined widescreen PC layout.
  * ========================================================================== */
@@ -15,8 +15,197 @@ html[data-platform='desktop'] #btn-open-mp-drawer.title-util-pill.mp-pill {
   display: inline-flex !important;
 }
 
-/* Desktop Centered Multiplayer Modal sizing */
+/* ==========================================================================
+ * 1. Desktop Lobby / Title Screen Commercial Layout (1280x720+)
+ *    - Single-row top utility bar (zero 4-line .title-kicker-en wrap)
+ *    - >= 50% open left 3D Hero beauty showcase
+ *    - Zero scroll wall inside right .title-card
+ *    - Hero-switch toast centered cleanly over left 3D pedestal
+ * ========================================================================== */
+html[data-platform='desktop'] #title-overlay {
+  justify-content: flex-end;
+  padding-right: clamp(20px, 3.2vw, 48px);
+  background: linear-gradient(
+    90deg,
+    rgba(6, 11, 18, 0.04) 0%,
+    rgba(6, 11, 18, 0.16) 46%,
+    rgba(6, 11, 18, 0.72) 100%
+  );
+}
+
+html[data-platform='desktop'] #title-overlay .title-card {
+  width: min(490px, 44vw);
+  max-width: 490px;
+  max-height: calc(100vh - 32px);
+  padding: 16px 20px 14px;
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(11, 20, 34, 0.88) 0%, rgba(7, 13, 22, 0.96) 100%);
+  border: 1px solid var(--border-gold);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.76), inset 0 1px 0 rgba(247, 225, 162, 0.2);
+  overflow-y: auto;
+}
+
+/* Fix 4-line wrap in top bar: hide verbose English kicker so v1.73 + 4 utility pills sit on 1 crisp row */
+html[data-platform='desktop'] #title-overlay .title-kicker-en {
+  display: none !important;
+}
+
+html[data-platform='desktop'] #title-overlay .title-top-bar {
+  flex-wrap: nowrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+html[data-platform='desktop'] #title-overlay .title-top-utils {
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+
+html[data-platform='desktop'] #title-overlay .title-util-pill {
+  padding: 4px 9px;
+  min-height: 28px;
+  font-size: 11px;
+}
+
+html[data-platform='desktop'] #title-overlay .title-heading-wrap {
+  margin-bottom: 6px;
+}
+
+html[data-platform='desktop'] #title-overlay .game-title {
+  font-size: clamp(26px, 2.8vw, 36px);
+}
+
+html[data-platform='desktop'] #title-overlay .title-tagline {
+  margin: 0 auto 10px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+html[data-platform='desktop'] #title-overlay .campaign-strip {
+  margin-bottom: 10px;
+  padding: 9px 11px;
+  gap: 5px;
+  border-radius: 10px;
+  border-color: var(--border-gold);
+}
+
+html[data-platform='desktop'] #title-overlay #btn-start {
+  min-height: 46px;
+  padding: 10px 14px;
+  font-size: 16px;
+  background: linear-gradient(180deg, var(--cta-crimson-top), var(--cta-crimson-bot));
+  border-color: var(--border-gold-strong);
+  box-shadow: 0 6px 20px rgba(182, 54, 45, 0.34), inset 0 1px 0 rgba(255, 232, 180, 0.28);
+}
+
+/* De-clutter Desktop Lobby: keep combo codex in Pause/Roster, keep compact 1-row desktop control micro-bar */
+html[data-platform='desktop'] #title-overlay #title-combo-codex,
+html[data-platform='desktop'] #title-overlay .title-combo-codex {
+  display: none !important;
+}
+
+html[data-platform='desktop'] #title-overlay .title-controls-grid.desktop-only {
+  margin-top: 8px;
+  padding: 6px 10px;
+  gap: 4px 10px;
+  font-size: 11px;
+  border-radius: 9px;
+  background: var(--surface-inset);
+  border: 1px solid rgba(223, 192, 117, 0.2);
+}
+
+/* Prevent hero-switch toast & subtitle banner from being sliced under right .title-card on Desktop Lobby */
+html[data-platform='desktop'] #app:has(#title-overlay.visible) #mobile-notify-pill {
+  left: 26%;
+  max-width: min(360px, 44vw);
+}
+
+html[data-platform='desktop'] #app:has(#title-overlay.visible) #subtitle-banner {
+  left: 27%;
+  max-width: min(440px, 46vw);
+}
+
+/* ==========================================================================
+ * 2. Desktop Combat, Camp & Open-World HUD Ergonomics
+ * ========================================================================== */
+/* Keep Boss Bar symmetrically centered between .hero-cluster (left) and #hud-util-row (right) with >= 24px gap on BOTH sides */
+html[data-platform='desktop'] .top-center-stack {
+  left: 44%;
+  width: min(360px, calc(100vw - 740px));
+}
+
+@media (min-width: 1520px) {
+  html[data-platform='desktop'] .top-center-stack {
+    left: 50%;
+    width: min(410px, calc(100vw - 720px));
+  }
+}
+
+/* Eliminate duplicate 仙途 button in Camp & Open-World modes (already in top bar) */
+html[data-platform='desktop'] #app.camp-mode #btn-hud-retention,
+html[data-platform='desktop'] #app.world-mode #btn-hud-retention {
+  display: none !important;
+}
+
+/* ==========================================================================
+ * 3. Desktop Commercial Modals & 藏宝阁 Polish (1280x720+)
+ * ========================================================================== */
 html[data-platform='desktop'] #mp-lobby-drawer.mp-modal-shell {
   width: min(92vw, 540px);
   max-height: min(86vh, 660px);
+  border: 1px solid var(--border-gold);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.78), inset 0 0 0 1px rgba(76, 217, 208, 0.14);
+}
+
+html[data-platform='desktop'] .modal-card.inrun-lv-card {
+  width: min(700px, 88vw);
+  max-width: 700px;
+  padding: 18px 22px;
+}
+
+html[data-platform='desktop'] .inrun-lv-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+html[data-platform='desktop'] .dialogue-card {
+  width: min(740px, 86vw);
+  max-height: 84vh;
+  border-radius: 16px;
+  border: 1px solid var(--border-gold);
+}
+
+/* Desktop 藏宝阁: 42% live 3D showcase + 58% clean 2-col catalog with 1-line forge strip */
+html[data-platform='desktop'] #shop-overlay.preview-active .shop-preview-stage {
+  flex: 0 0 42%;
+  width: 42%;
+}
+
+html[data-platform='desktop'] #shop-overlay.preview-active .shop-modal {
+  flex: 1 1 56%;
+  width: min(680px, 56%);
+  border-radius: 16px;
+  border: 1px solid var(--border-gold);
+}
+
+html[data-platform='desktop'] #shop-overlay .shop-forge-protect-bar {
+  padding: 5px 10px;
+  margin-bottom: 4px;
+  font-size: 11.5px;
+  flex-wrap: nowrap;
+  gap: 10px;
+}
+
+html[data-platform='desktop'] #shop-overlay .shop-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+
+/* Tabular numbers across stats, counters & badges */
+html[data-platform='desktop'] .bar-value,
+html[data-platform='desktop'] .combo-num,
+html[data-platform='desktop'] .jade-badge,
+html[data-platform='desktop'] .stars-badge,
+html[data-platform='desktop'] .inrun-level-pill {
+  font-variant-numeric: tabular-nums;
 }

@@ -173,6 +173,7 @@ export class VfxSystem {
   private readonly ghosts: GhostVfx[] = [];
   private readonly craters: CraterVfx[] = [];
   private readonly healVortices: HealVortexVfx[] = [];
+  private readonly activeTelegraphs = new Map<TelegraphHandle, { age: number; maxAge: number }>();
 
   private readonly arcGeo = createArcSectorGeometry(0.95, 2.35, Math.PI * 0.88, 28);
   private readonly wideArcGeo = createArcSectorGeometry(1.10, 2.85, Math.PI * 1.05, 32);
@@ -180,12 +181,31 @@ export class VfxSystem {
   private readonly planeGeo = new THREE.PlaneGeometry(1, 1);
 
   /** Clamps HDR VFX color channels so stacked combat skills never bleach the screen white. */
-  private clampVfxColor(color: THREE.Color, maxChannel = 1.25): THREE.Color {
+  private clampVfxColor(color: THREE.Color, maxChannel = 1.15): THREE.Color {
     return new THREE.Color(
-      Math.min(color.r, maxChannel),
-      Math.min(color.g, maxChannel),
-      Math.min(color.b, maxChannel),
+      clamp(color.r, 0, maxChannel),
+      clamp(color.g, 0, maxChannel),
+      clamp(color.b, 0, maxChannel),
     );
+  }
+
+  private disposeDropVisuals(d: LootDrop): void {
+    const disposeTree = (root: THREE.Object3D) => {
+      this.group.remove(root);
+      root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh) {
+          m.geometry?.dispose();
+          if (Array.isArray(m.material)) {
+            for (const mat of m.material) mat.dispose();
+          } else {
+            (m.material as THREE.Material | undefined)?.dispose();
+          }
+        }
+      });
+    };
+    disposeTree(d.mesh);
+    disposeTree(d.pillar);
   }
 
   private readonly jianGeos = (() => {
@@ -223,16 +243,16 @@ export class VfxSystem {
     colorEdge: THREE.Color;
     duration?: number;
   }): void {
-    // Enforce crisp slash-arc pool cap (max 6 simultaneous arcs -> zero screen white-out!)
-    while (this.slashes.length >= 6) {
+    // Enforce crisp slash-arc pool cap (max 4 simultaneous arcs -> zero screen white-out!)
+    while (this.slashes.length >= 4) {
       const old = this.slashes.shift()!;
       this.group.remove(old.mesh, old.inkMesh);
       old.mat.dispose();
       old.inkMat.dispose();
     }
-    const clampedCore = this.clampVfxColor(opts.colorCore, 1.32);
-    const clampedEdge = this.clampVfxColor(opts.colorEdge, 1.15);
-    const duration = Math.min(opts.duration ?? 0.30, 0.36);
+    const clampedCore = this.clampVfxColor(opts.colorCore, 1.15);
+    const clampedEdge = this.clampVfxColor(opts.colorEdge, 1.0);
+    const duration = Math.min(opts.duration ?? 0.28, 0.34);
     const geo = opts.wide ? this.wideArcGeo : this.arcGeo;
 
     const makeMat = (isInk: boolean) =>
@@ -304,8 +324,8 @@ export class VfxSystem {
             } else {
               // Crisp readable Honor-of-Kings sword crescent without obscuring hero/enemies
               vec3 col = mix(uEdge, uCore, clamp(razorCore * 1.05 + n * 0.2, 0.0, 1.0));
-              col *= (0.86 + razorCore * 0.34);
-              gl_FragColor = vec4(col, alpha * 0.68 * (1.0 - smoothstep(0.58, 1.0, uProg)));
+              col *= (0.82 + razorCore * 0.28);
+              gl_FragColor = vec4(col, alpha * 0.56 * (1.0 - smoothstep(0.56, 1.0, uProg)));
             }
           }
         `,
@@ -316,7 +336,7 @@ export class VfxSystem {
     const mesh = new THREE.Mesh(geo, mat);
     const inkMesh = new THREE.Mesh(geo, inkMat);
 
-    const sc = opts.scale ?? 1.0;
+    const sc = clamp(opts.scale ?? 1.0, 0.5, 1.35);
     mesh.position.copy(opts.pos);
     mesh.rotation.order = 'YXZ';
     mesh.rotation.set(opts.tiltX ?? 0, opts.yaw, opts.tiltZ ?? 0);
@@ -337,12 +357,14 @@ export class VfxSystem {
     color: THREE.Color;
     duration: number;
   }): void {
-    while (this.arrays.length >= 3) {
+    while (this.arrays.length >= 2) {
       const old = this.arrays.shift()!;
       this.group.remove(old.mesh);
       old.mat.dispose();
     }
-    const clampedCol = this.clampVfxColor(opts.color, 1.12);
+    const clampedCol = this.clampVfxColor(opts.color, 1.04);
+    const safeRadius = clamp(opts.radius, 0.8, 4.8);
+    const safeDuration = clamp(opts.duration, 0.25, 1.85);
     const mat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
@@ -370,17 +392,17 @@ export class VfxSystem {
           float r = length(vUv);
           float reveal = smoothstep(0.0, 0.22, uProg);
           if (r > reveal || r > 1.0) discard;
-          float a = atan(vUv.y, vUv.x);
+          float a = atan(vUv.y, vUv.x + 1e-5);
 
           float ring1 = smoothstep(0.032, 0.008, abs(r - 0.94));
           float ring2 = smoothstep(0.025, 0.006, abs(r - 0.68));
           float ring3 = smoothstep(0.022, 0.006, abs(r - 0.36));
 
           float octA = mod(a + uTime * 1.1 + 0.3927, 0.7854) - 0.3927;
-          float oct = smoothstep(0.024, 0.006, abs(r - 0.80 / cos(octA)));
+          float oct = smoothstep(0.024, 0.006, abs(r - 0.80 / max(0.35, cos(octA))));
 
           float hexA = mod(a - uTime * 1.5 + 0.5236, 1.0472) - 0.5236;
-          float hex = smoothstep(0.024, 0.006, abs(r - 0.50 / cos(hexA)));
+          float hex = smoothstep(0.024, 0.006, abs(r - 0.50 / max(0.35, cos(hexA))));
 
           // Hash rune ticks along outer band
           float tick = step(0.42, sin((a + uTime * 0.9) * 16.0)) * smoothstep(0.07, 0.02, abs(r - 0.81));
@@ -389,17 +411,17 @@ export class VfxSystem {
           float fade = smoothstep(0.0, 0.14, uProg) * (1.0 - smoothstep(0.72, 1.0, uProg));
           if (mask * fade < 0.02) discard;
 
-          gl_FragColor = vec4(uColor * 0.92, mask * fade * 0.34);
+          gl_FragColor = vec4(uColor * 0.86, mask * fade * 0.28);
         }
       `,
     });
 
     const mesh = new THREE.Mesh(this.planeGeo, mat);
     mesh.rotation.x = -Math.PI / 2;
-    mesh.position.copy(opts.pos);
-    mesh.scale.setScalar(opts.radius * 2);
+    mesh.position.set(opts.pos.x, Math.max(0.055, opts.pos.y), opts.pos.z);
+    mesh.scale.setScalar(safeRadius * 2);
     this.group.add(mesh);
-    this.arrays.push({ mesh, mat, age: 0, duration: opts.duration });
+    this.arrays.push({ mesh, mat, age: 0, duration: safeDuration });
   }
 
   /**
@@ -414,8 +436,10 @@ export class VfxSystem {
       for (const m of old.ownedMats) m.dispose();
       for (const geo of old.ownedGeos) geo.dispose();
     }
-    const clampedCol = this.clampVfxColor(color, 1.10);
-    const gateY = 15.4;
+    const clampedCol = this.clampVfxColor(color, 1.04);
+    const safeRadius = clamp(radius, 1.2, 4.8);
+    const safeDuration = clamp(duration, 0.4, 1.75);
+    const gateY = 15.6;
     const gateGroup = new THREE.Group();
     gateGroup.position.set(pos.x, gateY, pos.z);
     gateGroup.rotation.order = 'YXZ';
@@ -468,7 +492,7 @@ export class VfxSystem {
           vec3 voidCol = vec3(0.03, 0.05, 0.11);
           vec3 rimCol = mix(uColor * 0.72, vec3(1.15, 0.95, 0.48), 0.28);
           vec3 col = mix(voidCol, rimCol, clamp(rimGlow * 0.85 + swirl * 0.25, 0.0, 1.0));
-          float alpha = cloudMask * open * 0.24;
+          float alpha = cloudMask * open * 0.18;
           if (alpha < 0.02) discard;
           gl_FragColor = vec4(col, alpha);
         }
@@ -483,7 +507,7 @@ export class VfxSystem {
       uniforms: {
         uTime: { value: 0 },
         uProg: { value: 0 },
-        uColor: { value: color.clone() },
+        uColor: { value: clampedCol.clone() },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -522,9 +546,9 @@ export class VfxSystem {
           float fade = smoothstep(0.0, 0.14, uProg) * (1.0 - smoothstep(0.76, 1.0, uProg));
           if (mask * fade < 0.02) discard;
 
-          vec3 goldTint = vec3(1.55, 1.22, 0.48);
-          vec3 col = mix(uColor * 0.95, goldTint * 0.72, clamp(ring2 + trigrams * 0.5, 0.0, 0.65));
-          gl_FragColor = vec4(col, mask * fade * 0.36);
+          vec3 goldTint = vec3(1.12, 0.92, 0.42);
+          vec3 col = mix(uColor * 0.90, goldTint * 0.72, clamp(ring2 + trigrams * 0.5, 0.0, 0.65));
+          gl_FragColor = vec4(col, mask * fade * 0.28);
         }
       `,
     });
@@ -537,7 +561,7 @@ export class VfxSystem {
       uniforms: {
         uTime: { value: 0 },
         uProg: { value: 0 },
-        uColor: { value: color.clone() },
+        uColor: { value: clampedCol.clone() },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -560,21 +584,21 @@ export class VfxSystem {
           float ring = smoothstep(0.045, 0.01, abs(r - 0.78));
           float eye = smoothstep(0.75, 0.0, r) * (0.45 + 0.55 * rays);
           float fade = smoothstep(0.0, 0.14, uProg) * (1.0 - smoothstep(0.74, 1.0, uProg));
-          float alpha = (ring + eye * 0.55) * fade * 0.28;
+          float alpha = (ring + eye * 0.55) * fade * 0.22;
           if (alpha < 0.02) discard;
-          gl_FragColor = vec4(uColor * 1.0, alpha);
+          gl_FragColor = vec4(uColor * 0.92, alpha);
         }
       `,
     });
 
     const cloudMesh = new THREE.Mesh(this.planeGeo, cloudMat);
-    cloudMesh.scale.setScalar(radius * 1.18);
+    cloudMesh.scale.setScalar(safeRadius * 1.16);
     const runeMesh = new THREE.Mesh(this.planeGeo, runeMat);
     runeMesh.position.z = -0.04;
-    runeMesh.scale.setScalar(radius * 1.12);
+    runeMesh.scale.setScalar(safeRadius * 1.10);
     const innerMesh = new THREE.Mesh(this.planeGeo, innerMat);
     innerMesh.position.z = -0.12;
-    innerMesh.scale.setScalar(radius * 0.85);
+    innerMesh.scale.setScalar(safeRadius * 0.82);
 
     gateGroup.add(cloudMesh, runeMesh, innerMesh);
     this.group.add(gateGroup);
@@ -582,15 +606,15 @@ export class VfxSystem {
     this.skyGates.push({
       group: gateGroup,
       center: new THREE.Vector3(pos.x, gateY, pos.z),
-      radius,
-      color: color.clone(),
+      radius: safeRadius,
+      color: clampedCol.clone(),
       cloudMat,
       runeMat,
       innerMat,
       ownedGeos: [],
       ownedMats: [cloudMat, runeMat, innerMat],
       age: 0,
-      duration,
+      duration: safeDuration,
       sparkTimer: 0,
     });
   }
@@ -610,14 +634,23 @@ export class VfxSystem {
   }): void {
     const giant = !!opts.giant;
     const comboUlt = !!opts.comboUlt;
-    const sc = giant ? 3.15 : comboUlt ? 1.25 : 1.08;
-    const col =
+    // Cap active falling swords so stacked skills never crowd the battlefield
+    while (this.swords.length >= 14) {
+      const evictIdx = this.swords.findIndex((s) => !s.giant);
+      const idx = evictIdx >= 0 ? evictIdx : 0;
+      const old = this.swords.splice(idx, 1)[0]!;
+      this.group.remove(old.group, old.reticle);
+      for (const m of old.ownedMats) m.dispose();
+    }
+    const sc = giant ? 2.65 : comboUlt ? 1.18 : 1.04;
+    const rawCol =
       opts.color?.clone() ??
       (giant
-        ? new THREE.Color(2.2, 1.7, 0.55)
+        ? new THREE.Color(1.4, 1.1, 0.42)
         : comboUlt
-          ? new THREE.Color(0.95, 2.1, 1.95)
-          : new THREE.Color(0.55, 2.05, 2.2));
+          ? new THREE.Color(0.65, 1.35, 1.25)
+          : new THREE.Color(0.42, 1.25, 1.35));
+    const col = this.clampVfxColor(rawCol, 1.18);
 
     // Ensure an overhead Sky Sword Gate exists above this strike zone
     const hasNearbyGate = this.skyGates.some(
@@ -647,11 +680,11 @@ export class VfxSystem {
     const fullerMat = new THREE.MeshStandardMaterial({
       color: col,
       emissive: col,
-      emissiveIntensity: 1.45,
+      emissiveIntensity: 0.92,
       roughness: 0.2,
       metalness: 0.35,
       transparent: true,
-      opacity: 0.98,
+      opacity: 0.96,
     });
     const guardMat = new THREE.MeshStandardMaterial({
       color: giant ? '#e5b856' : '#cfa24e',
@@ -684,7 +717,7 @@ export class VfxSystem {
     const wakeMat = new THREE.MeshBasicMaterial({
       color: col,
       transparent: true,
-      opacity: giant ? 0.42 : 0.3,
+      opacity: giant ? 0.28 : 0.20,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -762,23 +795,23 @@ export class VfxSystem {
     const ownedMats: THREE.Material[] = [steelMat, fullerMat, guardMat, gripMat, tasselMat, wakeMat];
     const fadeMats: Array<{ mat: THREE.Material & { opacity: number }; baseOpacity: number }> = [
       { mat: steelMat, baseOpacity: 1 },
-      { mat: fullerMat, baseOpacity: 0.98 },
+      { mat: fullerMat, baseOpacity: 0.96 },
       { mat: guardMat, baseOpacity: 1 },
       { mat: gripMat, baseOpacity: 1 },
       { mat: tasselMat, baseOpacity: 0.96 },
-      { mat: wakeMat, baseOpacity: giant ? 0.42 : 0.3 },
+      { mat: wakeMat, baseOpacity: giant ? 0.28 : 0.20 },
     ];
 
     if (giant || comboUlt) {
       const haloMat = new THREE.MeshBasicMaterial({
-        color: giant ? new THREE.Color(2.1, 1.85, 0.85) : col,
+        color: giant ? new THREE.Color(1.18, 1.02, 0.52) : col,
         transparent: true,
-        opacity: 0.54,
+        opacity: 0.34,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
       ownedMats.push(haloMat);
-      fadeMats.push({ mat: haloMat, baseOpacity: 0.54 });
+      fadeMats.push({ mat: haloMat, baseOpacity: 0.34 });
       const ringCount = giant ? 3 : 2;
       for (let r = 0; r < ringCount; r++) {
         const ring = new THREE.Mesh(this.jianGeos.haloRing, haloMat);
@@ -841,9 +874,9 @@ export class VfxSystem {
             * smoothstep(0.18, 0.35, r) * (1.0 - smoothstep(0.75, 0.95, r));
           float tick = step(0.72, cos(a * 4.0)) * smoothstep(0.09, 0.02, abs(r - 0.65));
           float mask = clamp(outerRing + lockRing * 1.2 + crossHair * 0.7 + tick * 0.5, 0.0, 1.3);
-          float alpha = mask * (0.24 + 0.34 * uProg);
+          float alpha = mask * (0.18 + 0.24 * uProg);
           if (alpha < 0.02) discard;
-          gl_FragColor = vec4(min(uColor, vec3(1.15)), alpha);
+          gl_FragColor = vec4(min(uColor, vec3(1.05)), alpha);
         }
       `,
     });
@@ -852,7 +885,7 @@ export class VfxSystem {
     const reticle = new THREE.Mesh(this.planeGeo, reticleMat);
     reticle.rotation.x = -Math.PI / 2;
     reticle.position.set(opts.targetPos.x, 0.055, opts.targetPos.z);
-    reticle.scale.setScalar(giant ? 3.8 : 1.18);
+    reticle.scale.setScalar(giant ? 3.2 : 1.12);
 
     g.visible = false;
     reticle.visible = false;
@@ -873,10 +906,10 @@ export class VfxSystem {
       tremorAxis,
       baseScale: sc,
       color: col,
-      age: -(opts.delay ?? 0),
-      hoverDuration: giant ? 0.24 : 0.16,
-      fallDuration: giant ? 0.34 : 0.24,
-      lingerDuration: giant ? 1.45 : 0.95,
+      age: -clamp(opts.delay ?? 0, 0, 1.2),
+      hoverDuration: giant ? 0.22 : 0.15,
+      fallDuration: giant ? 0.32 : 0.22,
+      lingerDuration: giant ? 1.05 : 0.72,
       impacted: false,
       giant,
       sparkTimer: 0,
@@ -885,13 +918,15 @@ export class VfxSystem {
   }
 
   /** High-simulation cracked-stone & glowing molten-ember ground scorch decal on heavy impacts/skills. */
-  spawnGroundCrater(pos: THREE.Vector3, radius: number, color: THREE.Color, duration = 2.0): void {
-    while (this.craters.length >= 5) {
+  spawnGroundCrater(pos: THREE.Vector3, radius: number, color: THREE.Color, duration = 1.8): void {
+    while (this.craters.length >= 3) {
       const old = this.craters.shift()!;
       this.group.remove(old.mesh);
       old.mat.dispose();
     }
-    const clampedCol = this.clampVfxColor(color, 1.05);
+    const clampedCol = this.clampVfxColor(color, 0.98);
+    const safeRadius = clamp(radius, 0.6, 3.2);
+    const safeDuration = clamp(duration, 0.5, 2.2);
     const mat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
@@ -914,16 +949,16 @@ export class VfxSystem {
         void main() {
           float r = length(vUv);
           if (r > 1.0) discard;
-          float a = atan(vUv.y, vUv.x);
+          float a = atan(vUv.y, vUv.x + 1e-5);
           // 9 jagged radial fracture fissures
           float spoke = abs(sin(a * 4.5 + sin(r * 9.0) * 0.42 + hash(floor(vec2(a * 4.0, r * 3.0))) * 0.12));
           float crack = smoothstep(0.11, 0.015, spoke) * smoothstep(1.0, 0.14, r) * smoothstep(0.04, 0.16, r);
           float coreChar = smoothstep(0.88, 0.08, r);
           float emberGlow = pow(1.0 - clamp(uProg * 1.45, 0.0, 1.0), 1.6);
-          float fadeOut = 1.0 - smoothstep(0.62, 1.0, uProg);
+          float fadeOut = 1.0 - smoothstep(0.58, 1.0, uProg);
           vec3 scorchCol = vec3(0.05, 0.055, 0.07);
-          vec3 col = mix(scorchCol, uColor * 0.95, clamp(crack * (0.40 + emberGlow * 0.78), 0.0, 1.0));
-          float alpha = clamp(coreChar * 0.30 + crack * 0.54, 0.0, 0.58) * fadeOut;
+          vec3 col = mix(scorchCol, uColor * 0.88, clamp(crack * (0.38 + emberGlow * 0.72), 0.0, 1.0));
+          float alpha = clamp(coreChar * 0.24 + crack * 0.44, 0.0, 0.44) * fadeOut;
           if (alpha < 0.02) discard;
           gl_FragColor = vec4(col, alpha);
         }
@@ -933,33 +968,41 @@ export class VfxSystem {
     mesh.rotation.x = -Math.PI / 2;
     mesh.rotation.z = Math.random() * Math.PI * 2;
     mesh.position.set(pos.x, 0.048, pos.z);
-    mesh.scale.setScalar(radius * 2);
+    mesh.scale.setScalar(safeRadius * 2);
     this.group.add(mesh);
-    this.craters.push({ mesh, mat, age: 0, duration });
+    this.craters.push({ mesh, mat, age: 0, duration: safeDuration });
   }
 
   /** Swirling jade-emerald spirit mist vortex for 灵葫回春 heal. */
   spawnHealVortex(pos: THREE.Vector3): void {
+    while (this.healVortices.length >= 2) {
+      const old = this.healVortices.shift()!;
+      this.group.remove(old.group);
+      for (const r of old.rings) {
+        r.geometry.dispose();
+        (r.material as THREE.Material).dispose();
+      }
+    }
     const group = new THREE.Group();
     group.position.set(pos.x, 0.08, pos.z);
     const rings: THREE.Mesh[] = [];
     for (let i = 0; i < 3; i++) {
       const mat = new THREE.MeshBasicMaterial({
-        color: i === 0 ? new THREE.Color('#66f2b2') : new THREE.Color('#34c99b'),
+        color: i === 0 ? new THREE.Color('#5ce6a8') : new THREE.Color('#2eb88c'),
         transparent: true,
-        opacity: 0.52 - i * 0.1,
+        opacity: 0.34 - i * 0.06,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
       });
-      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.62 + i * 0.22, 0.88 + i * 0.16, 0.42 + i * 0.12, 20, 1, true), mat);
-      cyl.position.y = 0.35 + i * 0.55;
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.58 + i * 0.2, 0.82 + i * 0.14, 0.38 + i * 0.1, 20, 1, true), mat);
+      cyl.position.y = 0.32 + i * 0.48;
       group.add(cyl);
       rings.push(cyl);
     }
     this.group.add(group);
-    this.healVortices.push({ group, rings, age: 0, duration: 1.05 });
-    this.spawnHitSparks(pos.clone().add(new THREE.Vector3(0, 0.9, 0)), new THREE.Vector3(0, 1, 0), new THREE.Color('#6effc4'), 16);
+    this.healVortices.push({ group, rings, age: 0, duration: 0.95 });
+    this.spawnHitSparks(pos.clone().add(new THREE.Vector3(0, 0.9, 0)), new THREE.Vector3(0, 1, 0), new THREE.Color('#6effc4'), 12);
   }
 
   /** Tactile forged-steel clash sparks & crisp refraction shockwaves for Perfect Parry. */
@@ -1018,12 +1061,15 @@ export class VfxSystem {
     endScale: number,
     duration: number,
   ): void {
-    while (this.rings.length >= 10) {
+    while (this.rings.length >= 6) {
       const old = this.rings.shift()!;
       this.group.remove(old.mesh);
       old.mat.dispose();
     }
-    const clampedCol = this.clampVfxColor(color, 1.15);
+    const clampedCol = this.clampVfxColor(color, 1.06);
+    const safeStart = clamp(startScale, 0.1, 4.8);
+    const safeEnd = clamp(endScale, 0.14, 5.4);
+    const safeDur = clamp(duration, 0.15, 0.58);
     const mat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
@@ -1031,7 +1077,7 @@ export class VfxSystem {
       blending: THREE.AdditiveBlending,
       uniforms: {
         uColor: { value: clampedCol },
-        uOpacity: { value: 0.36 },
+        uOpacity: { value: 0.34 },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -1047,10 +1093,10 @@ export class VfxSystem {
         void main() {
           float r = length(vUv);
           if (r > 1.0 || r < 0.45) discard;
-          float a = atan(vUv.y, vUv.x);
+          float a = atan(vUv.y, vUv.x + 1e-5);
           // Razor glowing leading crest + soft inner feather tail + subtle energy wisps
           float crest = smoothstep(0.99, 0.90, r) * smoothstep(0.78, 0.91, r);
-          float tail = smoothstep(0.55, 0.90, r) * smoothstep(1.0, 0.88, r) * 0.42;
+          float tail = smoothstep(0.55, 0.90, r) * smoothstep(1.0, 0.88, r) * 0.40;
           float wisp = 0.78 + 0.22 * sin(a * 14.0 + r * 18.0);
           float alpha = (crest + tail) * wisp * uOpacity;
           if (alpha < 0.015) discard;
@@ -1061,9 +1107,9 @@ export class VfxSystem {
     const mesh = new THREE.Mesh(this.planeGeo, mat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.set(pos.x, yPos, pos.z);
-    mesh.scale.setScalar(startScale * 2);
+    mesh.scale.setScalar(safeStart * 2);
     this.group.add(mesh);
-    this.rings.push({ mesh, mat, age: 0, duration, startScale, endScale });
+    this.rings.push({ mesh, mat, age: 0, duration: safeDur, startScale: safeStart, endScale: safeEnd });
   }
 
   /**
@@ -1076,9 +1122,9 @@ export class VfxSystem {
     count = 12,
     rng: () => number = Math.random,
   ): void {
-    const clampedCol = this.clampVfxColor(color, 1.30);
-    const trimmedCount = Math.max(2, Math.min(12, Math.round(count * 0.58)));
-    while (this.sparks.length + trimmedCount > 48 && this.sparks.length > 0) {
+    const clampedCol = this.clampVfxColor(color, 1.18);
+    const trimmedCount = Math.max(2, Math.min(10, Math.round(count * 0.55)));
+    while (this.sparks.length + trimmedCount > 36 && this.sparks.length > 0) {
       const old = this.sparks.shift()!;
       this.group.remove(old.mesh);
       old.mat.dispose();
@@ -1088,7 +1134,7 @@ export class VfxSystem {
       const mat = new THREE.MeshBasicMaterial({
         color: clampedCol,
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.68,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
@@ -1133,8 +1179,8 @@ export class VfxSystem {
       blending: THREE.AdditiveBlending,
       side: THREE.FrontSide,
       uniforms: {
-        uColor: { value: this.clampVfxColor(color, 1.15) },
-        uOpacity: { value: 0.34 },
+        uColor: { value: this.clampVfxColor(color, 1.06) },
+        uOpacity: { value: 0.32 },
       },
       vertexShader: /* glsl */ `
         varying vec3 vNormalV;
@@ -1288,12 +1334,12 @@ export class VfxSystem {
             vec2 p = vUv * 2.0 - 1.0;
             float r = length(p);
             if (r > 1.0) discard;
-            float a = atan(p.y, p.x);
+            float a = atan(p.y, p.x + 1e-5);
             border = smoothstep(0.055, 0.015, abs(r - 0.96));
             float chargeLine = smoothstep(0.045, 0.01, abs(r - uProg));
             float stripes = 0.5 + 0.5 * sin(r * 22.0 - uProg * 14.0 + sin(a * 6.0));
-            fill = step(r, uProg) * (0.18 + 0.16 * stripes) + 0.10;
-            mask = clamp(border * 1.1 + chargeLine * 1.35 + fill, 0.0, 1.4);
+            fill = step(r, uProg) * (0.14 + 0.12 * stripes) + 0.06;
+            mask = clamp(border * 1.0 + chargeLine * 1.15 + fill, 0.0, 1.25);
           } else if (uKind < 1.5) {
             // Fan cleave sector oriented toward +Z (vUv.y = 1)
             vec2 p = vec2(vUv.x * 2.0 - 1.0, vUv.y);
@@ -1303,8 +1349,8 @@ export class VfxSystem {
             border = smoothstep(0.05, 0.015, abs(r - 0.96)) + smoothstep(0.06, 0.01, abs(ang - 0.75));
             float charge = smoothstep(0.05, 0.01, abs(r - uProg));
             float flow = 0.5 + 0.5 * sin(r * 18.0 - uProg * 12.0);
-            fill = step(r, uProg) * (0.22 + 0.15 * flow) + 0.11;
-            mask = clamp(border * 0.95 + charge * 1.3 + fill, 0.0, 1.4);
+            fill = step(r, uProg) * (0.16 + 0.12 * flow) + 0.07;
+            mask = clamp(border * 0.9 + charge * 1.15 + fill, 0.0, 1.25);
           } else {
             // Tapered blade lunge warning line
             float x = abs(vUv.x * 2.0 - 1.0);
@@ -1312,46 +1358,55 @@ export class VfxSystem {
             if (x > taper) discard;
             border = smoothstep(0.12, 0.02, abs(x - taper));
             float front = smoothstep(0.05, 0.01, abs(vUv.y - uProg));
-            fill = step(vUv.y, uProg) * 0.34 + 0.12;
-            mask = clamp(border + front * 1.4 + fill, 0.0, 1.4);
+            fill = step(vUv.y, uProg) * 0.24 + 0.08;
+            mask = clamp(border + front * 1.2 + fill, 0.0, 1.25);
           }
 
           vec3 col = mix(uColor, vec3(1.0, 0.82, 0.45), smoothstep(0.75, 1.0, uProg));
-          float rimAlpha = clamp(border * 0.72 + (mask - fill) * 0.45, 0.0, 0.78);
-          float fillAlpha = clamp(fill * 0.48, 0.0, 0.24);
-          gl_FragColor = vec4(col, clamp(max(rimAlpha, fillAlpha), 0.0, 0.76));
+          float rimAlpha = clamp(border * 0.58 + (mask - fill) * 0.36, 0.0, 0.60);
+          float fillAlpha = clamp(fill * 0.38, 0.0, 0.16);
+          gl_FragColor = vec4(col, clamp(max(rimAlpha, fillAlpha), 0.0, 0.60));
         }
       `,
     });
 
+    const safeSizeX = clamp(sizeX, 0.5, 6.8);
+    const safeSizeZ = clamp(sizeZ, 0.5, 9.2);
     const mesh = new THREE.Mesh(this.planeGeo, mat);
     mesh.rotation.order = 'YXZ';
     mesh.rotation.set(-Math.PI / 2, yaw, 0);
     if (kind === 'circle') {
       mesh.position.set(pos.x, 0.055, pos.z);
-      mesh.scale.set(sizeX * 2, sizeZ * 2, 1);
+      mesh.scale.set(safeSizeX * 2, safeSizeZ * 2, 1);
     } else {
       // Shift forward half length along yaw so origin is at attacker feet
       mesh.position.set(
-        pos.x + Math.sin(yaw) * (sizeZ * 0.5),
+        pos.x + Math.sin(yaw) * (safeSizeZ * 0.5),
         0.055,
-        pos.z + Math.cos(yaw) * (sizeZ * 0.5),
+        pos.z + Math.cos(yaw) * (safeSizeZ * 0.5),
       );
-      mesh.scale.set(sizeX, sizeZ, 1);
+      mesh.scale.set(safeSizeX, safeSizeZ, 1);
     }
     this.group.add(mesh);
 
-    return {
+    let disposed = false;
+    const handle: TelegraphHandle = {
       mesh,
       mat,
       updateProgress: (p: number) => {
+        if (disposed) return;
         mat.uniforms.uProg.value = clamp(p, 0, 1);
       },
       dispose: () => {
+        if (disposed) return;
+        disposed = true;
+        this.activeTelegraphs.delete(handle);
         this.group.remove(mesh);
         mat.dispose();
       },
     };
+    this.activeTelegraphs.set(handle, { age: 0, maxAge: 6.5 });
+    return handle;
   }
 
   /**
@@ -1364,12 +1419,14 @@ export class VfxSystem {
     rng: () => number,
   ): void {
     const colHex = kind === 'gourd' ? '#ffbe42' : kind === 'heal' ? '#3be898' : '#40d8ff';
-    const colHdr =
+    const colHdr = this.clampVfxColor(
       kind === 'gourd'
-        ? new THREE.Color(2.3, 1.55, 0.35)
+        ? new THREE.Color(1.4, 1.0, 0.28)
         : kind === 'heal'
-          ? new THREE.Color(0.45, 2.0, 1.15)
-          : new THREE.Color(0.42, 1.75, 2.25);
+          ? new THREE.Color(0.32, 1.2, 0.78)
+          : new THREE.Color(0.3, 1.08, 1.3),
+      1.22,
+    );
 
     const mesh = new THREE.Group();
     const bodyMat = new THREE.MeshStandardMaterial({
@@ -1456,20 +1513,22 @@ export class VfxSystem {
     const r = item.rarity;
     const colHex =
       r === 'legendary' ? '#ffaa1d' : r === 'epic' ? '#c56bff' : r === 'rare' ? '#38b6ff' : '#5de8b5';
-    const colHdr =
+    const colHdr = this.clampVfxColor(
       r === 'legendary'
-        ? new THREE.Color(2.5, 1.45, 0.28)
+        ? new THREE.Color(1.45, 0.96, 0.24)
         : r === 'epic'
-          ? new THREE.Color(1.65, 0.62, 2.45)
+          ? new THREE.Color(1.06, 0.48, 1.38)
           : r === 'rare'
-            ? new THREE.Color(0.38, 1.55, 2.45)
-            : new THREE.Color(0.45, 1.95, 1.35);
+            ? new THREE.Color(0.32, 1.02, 1.42)
+            : new THREE.Color(0.36, 1.18, 0.88),
+      1.24,
+    );
 
     const mesh = new THREE.Group();
     const bodyMat = new THREE.MeshStandardMaterial({
       color: colHex,
       emissive: new THREE.Color(colHex),
-      emissiveIntensity: r === 'legendary' ? 1.45 : r === 'epic' ? 1.15 : 0.9,
+      emissiveIntensity: r === 'legendary' ? 1.0 : r === 'epic' ? 0.85 : 0.72,
       roughness: 0.18,
       metalness: 0.72,
     });
@@ -1485,7 +1544,7 @@ export class VfxSystem {
         new THREE.MeshBasicMaterial({
           color: colHdr,
           transparent: true,
-          opacity: 0.9,
+          opacity: 0.56,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         }),
@@ -1497,24 +1556,24 @@ export class VfxSystem {
 
     const pillar = new THREE.Group();
     const pillarCyls: Array<{ mat: THREE.MeshBasicMaterial; baseOpacity: number }> = [];
-    const pillarH = r === 'legendary' ? 13.8 : r === 'epic' ? 8.2 : r === 'rare' ? 5.8 : 3.2;
+    const pillarH = r === 'legendary' ? 6.4 : r === 'epic' ? 4.8 : r === 'rare' ? 3.4 : 2.2;
     const layers: Array<[number, number]> =
       r === 'legendary'
         ? [
-            [0.12, 1.0],
-            [0.32, 0.65],
-            [0.64, 0.28],
+            [0.09, 0.52],
+            [0.22, 0.24],
+            [0.42, 0.10],
           ]
         : r === 'epic'
           ? [
-              [0.08, 0.94],
-              [0.2, 0.48],
-              [0.4, 0.2],
+              [0.07, 0.46],
+              [0.16, 0.20],
+              [0.30, 0.09],
             ]
           : [
-              [0.06, 0.9],
-              [0.16, 0.42],
-              [0.34, 0.16],
+              [0.05, 0.40],
+              [0.13, 0.16],
+              [0.25, 0.07],
             ];
     for (const [rad, op] of layers) {
       const pMat = new THREE.MeshBasicMaterial({
@@ -1532,32 +1591,32 @@ export class VfxSystem {
     }
 
     if (r === 'legendary') {
-      const crimsonHdr = new THREE.Color(2.4, 0.35, 0.25);
+      const crimsonHdr = new THREE.Color(1.22, 0.28, 0.22);
       const spiralMat = new THREE.MeshBasicMaterial({
         color: crimsonHdr,
         transparent: true,
-        opacity: 0.36,
+        opacity: 0.22,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
         wireframe: true,
       });
       const outerSpiral = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.18, 0.36, pillarH * 0.85, 6, 1, true),
+        new THREE.CylinderGeometry(0.16, 0.30, pillarH * 0.85, 6, 1, true),
         spiralMat,
       );
       outerSpiral.position.y = pillarH * 0.425;
       outerSpiral.name = 'counterSpin';
       pillar.add(outerSpiral);
-      pillarCyls.push({ mat: spiralMat, baseOpacity: 0.36 });
+      pillarCyls.push({ mat: spiralMat, baseOpacity: 0.22 });
     }
 
     const baseRing = new THREE.Mesh(
-      new THREE.RingGeometry(r === 'legendary' ? 0.52 : 0.36, r === 'legendary' ? 0.78 : 0.58, 24),
+      new THREE.RingGeometry(r === 'legendary' ? 0.48 : 0.34, r === 'legendary' ? 0.70 : 0.52, 24),
       new THREE.MeshBasicMaterial({
         color: colHdr,
         transparent: true,
-        opacity: r === 'epic' || r === 'legendary' ? 0.88 : 0.72,
+        opacity: r === 'epic' || r === 'legendary' ? 0.48 : 0.38,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
         depthWrite: false,
@@ -1569,11 +1628,11 @@ export class VfxSystem {
 
     if (r === 'epic' || r === 'legendary') {
       const runeRing = new THREE.Mesh(
-        new THREE.RingGeometry(0.9, 1.04, 8),
+        new THREE.RingGeometry(0.84, 0.96, 8),
         new THREE.MeshBasicMaterial({
           color: colHdr,
           transparent: true,
-          opacity: 0.7,
+          opacity: 0.38,
           blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
           depthWrite: false,
@@ -1617,7 +1676,7 @@ export class VfxSystem {
       const d = this.drops[i];
       if (d.kind === 'gear' && d.gearItem) {
         collected.push(d.gearItem);
-        this.group.remove(d.mesh, d.pillar);
+        this.disposeDropVisuals(d);
         this.drops.splice(i, 1);
       }
     }
@@ -1751,21 +1810,21 @@ export class VfxSystem {
           this.spawnShockRing(
             sw.impalePos,
             sw.color,
-            sw.giant ? 0.8 : 0.3,
-            sw.giant ? 6.8 : 2.1,
-            sw.giant ? 0.55 : 0.34,
+            sw.giant ? 0.6 : 0.25,
+            sw.giant ? 4.8 : 1.75,
+            sw.giant ? 0.45 : 0.30,
           );
           this.spawnGroundCrater(
             sw.impalePos,
-            sw.giant ? 4.4 : 1.15,
+            sw.giant ? 2.9 : 1.05,
             sw.color,
-            sw.giant ? 4.2 : 2.2,
+            sw.giant ? 2.0 : 1.3,
           );
           this.spawnHitSparks(
             sw.impalePos.clone().add(new THREE.Vector3(0, 0.25, 0)),
             new THREE.Vector3(0, 1, 0),
             sw.color,
-            sw.giant ? 26 : 10,
+            sw.giant ? 16 : 8,
           );
           sw.onImpact?.(sw.targetPos);
         }
@@ -1813,7 +1872,7 @@ export class VfxSystem {
       } else {
         const sc = lerp(r.startScale, r.endScale, easeOutQuart(p));
         r.mesh.scale.setScalar(sc * 2);
-        r.mat.uniforms.uOpacity.value = (1 - p) * 0.62;
+        r.mat.uniforms.uOpacity.value = (1 - p) * 0.34;
       }
     }
 
@@ -1829,7 +1888,7 @@ export class VfxSystem {
       } else {
         sp.vel.y -= 16 * dt;
         sp.mesh.position.addScaledVector(sp.vel, dt);
-        sp.mat.opacity = 1 - p;
+        sp.mat.opacity = (1 - p) * 0.68;
         sp.mesh.scale.set(1, 1, 1 - p * 0.65);
       }
     }
@@ -1847,7 +1906,7 @@ export class VfxSystem {
       } else {
         gh.group.position.addScaledVector(gh.drift, dt);
         const fade = 1 - p;
-        gh.mat.uniforms.uOpacity.value = fade * fade * 0.68;
+        gh.mat.uniforms.uOpacity.value = fade * fade * 0.32;
       }
     }
 
@@ -1872,15 +1931,26 @@ export class VfxSystem {
       const p = hv.age / hv.duration;
       if (p >= 1) {
         this.group.remove(hv.group);
-        for (const r of hv.rings) (r.material as THREE.Material).dispose();
+        for (const r of hv.rings) {
+          r.geometry.dispose();
+          (r.material as THREE.Material).dispose();
+        }
         this.healVortices.splice(i, 1);
       } else {
         hv.group.rotation.y += dt * 4.5;
         hv.rings.forEach((r, idx) => {
           r.position.y = 0.25 + idx * 0.45 + p * 0.95;
           r.scale.setScalar(1 + p * 0.35);
-          (r.material as THREE.MeshBasicMaterial).opacity = (1 - p) * (0.48 - idx * 0.08);
+          (r.material as THREE.MeshBasicMaterial).opacity = (1 - p) * (0.34 - idx * 0.06);
         });
+      }
+    }
+
+    // 6d. Safety TTL guard on active telegraphs so an orphaned handle can NEVER persist permanently
+    for (const [handle, meta] of Array.from(this.activeTelegraphs.entries())) {
+      meta.age += dt;
+      if (meta.age >= meta.maxAge) {
+        handle.dispose();
       }
     }
 
@@ -1964,7 +2034,7 @@ export class VfxSystem {
           d.pillar.scale.set(pulse, heightScale, pulse);
         }
         if (dist < 0.85 && d.age > 0.35) {
-          this.group.remove(d.mesh, d.pillar);
+          this.disposeDropVisuals(d);
           this.drops.splice(i, 1);
           onCollectDrop?.(d.kind, d.gearItem);
           continue;
@@ -1974,7 +2044,8 @@ export class VfxSystem {
     }
   }
 
-  clearAll(): void {
+  /** Clears all temporary combat VFX (slashes, rings, arrays, sky gates, craters, swords, ghosts, sparks, heal vortices, telegraphs) while preserving uncollected loot drops if desired. */
+  clearTransient(): void {
     for (const s of this.slashes) {
       this.group.remove(s.mesh, s.inkMesh);
       s.mat.dispose();
@@ -2020,11 +2091,56 @@ export class VfxSystem {
     this.craters.length = 0;
     for (const hv of this.healVortices) {
       this.group.remove(hv.group);
-      for (const r of hv.rings) (r.material as THREE.Material).dispose();
+      for (const r of hv.rings) {
+        r.geometry.dispose();
+        (r.material as THREE.Material).dispose();
+      }
     }
     this.healVortices.length = 0;
-    for (const d of this.drops) this.group.remove(d.mesh, d.pillar);
+    for (const handle of Array.from(this.activeTelegraphs.keys())) {
+      handle.dispose();
+    }
+    this.activeTelegraphs.clear();
+  }
+
+  clearAll(): void {
+    this.clearTransient();
+    for (const d of this.drops) this.disposeDropVisuals(d);
     this.drops.length = 0;
+    // Safety sweep: ensure zero stray meshes remain parented under VfxSystem.group
+    while (this.group.children.length > 0) {
+      this.group.remove(this.group.children[this.group.children.length - 1]);
+    }
+  }
+
+  getActiveVfxCounts(): {
+    slashes: number;
+    arrays: number;
+    skyGates: number;
+    swords: number;
+    rings: number;
+    sparks: number;
+    ghosts: number;
+    craters: number;
+    healVortices: number;
+    telegraphs: number;
+    drops: number;
+    groupChildren: number;
+  } {
+    return {
+      slashes: this.slashes.length,
+      arrays: this.arrays.length,
+      skyGates: this.skyGates.length,
+      swords: this.swords.length,
+      rings: this.rings.length,
+      sparks: this.sparks.length,
+      ghosts: this.ghosts.length,
+      craters: this.craters.length,
+      healVortices: this.healVortices.length,
+      telegraphs: this.activeTelegraphs.size,
+      drops: this.drops.length,
+      groupChildren: this.group.children.length,
+    };
   }
 
   getGhostStats(): { ghostGroups: number; maxChildMeshes: number; hasCapsule: boolean } {

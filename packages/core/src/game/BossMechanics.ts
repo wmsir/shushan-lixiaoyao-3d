@@ -93,32 +93,54 @@ export function createBossMechanicRuntime(
   };
 }
 
-/** Builds a visible glowing Tether Pillar + energy beam mesh between Boss and Tether node. */
+/** Tracks every spawned boss mechanic 3D object so nothing can ever stay orphaned in the scene. */
+const liveBossMechanicObjects = new Set<THREE.Object3D>();
+
+function disposeObjectSubtree(scene: THREE.Scene, obj: THREE.Object3D | null): void {
+  if (!obj) return;
+  liveBossMechanicObjects.delete(obj);
+  obj.parent?.remove(obj);
+  scene.remove(obj);
+  obj.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.isMesh) {
+      m.geometry?.dispose();
+      if (Array.isArray(m.material)) {
+        for (const mat of m.material) mat.dispose();
+      } else {
+        (m.material as THREE.Material | undefined)?.dispose();
+      }
+    }
+  });
+}
+
+/** Builds a visible, disciplined-HDR Tether Pillar + slender energy beam mesh between Boss and Tether node. */
 export function buildTetherVisuals(
   scene: THREE.Scene,
   tetherPos: THREE.Vector3,
   bossPos: THREE.Vector3,
 ): { pillar: THREE.Group; beam: THREE.Mesh } {
   const pillar = new THREE.Group();
+  pillar.name = 'boss_tether_pillar';
   pillar.position.set(tetherPos.x, 0, tetherPos.z);
 
   const core = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.68, 0),
+    new THREE.OctahedronGeometry(0.54, 0),
     new THREE.MeshBasicMaterial({
-      color: new THREE.Color(2.1, 0.85, 2.8),
+      color: new THREE.Color(1.02, 0.48, 1.24),
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.82,
     }),
   );
-  core.position.y = 1.65;
+  core.position.y = 1.55;
   pillar.add(core);
 
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(1.15, 1.55, 28),
+    new THREE.RingGeometry(0.95, 1.24, 28),
     new THREE.MeshBasicMaterial({
-      color: new THREE.Color(1.9, 0.7, 2.6),
+      color: new THREE.Color(0.95, 0.42, 1.18),
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.44,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
@@ -128,21 +150,24 @@ export function buildTetherVisuals(
   ring.position.y = 0.08;
   pillar.add(ring);
 
-  const beamGeo = new THREE.CylinderGeometry(0.11, 0.11, 1, 8, 1, true);
+  const beamGeo = new THREE.CylinderGeometry(0.075, 0.075, 1, 8, 1, true);
   beamGeo.rotateX(Math.PI / 2);
   const beam = new THREE.Mesh(
     beamGeo,
     new THREE.MeshBasicMaterial({
-      color: new THREE.Color(2.2, 0.9, 2.8),
+      color: new THREE.Color(1.04, 0.48, 1.26),
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.50,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }),
   );
+  beam.name = 'boss_tether_beam';
   updateTetherBeamTransform(beam, tetherPos, bossPos);
 
   scene.add(pillar, beam);
+  liveBossMechanicObjects.add(pillar);
+  liveBossMechanicObjects.add(beam);
   return { pillar, beam };
 }
 
@@ -152,10 +177,10 @@ export function updateTetherBeamTransform(
   bossPos: THREE.Vector3,
 ): void {
   const ax = tetherPos.x;
-  const ay = 1.65;
+  const ay = 1.55;
   const az = tetherPos.z;
   const bx = bossPos.x;
-  const by = 1.8;
+  const by = 1.75;
   const bz = bossPos.z;
   const dist = Math.max(0.2, Math.hypot(bx - ax, by - ay, bz - az));
   beam.position.set((ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5);
@@ -166,20 +191,23 @@ export function updateTetherBeamTransform(
 export function disposeBossMechanicVisuals(scene: THREE.Scene, rt: BossMechanicRuntime | null): void {
   if (!rt) return;
   if (rt.tetherMesh) {
-    scene.remove(rt.tetherMesh);
-    rt.tetherMesh.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.isMesh) {
-        m.geometry?.dispose();
-        (m.material as THREE.Material)?.dispose();
-      }
-    });
+    disposeObjectSubtree(scene, rt.tetherMesh);
     rt.tetherMesh = null;
   }
   if (rt.tetherBeam) {
-    scene.remove(rt.tetherBeam);
-    rt.tetherBeam.geometry?.dispose();
-    (rt.tetherBeam.material as THREE.Material)?.dispose();
+    disposeObjectSubtree(scene, rt.tetherBeam);
     rt.tetherBeam = null;
   }
+}
+
+/** Safety sweep: guarantees zero boss tether pillars/beams remain orphaned in the scene. */
+export function disposeAllBossMechanicVisuals(scene: THREE.Scene): void {
+  for (const obj of Array.from(liveBossMechanicObjects)) {
+    disposeObjectSubtree(scene, obj);
+  }
+  liveBossMechanicObjects.clear();
+}
+
+export function getLiveBossMechanicVisualCount(): number {
+  return liveBossMechanicObjects.size;
 }

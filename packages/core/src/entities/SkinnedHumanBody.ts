@@ -22,15 +22,15 @@ function getTorsoProfile(style: BodyBuildStyle): Array<[number, number, number]>
   if (style === 'female') {
     // Graceful slender Donghua heroine proportions (narrow sloping shoulders, sculpted bust, cinched waist, curved hips!)
     return [
-      [-0.032, 0.156, 0.114], // smooth feminine hip line
-      [0.055, 0.116, 0.088],  // slender cinched hourglass waist
-      [0.145, 0.118, 0.090],  // slim upper waist
-      [0.265, 0.146, 0.112],  // lower ribcage
-      [0.365, 0.166, 0.128],  // graceful feminine bodice fullness
-      [0.465, 0.162, 0.108],  // slender sloping shoulders
-      [0.530, 0.106, 0.084],  // delicate collarbone / trapezius
-      [0.572, 0.058, 0.058],  // slim feminine neck collar base
-      [0.594, 0.044, 0.044],  // sealed upper neck rim
+      [-0.032, 0.148, 0.108], // smooth feminine hip line
+      [0.055, 0.104, 0.082],  // slender cinched hourglass waist
+      [0.145, 0.108, 0.085],  // slim upper waist
+      [0.255, 0.136, 0.105],  // lower ribcage
+      [0.355, 0.154, 0.122],  // graceful feminine bodice fullness
+      [0.455, 0.146, 0.098],  // narrow sloping shoulders
+      [0.518, 0.094, 0.076],  // delicate collarbone / trapezius
+      [0.562, 0.052, 0.052],  // slim feminine neck collar base
+      [0.586, 0.041, 0.041],  // sealed upper neck rim
     ];
   }
   if (style === 'hero' || style === 'robe') {
@@ -90,17 +90,25 @@ export function sampleTorsoSurfaceZ(
 ): number {
   const profile = getTorsoProfile(style);
   const [rxRaw, rzRaw] = sampleProfileArray(profile, y);
-  const scaleX = (style === 'hero' || style === 'robe' ? 1.06 : 1.12) * broadness;
+  const isCloth = style === 'hero' || style === 'robe' || style === 'female';
+  const scaleX = (isCloth ? 1.06 : 1.12) * broadness;
   const scaleZ = style === 'boss' ? 1.12 : 1.02;
   const rx = rxRaw * scaleX;
   const rz = rzRaw * scaleZ;
   const nx = clamp(x / Math.max(0.035, rx), -0.97, 0.97);
-  let z = Math.sqrt(Math.max(0.015, 1 - nx * nx)) * rz;
-  if (front && y > 0.24 && y < 0.50) {
-    const pec =
-      Math.exp(-Math.pow((y - 0.39) / 0.085, 2)) *
-      Math.exp(-Math.pow((Math.abs(nx) - 0.42) / 0.34, 2));
-    z += pec * (style === 'hero' || style === 'robe' ? 0.010 : 0.016);
+  const cosT = Math.sqrt(Math.max(0.015, 1 - nx * nx));
+  let z = cosT * rz;
+  if (front && y > 0.22 && y < 0.51) {
+    if (style === 'female') {
+      const bustVert = Math.exp(-Math.pow((y - 0.355) / 0.072, 2));
+      const bustSide = Math.exp(-Math.pow((Math.abs(nx) - 0.36) / 0.28, 2));
+      z += bustVert * bustSide * 0.024 * cosT;
+    } else {
+      const pec =
+        Math.exp(-Math.pow((y - 0.39) / 0.085, 2)) *
+        Math.exp(-Math.pow((Math.abs(nx) - 0.42) / 0.34, 2));
+      z += pec * (isCloth ? 0.010 : 0.016) * cosT;
+    }
   }
   return front ? z : -z;
 }
@@ -482,34 +490,36 @@ export function solveContinuousLimbBones(
  * sampleTorsoSurfaceZ(x, y) from neck sides cleanly down across sternum into the waist sash.
  * ZERO protruding 2cm top corners, ZERO floating horizontal bar across the throat!
  */
-export function createCurvedHanfuCollarGeo(broadness = 0.98, side: -1 | 1): THREE.BufferGeometry {
+export function createCurvedHanfuCollarGeo(
+  broadness = 0.98,
+  side: -1 | 1,
+  style: BodyBuildStyle = 'hero',
+): THREE.BufferGeometry {
+  const isFemale = style === 'female';
   const segsU = 6;
-  const segsV = 22;
-  const width = 0.044;
-  const thick = 0.0052;
+  const segsV = 24;
+  const width = isFemale ? 0.030 : 0.044;
+  const thick = isFemale ? 0.0040 : 0.0052;
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
 
   for (let iv = 0; iv <= segsV; iv++) {
-    const v = iv / segsV; // 0 = top neck-side anchor (y=0.562), 1 = waist sash tuck (y=0.075)
-    const y = THREE.MathUtils.lerp(0.562, 0.075, v);
-    // Smooth curve from neck side (x = ±0.064) diagonally down across chest (交领右衽: left overlaps right!)
-    const startX = side * 0.064 * broadness;
-    const endX = side === 1 ? -0.056 * broadness : 0.036 * broadness;
+    const v = iv / segsV; // 0 = top neck-side anchor, 1 = waist sash tuck
+    const y = THREE.MathUtils.lerp(isFemale ? 0.548 : 0.562, 0.075, v);
+    const startX = side * (isFemale ? 0.052 : 0.064) * broadness;
+    const endX = side === 1 ? -(isFemale ? 0.044 : 0.056) * broadness : (isFemale ? 0.028 : 0.036) * broadness;
     const cx = THREE.MathUtils.lerp(startX, endX, Math.pow(v, 0.95));
-    // Taper gently at top neck entry so there is ZERO sticking-out corner!
     const widthEase = v < 0.14 ? THREE.MathUtils.lerp(0.55, 1.0, v / 0.14) : 1.0;
     const localW = width * widthEase;
-    const layerOffset = side === 1 ? 0.0055 : 0.0028;
+    const layerOffset = side === 1 ? (isFemale ? 0.0050 : 0.0055) : (isFemale ? 0.0025 : 0.0028);
 
     for (let iu = 0; iu <= segsU; iu++) {
       const u = iu / segsU;
       const offset = (u - 0.5) * localW;
       const x = cx + offset;
-      // Soft pillowed silk edge contour, flush onto exact torso surface at every vertex!
       const arch = Math.sin(u * Math.PI) * thick;
-      const z = sampleTorsoSurfaceZ(x, y, broadness, true, 'hero') + layerOffset + arch;
+      const z = sampleTorsoSurfaceZ(x, y, broadness, true, style) + layerOffset + arch;
       positions.push(x, y, z);
       uvs.push(u, v * 2.2);
     }
@@ -538,7 +548,12 @@ export function createCurvedHanfuCollarGeo(broadness = 0.98, side: -1 | 1): THRE
  * Flush tailored stand-up inner Hanfu neck collar (中衣领) wrapping cleanly around the smooth neck
  * and sitting seamlessly on the upper clavicle — ZERO air gap and ZERO floating horizontal bar!
  */
-export function createInnerHanfuCollarGeo(broadness = 0.98): THREE.BufferGeometry {
+export function createInnerHanfuCollarGeo(
+  broadness = 0.98,
+  style: BodyBuildStyle = 'hero',
+  standCollarBoost = 0,
+): THREE.BufferGeometry {
+  const isFemale = style === 'female';
   const segsU = 32;
   const segsV = 8;
   const positions: number[] = [];
@@ -552,19 +567,19 @@ export function createInnerHanfuCollarGeo(broadness = 0.98): THREE.BufferGeometr
       const phi = u * Math.PI * 2; // 0 = front (+Z), PI = back (-Z)
       const cosP = Math.cos(phi);
       const sinP = Math.sin(phi);
-      // Graceful front V-dip revealing warm smooth neck, crisp high stand-collar at sides & back of neck!
-      const frontV = Math.pow(clamp(cosP, 0, 1), 1.6);
-      const yTop = 0.602 - frontV * 0.088;
-      const yBot = 0.515 - frontV * 0.095;
+      const frontV = Math.pow(clamp(cosP, 0, 1), 1.5);
+      const sideBackBoost = standCollarBoost * (0.45 + 0.55 * clamp(1 - frontV * 0.8, 0, 1));
+      const yTop = (isFemale ? 0.586 : 0.602) - frontV * (isFemale ? 0.105 : 0.088) + sideBackBoost;
+      const yBot = (isFemale ? 0.502 : 0.515) - frontV * 0.095;
       const y = THREE.MathUtils.lerp(yBot, yTop, v);
-      const rBot = 0.088 * broadness;
-      const rTop = 0.066 * broadness;
+      const rBot = (isFemale ? 0.072 : 0.088) * broadness;
+      const rTop = (isFemale ? 0.050 : 0.066) * broadness + standCollarBoost * 0.22;
       const r = THREE.MathUtils.lerp(rBot, rTop, v);
       const x = sinP * r;
-      const zBase = cosP * r * 0.96 + 0.005;
+      const zBase = cosP * r * 0.96 + 0.004;
       const zSurf =
-        cosP > 0.15 && y < 0.56
-          ? Math.max(zBase, sampleTorsoSurfaceZ(x, y, broadness, true, 'hero') + 0.0025)
+        cosP > 0.15 && y < 0.55
+          ? Math.max(zBase, sampleTorsoSurfaceZ(x, y, broadness, true, style) + 0.0022)
           : zBase;
       positions.push(x, y, zSurf);
       uvs.push(u * 2, v);
@@ -592,47 +607,47 @@ export function createInnerHanfuCollarGeo(broadness = 0.98): THREE.BufferGeometr
 
 /**
  * Open-front sculpted Xianxia cloud-shoulder mantle (对襟云肩) flowing smoothly from the neck/trapezius
- * outward over both sloping deltoid shoulders and down into a pointed back capelet:
- * - OPEN across the front V-collar (ZERO horizontal bar cutting across the chest V-neck!)
- * - Smoothly covers the upper-arm sockets with a natural sloping human shoulder silhouette (ZERO marshmallow caps!)
+ * outward over both sloping deltoid shoulders and down into a pointed back capelet.
+ * Female style conforms millimeter-tight to slender sloping shoulders with a scalloped lotus hem!
  */
-export function createFlushShoulderMantleGeo(broadness = 0.98): THREE.BufferGeometry {
-  const segsU = 38;
+export function createFlushShoulderMantleGeo(
+  broadness = 0.98,
+  style: BodyBuildStyle = 'hero',
+): THREE.BufferGeometry {
+  const isFemale = style === 'female';
+  const segsU = 42;
   const segsV = 12;
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
 
-  // Open front V-gap from -0.44..+0.44 rad so the crisp Hanfu cross-collar stays 100% unobstructed!
-  const phiStart = 0.44;
-  const phiEnd = Math.PI * 2 - 0.44;
+  const phiStart = isFemale ? 0.50 : 0.44;
+  const phiEnd = Math.PI * 2 - phiStart;
 
   for (let iv = 0; iv <= segsV; iv++) {
     const v = iv / segsV; // 0 = lower draped shoulder-sleeve / back hem, 1 = snug neck/trapezius seam
     for (let iu = 0; iu <= segsU; iu++) {
       const u = iu / segsU;
       const phi = THREE.MathUtils.lerp(phiStart, phiEnd, u);
-      const cosP = Math.cos(phi); // +1 front, -1 back
-      const sinP = Math.sin(phi); // ±1 left/right shoulder
+      const cosP = Math.cos(phi);
+      const sinP = Math.sin(phi);
       const sideFactor = Math.pow(Math.abs(sinP), 1.35);
       const backFactor = Math.pow(clamp(-cosP, 0, 1), 1.4);
-      // Soft taper right at the front open V-collar edges so mantle merges flush into lapels
       const edgeT = Math.min(u, 1 - u);
       const frontEdgeEase = clamp(edgeT / 0.14, 0, 1);
 
-      // Natural sloping trapezius-to-deltoid contour mathematically clearing the lowered arm dome (pelvis.y=0.488..0.522):
-      const slopeEase = Math.pow(1 - v, 0.50);
-      const yTop = 0.562 - (1 - frontEdgeEase) * 0.025;
-      const yBot = 0.448 - sideFactor * 0.026 - backFactor * 0.088 + (1 - frontEdgeEase) * 0.028;
-      const shoulderArch = Math.sin(v * Math.PI) * sideFactor * 0.040;
+      const slopeEase = Math.pow(1 - v, isFemale ? 0.58 : 0.50);
+      const scallop = isFemale ? Math.sin(u * Math.PI * 6.0) * 0.012 * (1 - v) * frontEdgeEase : 0;
+      const yTop = (isFemale ? 0.546 : 0.562) - (1 - frontEdgeEase) * 0.022;
+      const yBot = (isFemale ? 0.438 : 0.448) - sideFactor * (isFemale ? 0.016 : 0.026) - backFactor * 0.072 + (1 - frontEdgeEase) * 0.026 - scallop;
+      const shoulderArch = Math.sin(v * Math.PI) * sideFactor * (isFemale ? 0.020 : 0.040);
       const y = THREE.MathUtils.lerp(yBot, yTop, v) + shoulderArch;
 
-      const [rxRaw, rzRaw] = sampleProfileArray(getTorsoProfile('hero'), clamp(y, 0.36, 0.57));
-      // Smoothly covers deltoid dome & upper bicep wall (rx≈0.268 over side deltoid, flush on front/back!)
-      const deltoidCover = sideFactor * (0.016 + 0.062 * slopeEase);
-      const frontTuck = frontEdgeEase * 0.008 + (1 - frontEdgeEase) * 0.002;
+      const [rxRaw, rzRaw] = sampleProfileArray(getTorsoProfile(style), clamp(y, 0.34, 0.56));
+      const deltoidCover = sideFactor * (isFemale ? 0.008 + 0.028 * slopeEase : 0.016 + 0.062 * slopeEase);
+      const frontTuck = frontEdgeEase * (isFemale ? 0.006 : 0.008) + (1 - frontEdgeEase) * 0.002;
       const rx = rxRaw * 1.06 * broadness + frontTuck + deltoidCover;
-      const rz = rzRaw * 1.02 + frontTuck + sideFactor * 0.018 * slopeEase + backFactor * 0.008 * (1 - v);
+      const rz = rzRaw * 1.02 + frontTuck + sideFactor * (isFemale ? 0.010 : 0.018) * slopeEase + backFactor * 0.008 * (1 - v);
 
       positions.push(sinP * rx, y, cosP * rz);
       uvs.push(u * 2.0, 1.0 - v);
@@ -725,7 +740,11 @@ export function createSculptedPauldronGeo(armored: boolean): THREE.BufferGeometr
  * Sculpted form-fitting Donghua layered waist sash / brocade corset (锦缎腰封)
  * with curved heroic V-dip lower hem and smooth top/bottom trim bevels.
  */
-export function createSculptedWaistSashGeo(broadness = 0.98): THREE.BufferGeometry {
+export function createSculptedWaistSashGeo(
+  broadness = 0.98,
+  style: BodyBuildStyle = 'hero',
+): THREE.BufferGeometry {
+  const isFemale = style === 'female';
   const segU = 36;
   const segV = 10;
   const positions: number[] = [];
@@ -741,15 +760,16 @@ export function createSculptedWaistSashGeo(broadness = 0.98): THREE.BufferGeomet
       const cosP = Math.cos(phi);
       const frontFocus = Math.pow(clamp(cosP, 0, 1), 2.2);
 
-      const yTop = 0.122 + frontFocus * 0.012;
-      const yBot = -0.036 - frontFocus * 0.024;
+      const yTop = (isFemale ? 0.132 : 0.122) + frontFocus * (isFemale ? 0.018 : 0.012);
+      const yBot = (isFemale ? -0.028 : -0.036) - frontFocus * 0.024;
       const y = THREE.MathUtils.lerp(yBot, yTop, v);
 
-      const [rxRaw, rzRaw] = sampleProfileArray(getTorsoProfile('hero'), clamp(y, -0.028, 0.14));
-      const edgeLip = v < 0.14 || v > 0.86 ? 0.0045 : 0.002;
-      const swell = Math.sin(v * Math.PI) * 0.005 + edgeLip;
-      const rx = rxRaw * 1.06 * broadness + 0.012 + swell;
-      const rz = rzRaw * 1.02 + 0.012 + swell;
+      const [rxRaw, rzRaw] = sampleProfileArray(getTorsoProfile(style), clamp(y, -0.030, 0.15));
+      const edgeLip = v < 0.14 || v > 0.86 ? 0.0040 : 0.0018;
+      const swell = Math.sin(v * Math.PI) * 0.0045 + edgeLip;
+      const pad = isFemale ? 0.008 : 0.012;
+      const rx = rxRaw * 1.06 * broadness + pad + swell;
+      const rz = rzRaw * 1.02 + pad + swell;
 
       positions.push(sinP * rx, y, cosP * rz);
       uvs.push(u * 2.0, v);
@@ -990,73 +1010,156 @@ export function createCurvedWarPlumeGeo(length = 0.28): THREE.BufferGeometry {
   return geo;
 }
 
+/**
+ * Dainty sculpted female Xianxia silk slippers / slim martial riding boots
+ * (replaces bulky wide male warrior boots on Zhao Linger & Lin Yueru!).
+ */
+export function createSlenderFemaleBootGroup(
+  bootMat: THREE.Material,
+  trimMat: THREE.Material,
+  goldMat: THREE.Material,
+): THREE.Group {
+  const g = new THREE.Group();
+
+  const upperShape = new THREE.Shape();
+  upperShape.moveTo(-0.028, -0.072);
+  upperShape.lineTo(0.028, -0.072);
+  upperShape.quadraticCurveTo(0.034, 0.012, 0.023, 0.104);
+  upperShape.quadraticCurveTo(0.0, 0.138, -0.023, 0.104);
+  upperShape.quadraticCurveTo(-0.034, 0.012, -0.028, -0.072);
+  const upperGeo = new THREE.ExtrudeGeometry(upperShape, {
+    depth: 0.034,
+    bevelEnabled: true,
+    bevelThickness: 0.012,
+    bevelSize: 0.008,
+    bevelSegments: 3,
+  });
+  upperGeo.rotateX(Math.PI / 2);
+  upperGeo.translate(0, 0.032, 0.018);
+  upperGeo.computeVertexNormals();
+  const upper = new THREE.Mesh(upperGeo, bootMat);
+  upper.castShadow = true;
+  upper.receiveShadow = true;
+
+  const soleMat = new THREE.MeshStandardMaterial({
+    color: '#281e24',
+    roughness: 0.72,
+    metalness: 0.10,
+  });
+  const soleGeo = new THREE.ExtrudeGeometry(upperShape, {
+    depth: 0.012,
+    bevelEnabled: true,
+    bevelThickness: 0.004,
+    bevelSize: 0.004,
+    bevelSegments: 2,
+  });
+  soleGeo.rotateX(Math.PI / 2);
+  soleGeo.translate(0, -0.004, 0.018);
+  soleGeo.scale(1.03, 1.0, 1.02);
+  soleGeo.computeVertexNormals();
+  const sole = new THREE.Mesh(soleGeo, soleMat);
+
+  const toeOrn = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), goldMat);
+  toeOrn.scale.set(0.95, 0.52, 1.12);
+  toeOrn.position.set(0, 0.010, 0.114);
+  toeOrn.rotation.x = 0.28;
+
+  const ankleSlim = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.035, 0.044, 16), trimMat);
+  ankleSlim.position.set(0, 0.046, -0.006);
+  const ankleGold = new THREE.Mesh(new THREE.TorusGeometry(0.034, 0.0040, 8, 20), goldMat);
+  ankleGold.rotation.x = Math.PI / 2;
+  ankleGold.position.set(0, 0.066, -0.006);
+
+  const ribbonBow = new THREE.Mesh(new THREE.OctahedronGeometry(0.0085, 0), goldMat);
+  ribbonBow.scale.set(1.25, 0.75, 0.55);
+  ribbonBow.position.set(0, 0.046, 0.030);
+
+  g.add(upper, sole, toeOrn, ankleSlim, ankleGold, ribbonBow);
+  return g;
+}
+
 export function createRealisticHandGroup(
   mat: THREE.Material,
-  style: 'grip' | 'swordFinger',
+  style: 'grip' | 'swordFinger' | 'gracefulFemale',
   wristTrimMat?: THREE.Material,
   bracerCuffMat?: THREE.Material,
 ): THREE.Group {
   const g = new THREE.Group();
+  const isGraceful = style === 'gracefulFemale';
 
-  if (wristTrimMat && bracerCuffMat) {
+  if (wristTrimMat && bracerCuffMat && !isGraceful) {
     const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.041, 0.037, 0.034, 16), bracerCuffMat);
     cuff.position.set(0, 0.012, 0);
     const goldRim = new THREE.Mesh(new THREE.TorusGeometry(0.038, 0.0052, 8, 18), wristTrimMat);
     goldRim.rotation.x = Math.PI / 2;
     goldRim.position.set(0, -0.002, 0);
     g.add(cuff, goldRim);
+  } else if (isGraceful && wristTrimMat) {
+    // Delicate golden silk-bracelet bangle at slender wrist
+    const bangle = new THREE.Mesh(new THREE.TorusGeometry(0.025, 0.0032, 8, 18), wristTrimMat);
+    bangle.rotation.x = Math.PI / 2;
+    bangle.position.set(0, 0.002, 0);
+    g.add(bangle);
   }
 
-  const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.031, 0.032, 12), mat);
-  wrist.scale.set(1.05, 1.0, 0.72);
+  const wScale = isGraceful ? 0.74 : 1.0;
+  const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.028 * wScale, 0.031 * wScale, 0.030, 12), mat);
+  wrist.scale.set(1.02, 1.0, 0.70);
   wrist.position.set(0, -0.010, 0);
   g.add(wrist);
 
-  const palmGeo = new THREE.SphereGeometry(0.044, 14, 12);
-  palmGeo.scale(0.95, 1.24, 0.44);
+  const palmGeo = new THREE.SphereGeometry(0.044 * wScale, 14, 12);
+  palmGeo.scale(0.92, 1.24, 0.40);
   const palm = new THREE.Mesh(palmGeo, mat);
-  palm.position.set(0, -0.050, 0.003);
+  palm.position.set(0, -0.048 * (isGraceful ? 0.84 : 1.0), 0.003);
   palm.castShadow = true;
   g.add(palm);
 
-  const knuckle = new THREE.Mesh(new THREE.CapsuleGeometry(0.014, 0.056, 6, 10), mat);
+  const knuckle = new THREE.Mesh(new THREE.CapsuleGeometry(0.012 * wScale, 0.052 * wScale, 6, 10), mat);
   knuckle.rotation.z = Math.PI / 2;
-  knuckle.scale.set(1.0, 1.0, 0.85);
-  knuckle.position.set(0.002, -0.092, 0.004);
+  knuckle.scale.set(1.0, 1.0, 0.80);
+  knuckle.position.set(0.002, -0.086 * (isGraceful ? 0.84 : 1.0), 0.004);
   g.add(knuckle);
 
-  const padGeo = new THREE.SphereGeometry(0.025, 10, 8);
-  padGeo.scale(0.86, 1.28, 0.72);
+  const padGeo = new THREE.SphereGeometry(0.023 * wScale, 10, 8);
+  padGeo.scale(0.84, 1.24, 0.68);
   const pad = new THREE.Mesh(padGeo, mat);
-  pad.position.set(-0.028, -0.044, 0.014);
+  pad.position.set(-0.026 * wScale, -0.042 * (isGraceful ? 0.84 : 1.0), 0.012 * wScale);
   g.add(pad);
 
-  const proxGeo = new THREE.CapsuleGeometry(0.0086, 0.032, 5, 8);
-  const distGeo = new THREE.CapsuleGeometry(0.0072, 0.028, 5, 8);
-  const thumbProxGeo = new THREE.CapsuleGeometry(0.0098, 0.028, 5, 8);
-  const thumbDistGeo = new THREE.CapsuleGeometry(0.0082, 0.022, 5, 8);
+  const fThick = isGraceful ? 0.68 : 1.0;
+  const proxGeo = new THREE.CapsuleGeometry(0.0086 * fThick, 0.032 * (isGraceful ? 0.88 : 1.0), 5, 8);
+  const distGeo = new THREE.CapsuleGeometry(0.0070 * fThick, 0.028 * (isGraceful ? 0.88 : 1.0), 5, 8);
+  const thumbProxGeo = new THREE.CapsuleGeometry(0.0094 * fThick, 0.026 * (isGraceful ? 0.86 : 1.0), 5, 8);
+  const thumbDistGeo = new THREE.CapsuleGeometry(0.0078 * fThick, 0.021 * (isGraceful ? 0.86 : 1.0), 5, 8);
 
   const addFinger = (fx: number, lenScale: number, curlProx: number, curlDist: number, spreadZ = 0) => {
     const root = new THREE.Group();
-    root.position.set(fx, -0.094, 0.005);
+    root.position.set(fx * wScale, -0.090 * (isGraceful ? 0.84 : 1.0), 0.005);
     root.rotation.set(curlProx, 0, spreadZ);
     const p = new THREE.Mesh(proxGeo, mat);
     p.scale.y = lenScale;
-    p.position.y = -0.021 * lenScale;
+    p.position.y = -0.020 * lenScale * (isGraceful ? 0.88 : 1.0);
     root.add(p);
 
     const tipGroup = new THREE.Group();
-    tipGroup.position.set(0, -0.044 * lenScale, 0);
+    tipGroup.position.set(0, -0.042 * lenScale * (isGraceful ? 0.88 : 1.0), 0);
     tipGroup.rotation.x = curlDist;
     const d = new THREE.Mesh(distGeo, mat);
     d.scale.y = lenScale * 0.92;
-    d.position.y = -0.017 * lenScale;
+    d.position.y = -0.016 * lenScale * (isGraceful ? 0.88 : 1.0);
     tipGroup.add(d);
     root.add(tipGroup);
     g.add(root);
   };
 
-  if (style === 'swordFinger') {
+  if (isGraceful) {
+    // Graceful classic Chinese Xianxia orchid-fingers (兰花指 / 纤纤玉手)
+    addFinger(-0.022, 1.04, 0.16, 0.14, 0.05);
+    addFinger(-0.003, 1.12, 0.34, 0.28, 0.01);
+    addFinger(0.015, 1.02, 0.48, 0.38, -0.03);
+    addFinger(0.031, 0.86, 0.22, 0.18, -0.09);
+  } else if (style === 'swordFinger') {
     addFinger(-0.022, 1.06, 0.06, 0.05, 0.02);
     addFinger(-0.003, 1.14, 0.05, 0.04, -0.01);
     addFinger(0.016, 0.98, 1.22, 1.12, -0.04);
@@ -1069,13 +1172,17 @@ export function createRealisticHandGroup(
   }
 
   const thumbRoot = new THREE.Group();
-  thumbRoot.position.set(-0.036, -0.056, 0.022);
-  thumbRoot.rotation.set(style === 'swordFinger' ? 0.85 : 0.72, 0.18, style === 'swordFinger' ? -0.78 : -0.52);
+  thumbRoot.position.set(-0.035 * wScale, -0.054 * (isGraceful ? 0.84 : 1.0), 0.020 * wScale);
+  thumbRoot.rotation.set(
+    isGraceful ? 0.45 : style === 'swordFinger' ? 0.85 : 0.72,
+    0.18,
+    isGraceful ? -0.44 : style === 'swordFinger' ? -0.78 : -0.52,
+  );
   const tp = new THREE.Mesh(thumbProxGeo, mat);
-  tp.position.y = -0.016;
+  tp.position.y = -0.015 * (isGraceful ? 0.86 : 1.0);
   const td = new THREE.Mesh(thumbDistGeo, mat);
-  td.position.set(0, -0.040, 0.006);
-  td.rotation.x = 0.42;
+  td.position.set(0, -0.038 * (isGraceful ? 0.86 : 1.0), 0.005);
+  td.rotation.x = 0.36;
   thumbRoot.add(tp, td);
   g.add(thumbRoot);
 

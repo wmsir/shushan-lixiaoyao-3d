@@ -34,9 +34,9 @@ const QUALITY_MAX_DPR: Record<QualityPreset, number> = {
 };
 
 const BLOOM_STRENGTH_MAP: Record<BloomMode, number> = {
-  vivid: 0.28,
-  soft: 0.16,
-  minimal: 0.08,
+  vivid: 0.22,
+  soft: 0.14,
+  minimal: 0.07,
 };
 
 const ATMOSPHERE_PRESETS: Record<
@@ -73,6 +73,10 @@ const FilmicGradeShader = {
     void main() {
       vec4 tex = texture2D(tDiffuse, vUv);
       vec3 col = tex.rgb;
+      if ( any( isnan( col ) ) || any( isinf( col ) ) || !( col.r + col.g + col.b < 1e6 ) ) {
+        col = vec3(0.0);
+      }
+      col = clamp(col, vec3(0.0), vec3(12.0));
       float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
       // Honor-of-Kings painterly daylight split-toning: luminous cool-jade shadow lift + sunlit golden highlights (ZERO black crush!)
       vec3 shadowTint = vec3(0.96, 1.03, 1.08);
@@ -147,16 +151,15 @@ export class RenderPipeline {
     this.renderPass = new RenderPass(scene, camera);
     this.composer.addPass(this.renderPass);
 
-    // Restrained HDR bloom (threshold 1.34, strength 0.16, radius 0.26): crisp hero/VFX clarity without white-out soup in combat!
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.16, 0.26, 1.34);
-    // NaN / Inf 守卫：场景中任何一个坏像素（掠射角高光除零、极端 HDR）都会被泛光多级模糊扩散，
-    // 造成整屏瞬间变黑“视野全被遮挡”。在泛光高通阶段就地清洗，零额外渲染开销。
+    // Restrained HDR bloom (threshold 1.38, strength 0.14, radius 0.24): crisp hero/VFX clarity without white-out soup in combat!
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.14, 0.24, 1.38);
+    // NaN / Inf & HDR 守卫：清洗异常像素并将入泛光亮度严格封顶至 3.2，杜绝叠加特效在手机端 WebGL2 爆白遮屏。
     const highPass = this.bloomPass.materialHighPassFilter;
     highPass.fragmentShader = highPass.fragmentShader.replace(
       'vec4 texel = texture2D( tDiffuse, vUv );',
       `vec4 texel = texture2D( tDiffuse, vUv );
 			if ( any( isnan( texel ) ) || any( isinf( texel ) ) || !( texel.r + texel.g + texel.b < 1e6 ) ) texel = vec4( 0.0 );
-			texel = min( texel, vec4( 48.0 ) );`,
+			texel = clamp( texel, vec4( 0.0 ), vec4( 3.2 ) );`,
     );
     highPass.needsUpdate = true;
     this.composer.addPass(this.bloomPass);
@@ -267,7 +270,13 @@ export class RenderPipeline {
     this.bloomScale = opts.quality === 'smooth' ? 0.5 : opts.quality === 'balanced' ? 0.75 : 1.0;
 
     const baseStrength = BLOOM_STRENGTH_MAP[opts.bloomMode] ?? BLOOM_STRENGTH_MAP.soft;
-    this.bloomPass.strength = opts.quality === 'smooth' ? Math.min(baseStrength, 0.16) : baseStrength;
+    const isMobile = this.isMobileOrCoarseViewport(
+      this.lastClientWidth || window.innerWidth || 1280,
+      this.lastClientHeight || window.innerHeight || 720,
+    );
+    const mobileCap = opts.quality === 'ultra' ? 0.18 : 0.14;
+    const qualityStrength = opts.quality === 'smooth' ? Math.min(baseStrength, 0.14) : baseStrength;
+    this.bloomPass.strength = isMobile ? Math.min(qualityStrength, mobileCap) : qualityStrength;
     this.bloomPass.enabled = this.bloomEnabled;
 
     const preset = ATMOSPHERE_PRESETS[opts.atmosphereTheme] ?? ATMOSPHERE_PRESETS.moonlit;

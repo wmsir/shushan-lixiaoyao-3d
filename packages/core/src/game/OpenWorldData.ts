@@ -755,7 +755,7 @@ export interface WorldElementalPuzzleDef {
 
 export const WORLD_ELEMENTAL_PUZZLES: WorldElementalPuzzleDef[] = [
   // Center (蜀山云台 · 3)
-  { id: 'pz_center_1', regionId: 'center', name: '云台金剑古碑', mechanismKind: 'metal_altar', requiredElement: 'metal', x: 11, z: -10, rewardJade: 90, rewardMaterial: 'mat_xuantie', rewardQty: 2, hint: '以【金】剑诀（李逍遥/林月如E）激活' },
+  { id: 'pz_center_1', regionId: 'center', name: '云台金剑古碑', mechanismKind: 'metal_altar', requiredElement: 'metal', x: 11, z: -10, rewardJade: 90, rewardMaterial: 'mat_xuantie', rewardQty: 2, hint: '以【金】剑诀（李逍遥/林月如斩龙诀）激活' },
   { id: 'pz_center_2', regionId: 'center', name: '蜀山雷纹符阵', mechanismKind: 'thunder_array', requiredElement: 'thunder', x: -12, z: -9, rewardJade: 95, rewardMaterial: 'mat_yaodan', rewardQty: 2, hint: '以【雷】招式（万剑诀/雷动九天/天雷符）激活' },
   { id: 'pz_center_3', regionId: 'center', name: '玉露水泉石灯', mechanismKind: 'water_stele', requiredElement: 'water', x: 12, z: 11, rewardJade: 95, rewardMaterial: 'mat_xuelian', rewardQty: 2, hint: '以【水】法术（赵灵儿普攻/风雪冰天）激活' },
   // Peach (翠竹山间 · 3)

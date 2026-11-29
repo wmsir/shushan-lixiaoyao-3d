@@ -44,9 +44,15 @@ import {
   createSculptedWaistSashGeo,
   createSeamlessLimbSkinnedMesh,
   createSeamlessTorsoSkinnedMesh,
+  createSlenderFemaleBootGroup,
   solveContinuousLimbBones,
 } from './SkinnedHumanBody';
-import { HeroGlbRig, type HeroGlbStats } from './HeroGlbRig';
+import {
+  HeroGlbRig,
+  type GlbBodyBuild,
+  type GlbPoseProfile,
+  type HeroGlbStats,
+} from './HeroGlbRig';
 import {
   buildDistinctHeroPrototype,
   type DistinctHeroId,
@@ -450,6 +456,205 @@ export interface HeroRelicVisual {
   auraHex?: string;
 }
 
+interface GlbArchetypeSpec {
+  modelUrl: string;
+  prototypeId: string;
+  bodyBuild: GlbBodyBuild;
+  targetHeight: number;
+  flowingSkirt: boolean;
+  nativeTextures: boolean;
+  rimHex: string;
+  rimStrength: number;
+  emissiveLift: number;
+  poseProfile: GlbPoseProfile;
+  cancelBodyScale: boolean;
+}
+
+const GLB_ARCHETYPE_CATALOG: Record<string, GlbArchetypeSpec> = {
+  xiaoyao: {
+    modelUrl: 'models/lixiaoyao.glb',
+    prototypeId: 'glb_xiaoyao',
+    bodyBuild: 'hero_male',
+    targetHeight: 1.82,
+    flowingSkirt: false,
+    nativeTextures: false,
+    rimHex: '#b4ecfa',
+    rimStrength: 0.14,
+    emissiveLift: 0.0,
+    poseProfile: 'default',
+    cancelBodyScale: true,
+  },
+  hero_linger: {
+    modelUrl: 'models/linger.glb',
+    prototypeId: 'glb_linger',
+    bodyBuild: 'hero_female',
+    targetHeight: 1.72,
+    flowingSkirt: true,
+    nativeTextures: true,
+    rimHex: '#8ceaff',
+    rimStrength: 0.14,
+    emissiveLift: 0.025,
+    poseProfile: 'linger',
+    cancelBodyScale: true,
+  },
+  hero_yueru: {
+    modelUrl: 'models/yueru.glb',
+    prototypeId: 'glb_yueru',
+    bodyBuild: 'hero_female',
+    targetHeight: 1.72,
+    flowingSkirt: false,
+    nativeTextures: true,
+    rimHex: '#ff96b8',
+    rimStrength: 0.14,
+    emissiveLift: 0.025,
+    poseProfile: 'yueru',
+    cancelBodyScale: true,
+  },
+  hero_xuanying: {
+    modelUrl: 'models/xuanying.glb',
+    prototypeId: 'glb_xuanying',
+    bodyBuild: 'hero_male',
+    targetHeight: 1.82,
+    flowingSkirt: false,
+    nativeTextures: true,
+    rimHex: '#66f0c8',
+    rimStrength: 0.15,
+    emissiveLift: 0.025,
+    poseProfile: 'xuanying',
+    cancelBodyScale: true,
+  },
+  npc_wine_master: {
+    modelUrl: 'models/jiujianxian.glb',
+    prototypeId: 'glb_jiujianxian',
+    bodyBuild: 'elder_master',
+    targetHeight: 1.82,
+    flowingSkirt: true,
+    nativeTextures: true,
+    rimHex: '#f6d27a',
+    rimStrength: 0.15,
+    emissiveLift: 0.03,
+    poseProfile: 'jiujianxian',
+    cancelBodyScale: true,
+  },
+  ally: {
+    modelUrl: 'models/xuanying.glb',
+    prototypeId: 'glb_xuanying',
+    bodyBuild: 'hero_male',
+    targetHeight: 1.82,
+    flowingSkirt: false,
+    nativeTextures: true,
+    rimHex: '#66f0c8',
+    rimStrength: 0.15,
+    emissiveLift: 0.03,
+    poseProfile: 'xuanying',
+    cancelBodyScale: true,
+  },
+  bladesman: {
+    modelUrl: 'models/enemy_bladesman.glb',
+    prototypeId: 'glb_enemy_bladesman',
+    bodyBuild: 'armored_vanguard',
+    targetHeight: 1.82,
+    flowingSkirt: false,
+    nativeTextures: true,
+    rimHex: '#ff8a58',
+    rimStrength: 0.22,
+    emissiveLift: 0.045,
+    poseProfile: 'enemy',
+    cancelBodyScale: false,
+  },
+  caster: {
+    modelUrl: 'models/enemy_caster.glb',
+    prototypeId: 'glb_enemy_caster',
+    bodyBuild: 'elder_master',
+    targetHeight: 1.82,
+    flowingSkirt: true,
+    nativeTextures: true,
+    rimHex: '#bc84ff',
+    rimStrength: 0.24,
+    emissiveLift: 0.05,
+    poseProfile: 'enemy',
+    cancelBodyScale: false,
+  },
+  elite: {
+    modelUrl: 'models/enemy_elite.glb',
+    prototypeId: 'glb_enemy_elite',
+    bodyBuild: 'heavy_general',
+    targetHeight: 1.82,
+    flowingSkirt: false,
+    nativeTextures: true,
+    rimHex: '#ff644c',
+    rimStrength: 0.24,
+    emissiveLift: 0.05,
+    poseProfile: 'enemy',
+    cancelBodyScale: false,
+  },
+  boss_titan: {
+    modelUrl: 'models/boss_titan.glb',
+    prototypeId: 'glb_boss_titan',
+    bodyBuild: 'sovereign_boss',
+    targetHeight: 1.88,
+    flowingSkirt: false,
+    nativeTextures: true,
+    rimHex: '#ffc85c',
+    rimStrength: 0.24,
+    emissiveLift: 0.05,
+    poseProfile: 'boss',
+    cancelBodyScale: false,
+  },
+  boss_phantom: {
+    modelUrl: 'models/boss_phantom.glb',
+    prototypeId: 'glb_boss_phantom',
+    bodyBuild: 'sovereign_boss',
+    targetHeight: 1.88,
+    flowingSkirt: true,
+    nativeTextures: true,
+    rimHex: '#c480ff',
+    rimStrength: 0.26,
+    emissiveLift: 0.055,
+    poseProfile: 'boss',
+    cancelBodyScale: false,
+  },
+  boss_inferno: {
+    modelUrl: 'models/boss_inferno.glb',
+    prototypeId: 'glb_boss_inferno',
+    bodyBuild: 'sovereign_boss',
+    targetHeight: 1.88,
+    flowingSkirt: false,
+    nativeTextures: true,
+    rimHex: '#ff7a38',
+    rimStrength: 0.26,
+    emissiveLift: 0.055,
+    poseProfile: 'boss',
+    cancelBodyScale: false,
+  },
+  boss_celestial: {
+    modelUrl: 'models/boss_celestial.glb',
+    prototypeId: 'glb_boss_celestial',
+    bodyBuild: 'sovereign_boss',
+    targetHeight: 1.88,
+    flowingSkirt: true,
+    nativeTextures: true,
+    rimHex: '#ff6ea0',
+    rimStrength: 0.24,
+    emissiveLift: 0.05,
+    poseProfile: 'boss',
+    cancelBodyScale: false,
+  },
+  boss_astral: {
+    modelUrl: 'models/boss_astral.glb',
+    prototypeId: 'glb_boss_astral',
+    bodyBuild: 'sovereign_boss',
+    targetHeight: 1.88,
+    flowingSkirt: true,
+    nativeTextures: true,
+    rimHex: '#6cf8ff',
+    rimStrength: 0.26,
+    emissiveLift: 0.055,
+    poseProfile: 'boss',
+    cancelBodyScale: false,
+  },
+};
+
 export class CharacterRig {
   readonly root = new THREE.Group();
   readonly bodyGroup = new THREE.Group();
@@ -529,18 +734,39 @@ export class CharacterRig {
   private readonly gourdMesh?: THREE.Group;
   private readonly gourdHipMount?: THREE.Group;
   private heroGlbRig?: HeroGlbRig;
+  private glbRigs: Record<string, HeroGlbRig> = {};
+  private glbBackBridges: Record<string, THREE.Group> = {};
+  private glbSlotMounted = new Set<string>();
+  private activeGlbKey: string | null = null;
   private distinctPrototypes: Partial<Record<DistinctHeroId, DistinctPrototypeVisuals>> = {};
   private activeDistinctHeroId: DistinctHeroId | null = null;
   private activeDistinctWeapon: THREE.Group | null = null;
   private defaultHeadChildren: THREE.Object3D[] = [];
   private defaultTorsoChildren: THREE.Object3D[] = [];
   private defaultPelvisChildren: THREE.Object3D[] = [];
+  private defaultLimbAttachments: THREE.Object3D[] = [];
+  private defaultBackScabbard?: THREE.Object3D;
   private limbUpperMat?: THREE.MeshStandardMaterial;
   private limbForeMat?: THREE.MeshStandardMaterial;
   private limbPantsMat?: THREE.MeshStandardMaterial;
   private limbBootMat?: THREE.MeshStandardMaterial;
   private limbSkinMat?: THREE.MeshStandardMaterial;
-  private glbBackBridge?: THREE.Group;
+  // Dedicated slender sculpted female limbs, delicate hands & embroidered boots for 赵灵儿 / 林月如
+  private femRArmRig?: ContinuousLimbRig;
+  private femLArmRig?: ContinuousLimbRig;
+  private femRLegRig?: ContinuousLimbRig;
+  private femLLegRig?: ContinuousLimbRig;
+  private femRHandGroup?: THREE.Group;
+  private femLHandGroup?: THREE.Group;
+  private femRFootMesh?: THREE.Group;
+  private femLFootMesh?: THREE.Group;
+  private femLimbUpperMat?: THREE.MeshPhysicalMaterial;
+  private femLimbForeMat?: THREE.MeshPhysicalMaterial;
+  private femLimbPantsMat?: THREE.MeshPhysicalMaterial;
+  private femLimbBootMat?: THREE.MeshPhysicalMaterial;
+  private femLimbTrimMat?: THREE.MeshStandardMaterial;
+  private femLimbSkinMat?: THREE.MeshPhysicalMaterial;
+  private activeFemaleLimbs = false;
   private glbFaceAccessories: Record<string, THREE.Group> = {};
   private glbHeadAccessories: Record<string, THREE.Group> = {};
   private glbBackAccessories: Record<string, THREE.Group> = {};
@@ -882,6 +1108,7 @@ export class CharacterRig {
       this.torso.add(chestStrap);
 
       const scabbard = createSculptedScabbardGroup(palette.leather, palette.bronze);
+      this.defaultBackScabbard = scabbard;
       this.weaponBackMount.add(scabbard);
 
       // Authentic carved Celadon Jade Pendant (玉佩) hanging at waist
@@ -1097,6 +1324,7 @@ export class CharacterRig {
         crest.scale.set(0.85, 1.45, 0.45);
         crest.position.set(0, -0.105, -0.056);
         armRig.midBone.add(cuffRim, crest);
+        this.defaultLimbAttachments.push(cuffRim, crest);
       }
 
       const bootCollarGeo = new THREE.TorusGeometry(0.068, 0.0068, 8, 22);
@@ -1117,6 +1345,7 @@ export class CharacterRig {
         shinStrap.position.set(0, -0.165, 0);
 
         legRig.midBone.add(bootRim, kneeGuard, shinStrap);
+        this.defaultLimbAttachments.push(bootRim, kneeGuard, shinStrap);
       }
     }
 
@@ -1156,16 +1385,20 @@ export class CharacterRig {
 
     this.applyPose('combatIdle', 0, 0, 0.016);
 
-    // ONLY Li Xiaoyao ('xiaoyao') loads public/models/lixiaoyao.glb (his unique face & outfit).
-    // Every other hero, NPC, enemy & Boss renders its OWN genuinely distinct sculpted PBR 3D prototype!
+    // Wire EVERY archetype to its own dedicated sculpted Hunyuan3D-2 Colab GLB model!
+    // Defer default 'xiaoyao' and 'boss' by one microtask so immediate synchronous swaps
+    // (e.g. wineRig -> npc_wine_master, saved hero -> hero_linger, boss -> applyBossArchetype('phantom'))
+    // load ONLY their exact target GLB without wasted fetches!
     if (archetype === 'xiaoyao') {
-      this.heroGlbRig = new HeroGlbRig(
-        () => this.onHeroGlbReady(),
-        undefined,
-        'hero_male',
-        'skin_xiaoyao',
-      );
-      this.heroGlbRig.setBaseRootScale(1.0 / this.scale);
+      queueMicrotask(() => {
+        if (!this.activeGlbKey) this.requestGlbSlot('xiaoyao');
+      });
+    } else if (archetype === 'boss') {
+      queueMicrotask(() => {
+        if (!this.activeGlbKey) this.requestGlbSlot(this.activeBossVariant ? `boss_${this.activeBossVariant}` : 'boss_titan');
+      });
+    } else if (GLB_ARCHETYPE_CATALOG[archetype]) {
+      this.requestGlbSlot(archetype);
     }
   }
 
@@ -1469,83 +1702,378 @@ export class CharacterRig {
     }
   }
 
-  private onHeroGlbReady(): void {
-    const glb = this.heroGlbRig;
-    if (!glb || !glb.isReady()) return;
+  private getDefaultGlbKey(): string {
+    if (this.archetype === 'xiaoyao') {
+      return this.activeDistinctHeroId ?? 'xiaoyao';
+    }
+    if (this.archetype === 'boss') {
+      return `boss_${this.activeBossVariant ?? 'titan'}`;
+    }
+    return this.archetype;
+  }
 
-    // Add sculpted & 19-bone-skinned GLB model into bodyGroup
-    this.bodyGroup.add(glb.root);
+  private getActiveReadyGlb(): HeroGlbRig | null {
+    if (!this.activeGlbKey) return null;
+    const rig = this.glbRigs[this.activeGlbKey];
+    return rig && rig.isReady() ? rig : null;
+  }
 
-    // Hide legacy procedural body, head, arms, legs, hands & boots (keep contact shadow!)
-    this.pelvis.visible = false;
-    this.rArmRig.mesh.visible = false;
-    this.lArmRig.mesh.visible = false;
-    this.rLegRig.mesh.visible = false;
-    this.lLegRig.mesh.visible = false;
-    this.rHandGroup.visible = false;
-    this.lHandGroup.visible = false;
-    this.rFootMesh.visible = false;
-    this.lFootMesh.visible = false;
+  private requestGlbSlot(key: string): void {
+    const spec = GLB_ARCHETYPE_CATALOG[key];
+    if (!spec) return;
+    this.activeGlbKey = key;
 
-    // Mount 3D per-skin crowns onto GLB Head bone socket (hide classic xiaoyao procedural crown to avoid double-crown)
-    if (this.heroCrownMount) {
-      this.heroCrownMount.position.set(0, 0, 0);
-      this.heroCrownMount.scale.setScalar(1.06);
-      glb.headSocket.add(this.heroCrownMount);
-      if (this.heroCrownVariants.skin_xiaoyao) {
-        this.heroCrownVariants.skin_xiaoyao.visible = false;
+    if (!this.glbRigs[key]) {
+      const rig = new HeroGlbRig(
+        () => this.onGlbSlotReady(key),
+        () => this.onGlbSlotFail(key),
+        spec.bodyBuild,
+        key === 'xiaoyao' ? this.activeHeroSkinId : key,
+        {
+          modelUrl: spec.modelUrl,
+          prototypeId: spec.prototypeId,
+          nativeTextures: spec.nativeTextures,
+          targetHeight: spec.targetHeight,
+          flowingSkirt: spec.flowingSkirt,
+          rimHex: spec.rimHex,
+          rimStrength: spec.rimStrength,
+          emissiveLift: spec.emissiveLift,
+          poseProfile: spec.poseProfile,
+        },
+      );
+      rig.setBaseRootScale(spec.cancelBodyScale ? 1.0 / this.scale : 1.0);
+      rig.root.visible = false;
+      this.glbRigs[key] = rig;
+      if (key === 'xiaoyao') {
+        this.heroGlbRig = rig;
       }
     }
 
-    // Bridge torso-local coordinates cleanly onto GLB Chest backSocket so all 3D skin halos/plumes/relics/boss ornaments align 1:1
-    const backBridge = new THREE.Group();
-    backBridge.name = 'glbBackVfxBridge';
-    backBridge.position.set(0, -0.27, 0.180);
-    glb.backSocket.add(backBridge);
-    this.glbBackBridge = backBridge;
+    this.syncActiveGlbVisibility();
+  }
 
-    for (const ornGrp of Object.values(this.heroSkinOrnaments)) {
-      if (ornGrp) backBridge.add(ornGrp);
-    }
-    if (this.heroRelicGroup) {
-      backBridge.add(this.heroRelicGroup);
+  private onGlbSlotReady(key: string): void {
+    const glb = this.glbRigs[key];
+    if (!glb || !glb.isReady()) return;
+
+    if (!this.glbSlotMounted.has(key)) {
+      this.glbSlotMounted.add(key);
+      this.bodyGroup.add(glb.root);
+
+      const hScale = glb.getLandmarks().targetHeight / 1.82;
+      const backBridge = new THREE.Group();
+      backBridge.name = `glbBackVfxBridge_${key}`;
+      backBridge.position.set(0, -0.27 * hScale, 0.180 * hScale);
+      glb.backSocket.add(backBridge);
+      this.glbBackBridges[key] = backBridge;
+
+      // ONLY legacy Li Xiaoyao GLB mounts Xiaoyao's per-skin crowns, back ornaments & diagonal scabbard!
+      // Bespoke Hunyuan3D-2 GLBs already have their own sculpted hair, crowns, armor, horns & robes.
+      if (key === 'xiaoyao') {
+        if (this.heroCrownMount) {
+          this.heroCrownMount.position.set(0, 0, 0);
+          this.heroCrownMount.scale.setScalar(1.06);
+          glb.headSocket.add(this.heroCrownMount);
+          if (this.heroCrownVariants.skin_xiaoyao) {
+            this.heroCrownVariants.skin_xiaoyao.visible = false;
+          }
+        }
+        for (const ornGrp of Object.values(this.heroSkinOrnaments)) {
+          if (ornGrp) backBridge.add(ornGrp);
+        }
+        this.buildGlbSignatureAccessories(glb, backBridge);
+        this.weaponBackMount.position.set(0.02, 0.36, -0.112);
+        this.weaponBackMount.rotation.set(0.06, 0.04, -2.74);
+        this.weaponBackMount.scale.setScalar(0.86);
+        backBridge.add(this.weaponBackMount);
+      }
+
+      if (this.phase2Active) {
+        glb.setPhase2(true);
+      }
+      if (this.currentOpacity < 0.999) {
+        glb.setOpacity(this.currentOpacity);
+      }
     }
 
-    // Build & mount archetype/hero/boss signature 3D accessories cleanly onto live GLB sockets!
-    this.buildGlbSignatureAccessories(glb, backBridge);
-
-    // Tuck diagonal back scabbard snugly flush against the GLB upper-back spine robe
-    if (this.archetype === 'xiaoyao' || this.archetype === 'ally') {
-      this.weaponBackMount.position.set(0.02, 0.36, -0.112);
-      this.weaponBackMount.rotation.set(0.06, 0.04, -2.74);
-      this.weaponBackMount.scale.setScalar(0.86);
-      backBridge.add(this.weaponBackMount);
-    }
-
-    // Re-attach weapon onto GLB rightHandSocket (drawn) or backSocket (sheathed)
-    this.attachHeroWeaponToActiveMount();
-
-    // Forward current skin visual, Boss variant, opacity & latest pose immediately (ZERO A-pose flash!)
-    if (this.lastSkinVisual) {
-      this.applySkinVisual(this.lastSkinVisual, this.activeHeroSkinId);
-    } else if (this.archetype === 'boss' && this.activeBossVariant) {
-      this.applyBossArchetype(this.activeBossVariant);
-    }
-    if (this.phase2Active) {
-      glb.setPhase2(true);
-    }
-    if (this.currentOpacity < 0.999) {
-      glb.setOpacity(this.currentOpacity);
-    }
-    const lp = this.lastPoseArgs;
-    if (this.activeDistinctHeroId) {
-      // Keep bespoke non-Xiaoyao prototype visible if user switched hero before GLB finished loading
-      glb.root.visible = false;
-      this.setDistinctHeroPrototype(this.activeDistinctHeroId);
+    if (this.activeGlbKey === key) {
+      this.syncActiveGlbVisibility();
     } else {
-      glb.applyGlbPose(lp?.pose ?? 'idle', lp?.t ?? 0, lp?.elapsed ?? 0, 0, lp?.moveSpeed ?? 0);
+      glb.root.visible = false;
     }
-    this.bodyGroup.updateMatrixWorld(true);
+  }
+
+  private onGlbSlotFail(key: string): void {
+    if (this.activeGlbKey === key) {
+      this.syncActiveGlbVisibility();
+    }
+  }
+
+  private syncActiveGlbVisibility(): void {
+    // Hide all GLB roots first to guarantee zero ghost overlaps during hero or boss swaps
+    for (const rig of Object.values(this.glbRigs)) {
+      rig.root.visible = false;
+    }
+
+    const activeKey = this.activeGlbKey;
+    const activeGlb = this.getActiveReadyGlb();
+
+    if (activeGlb && activeKey) {
+      activeGlb.root.visible = true;
+      // Restore uniform bodyGroup scale so bespoke GLB targetHeight (1.72/1.82/1.88) isn't double-scaled
+      this.bodyGroup.scale.setScalar(this.scale);
+
+      // Hide all procedural body, limbs, hands, boots & distinct procedural head/torso/pelvis fallback!
+      this.pelvis.visible = false;
+      this.rArmRig.mesh.visible = false;
+      this.lArmRig.mesh.visible = false;
+      this.rLegRig.mesh.visible = false;
+      this.lLegRig.mesh.visible = false;
+      this.rHandGroup.visible = false;
+      this.lHandGroup.visible = false;
+      this.rFootMesh.visible = false;
+      this.lFootMesh.visible = false;
+      this.setFemaleLimbsVisible(false);
+
+      for (const proto of Object.values(this.distinctPrototypes)) {
+        if (!proto) continue;
+        proto.headGroup.visible = false;
+        proto.torsoGroup.visible = false;
+        proto.pelvisGroup.visible = false;
+        proto.weaponGroup.visible = false;
+        if (proto.rSleeveGroup) proto.rSleeveGroup.visible = false;
+        if (proto.lSleeveGroup) proto.lSleeveGroup.visible = false;
+        if (proto.rLegAccentGroup) proto.rLegAccentGroup.visible = false;
+        if (proto.lLegAccentGroup) proto.lLegAccentGroup.visible = false;
+      }
+
+      // Keep active signature weapon visible & reparented to active GLB hand/back socket!
+      if (this.activeDistinctHeroId && this.activeDistinctWeapon) {
+        this.activeDistinctWeapon.visible = true;
+        this.weaponMesh.visible = false;
+      } else {
+        this.weaponMesh.visible = true;
+      }
+
+      // Attach floating non-clipping combat orbitals cleanly onto this GLB's back bridge
+      const bridge = this.glbBackBridges[activeKey];
+      if (bridge) {
+        if (this.heroRelicGroup && this.archetype === 'xiaoyao') {
+          bridge.add(this.heroRelicGroup);
+        }
+        if (this.archetype === 'caster') {
+          for (const tal of this.floatingOrbitals) {
+            bridge.add(tal);
+          }
+        }
+      }
+
+      // Forward Li Xiaoyao skin visual & crown toggles when Xiaoyao GLB is active
+      if (activeKey === 'xiaoyao' && this.lastSkinVisual) {
+        activeGlb.setBodyBuild('hero_male');
+        activeGlb.setAspectScale(1.0, 1.0, 1.0);
+        activeGlb.applySkinTheme(this.lastSkinVisual, this.activeHeroSkinId);
+        for (const [id, crownGrp] of Object.entries(this.heroCrownVariants)) {
+          if (crownGrp) crownGrp.visible = id === this.activeHeroSkinId && id !== 'skin_xiaoyao';
+        }
+      }
+
+      this.attachHeroWeaponToActiveMount();
+      const lp = this.lastPoseArgs;
+      activeGlb.resetPoseSmoothing();
+      activeGlb.applyGlbPose(lp?.pose ?? 'idle', lp?.t ?? 0, lp?.elapsed ?? 0, 0, lp?.moveSpeed ?? 0);
+      this.bodyGroup.updateMatrixWorld(true);
+      return;
+    }
+
+    // Fallback path while GLB is loading or if unavailable: display procedural rig seamlessly!
+    if (this.activeDistinctHeroId) {
+      const proto = this.distinctPrototypes[this.activeDistinctHeroId];
+      if (proto) {
+        const useFemale = proto.bodyPalette.femaleScale;
+        this.pelvis.visible = true;
+        this.rArmRig.mesh.visible = !useFemale;
+        this.lArmRig.mesh.visible = !useFemale;
+        this.rLegRig.mesh.visible = !useFemale;
+        this.lLegRig.mesh.visible = !useFemale;
+        this.rHandGroup.visible = !useFemale;
+        this.lHandGroup.visible = !useFemale;
+        this.rFootMesh.visible = !useFemale;
+        this.lFootMesh.visible = !useFemale;
+        this.setFemaleLimbsVisible(useFemale);
+        proto.headGroup.visible = true;
+        proto.torsoGroup.visible = true;
+        proto.pelvisGroup.visible = true;
+        proto.weaponGroup.visible = true;
+        if (proto.rSleeveGroup) proto.rSleeveGroup.visible = true;
+        if (proto.lSleeveGroup) proto.lSleeveGroup.visible = true;
+        if (proto.rLegAccentGroup) proto.rLegAccentGroup.visible = true;
+        if (proto.lLegAccentGroup) proto.lLegAccentGroup.visible = true;
+        this.weaponMesh.visible = false;
+        if (useFemale) {
+          this.bodyGroup.scale.set(this.scale * 0.93, this.scale * 0.95, this.scale * 0.93);
+        } else {
+          this.bodyGroup.scale.setScalar(this.scale);
+        }
+      }
+    } else {
+      this.setFemaleLimbsVisible(false);
+      this.pelvis.visible = true;
+      this.rArmRig.mesh.visible = true;
+      this.lArmRig.mesh.visible = true;
+      this.rLegRig.mesh.visible = true;
+      this.lLegRig.mesh.visible = true;
+      this.rHandGroup.visible = true;
+      this.lHandGroup.visible = true;
+      this.rFootMesh.visible = true;
+      this.lFootMesh.visible = true;
+      this.bodyGroup.scale.setScalar(this.scale);
+      this.weaponMesh.visible = true;
+    }
+    if (this.heroRelicGroup && this.archetype === 'xiaoyao') {
+      this.torso.add(this.heroRelicGroup);
+    }
+    if (this.archetype === 'caster') {
+      for (const tal of this.floatingOrbitals) {
+        this.torso.add(tal);
+      }
+    }
+    this.attachHeroWeaponToActiveMount();
+    const lp = this.lastPoseArgs;
+    if (lp) {
+      this.applyPose(lp.pose, lp.t, lp.elapsed, 0, lp.moveSpeed);
+    }
+  }
+
+  private ensureFemaleLimbRigs(): void {
+    if (this.femRArmRig) return;
+
+    const makeClothMat = (hex: string) =>
+      new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(hex),
+        roughness: 0.56,
+        metalness: 0.04,
+        sheen: 0.48,
+        sheenColor: new THREE.Color('#ffffff'),
+        sheenRoughness: 0.52,
+        emissive: new THREE.Color(hex),
+        emissiveIntensity: 0.04,
+      });
+
+    const upperMat = makeClothMat('#e6f3fc');
+    const foreMat = makeClothMat('#eabca8');
+    const pantsMat = makeClothMat('#d4ebf8');
+    const bootMat = makeClothMat('#d8eefc');
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: '#3c98dc',
+      roughness: 0.44,
+      metalness: 0.16,
+      emissive: new THREE.Color('#142a40'),
+      emissiveIntensity: 0.06,
+    });
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: '#ecc468',
+      emissive: new THREE.Color('#66420e'),
+      emissiveIntensity: 0.16,
+      roughness: 0.22,
+      metalness: 0.88,
+    });
+    const skinMat = applyHumanSkinSss(
+      new THREE.MeshPhysicalMaterial({
+        color: '#d8a490',
+        roughness: 0.76,
+        metalness: 0.0,
+        sheen: 0.04,
+        sheenColor: new THREE.Color('#f4c4ae'),
+        sheenRoughness: 0.82,
+        emissive: new THREE.Color('#000000'),
+        emissiveIntensity: 0.0,
+      }),
+      '#e0766c',
+      0.14,
+    );
+
+    const femArmSpec = {
+      kind: 'arm' as const,
+      upperLen: this.upperArmLen,
+      lowerLen: this.foreArmLen,
+      topCapRadius: 0.043,
+      upperRadii: [
+        [0.042, 0.0],
+        [0.039, 0.36],
+        [0.035, 0.84],
+        [0.032, 1.0],
+      ] as Array<[number, number]>,
+      lowerRadii: [
+        [0.032, 0.0],
+        [0.034, 0.24],
+        [0.028, 0.74],
+        [0.023, 1.0],
+      ] as Array<[number, number]>,
+      splitT: 0.54,
+      clothFolds: true,
+      cuffRidge: 0.0025,
+    };
+    const femLegSpec = {
+      kind: 'leg' as const,
+      upperLen: this.thighLen,
+      lowerLen: this.shinLen,
+      topCapRadius: 0.070,
+      upperRadii: [
+        [0.070, 0.0],
+        [0.063, 0.36],
+        [0.050, 0.82],
+        [0.042, 1.0],
+      ] as Array<[number, number]>,
+      lowerRadii: [
+        [0.042, 0.0],
+        [0.046, 0.30],
+        [0.037, 0.76],
+        [0.029, 1.0],
+      ] as Array<[number, number]>,
+      splitT: 0.52,
+      clothFolds: false,
+      cuffRidge: 0.0035,
+    };
+
+    this.femRArmRig = createSeamlessLimbSkinnedMesh(femArmSpec, upperMat, foreMat);
+    this.femLArmRig = createSeamlessLimbSkinnedMesh(femArmSpec, upperMat, foreMat);
+    this.femRLegRig = createSeamlessLimbSkinnedMesh(femLegSpec, pantsMat, bootMat);
+    this.femLLegRig = createSeamlessLimbSkinnedMesh(femLegSpec, pantsMat, bootMat);
+    this.femRHandGroup = createRealisticHandGroup(skinMat, 'gracefulFemale', goldMat);
+    this.femLHandGroup = createRealisticHandGroup(skinMat, 'gracefulFemale', goldMat);
+    this.femRFootMesh = createSlenderFemaleBootGroup(bootMat, trimMat, goldMat);
+    this.femLFootMesh = createSlenderFemaleBootGroup(bootMat, trimMat, goldMat);
+
+    this.femLimbUpperMat = upperMat;
+    this.femLimbForeMat = foreMat;
+    this.femLimbPantsMat = pantsMat;
+    this.femLimbBootMat = bootMat;
+    this.femLimbTrimMat = trimMat;
+    this.femLimbSkinMat = skinMat;
+
+    this.bodyGroup.add(
+      this.femRArmRig.mesh,
+      this.femLArmRig.mesh,
+      this.femRLegRig.mesh,
+      this.femLLegRig.mesh,
+      this.femRHandGroup,
+      this.femLHandGroup,
+      this.femRFootMesh,
+      this.femLFootMesh,
+    );
+  }
+
+  private setFemaleLimbsVisible(visible: boolean): void {
+    if (!this.femRArmRig) return;
+    this.femRArmRig.mesh.visible = visible;
+    this.femLArmRig!.mesh.visible = visible;
+    this.femRLegRig!.mesh.visible = visible;
+    this.femLLegRig!.mesh.visible = visible;
+    this.femRHandGroup!.visible = visible;
+    this.femLHandGroup!.visible = visible;
+    this.femRFootMesh!.visible = visible;
+    this.femLFootMesh!.visible = visible;
   }
 
   private setDistinctHeroPrototype(heroId: DistinctHeroId | null): void {
@@ -1558,121 +2086,135 @@ export class CharacterRig {
       proto.weaponGroup.visible = false;
       if (proto.rSleeveGroup) proto.rSleeveGroup.visible = false;
       if (proto.lSleeveGroup) proto.lSleeveGroup.visible = false;
+      if (proto.rLegAccentGroup) proto.rLegAccentGroup.visible = false;
+      if (proto.lLegAccentGroup) proto.lLegAccentGroup.visible = false;
     }
 
     this.activeDistinctHeroId = heroId;
     this.activeDistinctWeapon = null;
+    this.activeFemaleLimbs = false;
 
     if (!heroId) {
-      // Restore Li Xiaoyao GLB (if ready) or default archetype procedural body
+      // Restore default archetype GLB (e.g. Li Xiaoyao lixiaoyao.glb) or default procedural body
       this._shoulderLocalR.set(-this.shoulderX, this.defaultShoulderY, 0.0);
       this._shoulderLocalL.set(this.shoulderX, this.defaultShoulderY, 0.0);
-      const useGlb = Boolean(this.heroGlbRig && this.heroGlbRig.isReady());
-      if (this.heroGlbRig) this.heroGlbRig.root.visible = useGlb;
-      const showProc = !useGlb;
-      this.pelvis.visible = showProc;
-      this.rArmRig.mesh.visible = showProc;
-      this.lArmRig.mesh.visible = showProc;
-      this.rLegRig.mesh.visible = showProc;
-      this.lLegRig.mesh.visible = showProc;
-      this.rHandGroup.visible = showProc;
-      this.lHandGroup.visible = showProc;
-      this.rFootMesh.visible = showProc;
-      this.lFootMesh.visible = showProc;
+      this.setFemaleLimbsVisible(false);
+      for (const att of this.defaultLimbAttachments) att.visible = true;
+      if (this.defaultBackScabbard) this.defaultBackScabbard.visible = true;
       for (const c of this.defaultHeadChildren) c.visible = true;
       for (const c of this.defaultTorsoChildren) c.visible = true;
       for (const c of this.defaultPelvisChildren) c.visible = true;
-      this.bodyGroup.scale.setScalar(this.scale);
       this.weaponMesh.visible = true;
-      this.attachHeroWeaponToActiveMount();
+      this.requestGlbSlot(this.getDefaultGlbKey());
       return;
     }
 
-    // Lazily build & mount this character's genuinely distinct sculpted PBR prototype (face, hair, outfit, sleeves & weapon!)
+    // Lazily build & mount this character's distinct sculpted PBR prototype (instant fallback while GLB loads + signature weapon!)
     let proto = this.distinctPrototypes[heroId];
     if (!proto) {
       proto = buildDistinctHeroPrototype(heroId);
+      if (proto.bodyPalette.femaleScale) {
+        this.ensureFemaleLimbRigs();
+      }
+      const targetRArm = proto.bodyPalette.femaleScale ? this.femRArmRig! : this.rArmRig;
+      const targetLArm = proto.bodyPalette.femaleScale ? this.femLArmRig! : this.lArmRig;
+      const targetRLeg = proto.bodyPalette.femaleScale ? this.femRLegRig! : this.rLegRig;
+      const targetLLeg = proto.bodyPalette.femaleScale ? this.femLLegRig! : this.lLegRig;
+
       this.head.add(proto.headGroup);
       this.torso.add(proto.torsoGroup);
       this.pelvis.add(proto.pelvisGroup);
       this.weaponHandMount.add(proto.weaponGroup);
-      if (proto.rSleeveGroup) this.rArmRig.midBone.add(proto.rSleeveGroup);
-      if (proto.lSleeveGroup) this.lArmRig.midBone.add(proto.lSleeveGroup);
+      if (proto.rSleeveGroup) targetRArm.midBone.add(proto.rSleeveGroup);
+      if (proto.lSleeveGroup) targetLArm.midBone.add(proto.lSleeveGroup);
+      if (proto.rLegAccentGroup) targetRLeg.midBone.add(proto.rLegAccentGroup);
+      if (proto.lLegAccentGroup) targetLLeg.midBone.add(proto.lLegAccentGroup);
       this.distinctPrototypes[heroId] = proto;
     }
 
-    if (this.heroGlbRig) this.heroGlbRig.root.visible = false;
-    this.pelvis.visible = true;
-    this.rArmRig.mesh.visible = true;
-    this.lArmRig.mesh.visible = true;
-    this.rLegRig.mesh.visible = true;
-    this.lLegRig.mesh.visible = true;
-    this.rHandGroup.visible = true;
-    this.lHandGroup.visible = true;
-    this.rFootMesh.visible = true;
-    this.lFootMesh.visible = true;
+    const useFemale = proto.bodyPalette.femaleScale;
+    this.activeFemaleLimbs = useFemale;
+    if (useFemale) this.ensureFemaleLimbRigs();
 
+    // Hide default Xiaoyao bulky male metal kneecaps, bracer crests & back scabbard!
+    for (const att of this.defaultLimbAttachments) att.visible = false;
+    if (this.defaultBackScabbard) this.defaultBackScabbard.visible = false;
     for (const c of this.defaultHeadChildren) c.visible = false;
     for (const c of this.defaultTorsoChildren) c.visible = false;
     for (const c of this.defaultPelvisChildren) c.visible = false;
 
-    proto.headGroup.visible = true;
-    proto.torsoGroup.visible = true;
-    proto.pelvisGroup.visible = true;
-    proto.weaponGroup.visible = true;
-    if (proto.rSleeveGroup) proto.rSleeveGroup.visible = true;
-    if (proto.lSleeveGroup) proto.lSleeveGroup.visible = true;
     this.activeDistinctWeapon = proto.weaponGroup;
     this.weaponMesh.visible = false;
 
-    // Tint articulated arms, legs, boots & hands with restrained PBR shading matching the bespoke prototype
+    // Tint articulated fallback arms, legs, boots & hands with calibrated warm PBR shading matching the prototype
     const pal = proto.bodyPalette;
-    const tintLimb = (mat: THREE.MeshStandardMaterial | undefined, hex: string, emisScale = 0.05) => {
+    const tintLimb = (mat: THREE.MeshStandardMaterial | undefined, hex: string, emisScale = 0.04) => {
       if (!mat) return;
       mat.color.set(hex);
       mat.emissive.set(hex);
       mat.emissiveIntensity = emisScale;
     };
-    tintLimb(this.limbUpperMat, pal.upperArmHex, 0.05);
-    tintLimb(this.limbForeMat, pal.foreArmHex, 0.05);
-    tintLimb(this.limbPantsMat, pal.pantsHex, 0.04);
-    tintLimb(this.limbBootMat, pal.bootHex, 0.05);
-    tintLimb(this.limbSkinMat, pal.skinHex, 0.10);
-
-    // Feminine heroines (赵灵儿 / 林月如) tuck shoulder sockets cleanly inside the slender female bodice & cloud-shoulder mantle!
-    if (pal.femaleScale) {
-      this._shoulderLocalR.set(-0.156, 0.382, 0.0);
-      this._shoulderLocalL.set(0.156, 0.382, 0.0);
-      this.bodyGroup.scale.set(this.scale * 0.90, this.scale * 0.94, this.scale * 0.90);
+    if (useFemale) {
+      tintLimb(this.femLimbUpperMat, pal.upperArmHex, 0.04);
+      tintLimb(this.femLimbForeMat, pal.foreArmHex, 0.04);
+      tintLimb(this.femLimbPantsMat, pal.pantsHex, 0.03);
+      tintLimb(this.femLimbBootMat, pal.bootHex, 0.04);
+      tintLimb(this.femLimbTrimMat, pal.trimHex, 0.05);
+      if (this.femLimbSkinMat) {
+        this.femLimbSkinMat.color.set(pal.skinHex);
+        this.femLimbSkinMat.emissive.set('#000000');
+        this.femLimbSkinMat.emissiveIntensity = 0.0;
+      }
+      this._shoulderLocalR.set(-0.142, 0.376, 0.0);
+      this._shoulderLocalL.set(0.142, 0.376, 0.0);
     } else {
+      tintLimb(this.limbUpperMat, pal.upperArmHex, 0.04);
+      tintLimb(this.limbForeMat, pal.foreArmHex, 0.04);
+      tintLimb(this.limbPantsMat, pal.pantsHex, 0.03);
+      tintLimb(this.limbBootMat, pal.bootHex, 0.04);
+      if (this.limbSkinMat) {
+        this.limbSkinMat.color.set(pal.skinHex);
+        this.limbSkinMat.emissive.set('#000000');
+        this.limbSkinMat.emissiveIntensity = 0.0;
+      }
       this._shoulderLocalR.set(-this.shoulderX, this.defaultShoulderY, 0.0);
       this._shoulderLocalL.set(this.shoulderX, this.defaultShoulderY, 0.0);
-      this.bodyGroup.scale.setScalar(this.scale);
     }
 
-    this.attachHeroWeaponToActiveMount();
-    const lp = this.lastPoseArgs;
-    if (lp) {
-      this.applyPose(lp.pose, lp.t, lp.elapsed, 0, lp.moveSpeed);
-    }
+    // Activate or load this character's dedicated Colab Hunyuan3D-2 GLB (linger.glb / yueru.glb / xuanying.glb / jiujianxian.glb)!
+    this.requestGlbSlot(heroId);
+  }
+
+  private isDistinctHeroShowcaseWeaponInHand(): boolean {
+    return (
+      this.activeDistinctHeroId === 'hero_linger' ||
+      this.activeDistinctHeroId === 'hero_yueru' ||
+      this.activeDistinctHeroId === 'hero_xuanying'
+    );
   }
 
   private attachHeroWeaponToActiveMount(): void {
     const activeWeapon = this.activeDistinctWeapon ?? this.weaponMesh;
-    const glb = this.heroGlbRig;
-    if (glb && glb.isReady() && !this.activeDistinctHeroId) {
-      if (this.weaponDrawn) {
+    const glb = this.getActiveReadyGlb();
+    if (glb) {
+      if (this.weaponDrawn || this.isDistinctHeroShowcaseWeaponInHand()) {
         glb.rightHandSocket.add(activeWeapon);
         activeWeapon.position.set(0, 0, 0);
         activeWeapon.rotation.set(0, 0, 0);
-      } else {
+      } else if (this.activeGlbKey === 'xiaoyao') {
         this.weaponBackMount.add(activeWeapon);
         activeWeapon.position.set(0, -0.05, 0.02);
         activeWeapon.rotation.set(0, 0, 0);
+      } else {
+        // Sheathe non-Xiaoyao bespoke weapons (e.g. 酒剑仙 peachwood sword) cleanly on GLB backSocket
+        glb.backSocket.add(activeWeapon);
+        activeWeapon.position.set(0.02, 0.04, -0.02);
+        activeWeapon.rotation.set(0.08, 0.04, -2.68);
       }
       return;
     }
-    if (this.weaponDrawn) {
+    // Procedural fallback mount: playable distinct heroes hold their signature weapon in hand during Lobby/Idle
+    if (this.weaponDrawn || this.isDistinctHeroShowcaseWeaponInHand()) {
       this.weaponHandMount.add(activeWeapon);
       activeWeapon.position.set(0, 0, 0);
       activeWeapon.rotation.set(0, 0, 0);
@@ -1684,10 +2226,20 @@ export class CharacterRig {
   }
 
   getGlbStats(): HeroGlbStats {
-    if (this.heroGlbRig && !this.activeDistinctHeroId) {
+    const key = this.activeGlbKey ?? this.getDefaultGlbKey();
+    if (!this.glbRigs[key] && GLB_ARCHETYPE_CATALOG[key]) {
+      this.requestGlbSlot(key);
+    }
+    const rig = this.glbRigs[key];
+    if (rig) {
+      const stats = rig.getStats();
+      const prototypeId =
+        key === 'xiaoyao'
+          ? `glb_xiaoyao:${this.activeHeroSkinId}`
+          : (stats.prototypeId ?? GLB_ARCHETYPE_CATALOG[key]?.prototypeId ?? `glb_${key}`);
       return {
-        ...this.heroGlbRig.getStats(),
-        prototypeId: `glb_xiaoyao:${this.activeHeroSkinId}`,
+        ...stats,
+        prototypeId,
       };
     }
     let triangles = 0;
@@ -1708,8 +2260,8 @@ export class CharacterRig {
         ? `sculpt_boss_${this.activeBossVariant}`
         : `sculpt_${this.archetype}`;
     return {
-      loaded: true,
-      failed: false,
+      loaded: false,
+      failed: true,
       triangles,
       skinned: true,
       boneCount: 14,
@@ -1725,8 +2277,8 @@ export class CharacterRig {
       m.transparent = isTransparent;
       m.opacity = this.currentOpacity;
     }
-    if (this.heroGlbRig) {
-      this.heroGlbRig.setOpacity(this.currentOpacity);
+    for (const rig of Object.values(this.glbRigs)) {
+      rig.setOpacity(this.currentOpacity);
     }
   }
 
@@ -3535,7 +4087,9 @@ export class CharacterRig {
   setPhase2(active: boolean): void {
     this.phase2Active = active;
     if (this.archetype === 'boss') {
-      this.heroGlbRig?.setPhase2(active);
+      for (const rig of Object.values(this.glbRigs)) {
+        rig.setPhase2(active);
+      }
       this.weaponGlowMat.emissive.set(active ? '#e0242c' : '#b02230');
       this.weaponGlowMat.emissiveIntensity = active ? 1.38 : 0.68;
       if (this.bossEyeMat) {
@@ -3566,24 +4120,8 @@ export class CharacterRig {
     this.bossWheelMesh = null;
     this.bossWingBlades = [];
 
-    // Apply Boss variant high-res PBR skin + 3D aspect proportions directly to the 37K-triangle GLB Boss!
-    if (this.heroGlbRig) {
-      const dummyVis: HeroSkinVisual = {
-        primaryHex: '#a898b0',
-        robeInnerHex: '#402838',
-        secondaryHex: '#8c2c3c',
-        sheenHex: '#ff5268',
-        accentHex: '#da3244',
-        trimHex: '#402838',
-        bronzeHex: '#f4c86c',
-      };
-      this.heroGlbRig.applySkinTheme(dummyVis, `boss_${variant}`);
-      if (variant === 'titan') this.heroGlbRig.setAspectScale(1.12, 1.06, 1.12);
-      else if (variant === 'phantom') this.heroGlbRig.setAspectScale(0.94, 1.05, 0.94);
-      else if (variant === 'inferno') this.heroGlbRig.setAspectScale(1.06, 1.03, 1.06);
-      else if (variant === 'astral') this.heroGlbRig.setAspectScale(1.02, 1.08, 1.02);
-      else this.heroGlbRig.setAspectScale(1.0, 1.04, 1.0);
-    }
+    // Dynamically load/swap this Boss variant's dedicated sculpted Colab Hunyuan3D-2 GLB (models/boss_${variant}.glb)!
+    this.requestGlbSlot(`boss_${variant}`);
 
     if (this.glbBossEyeGlowMat) {
       if (variant === 'titan') this.glbBossEyeGlowMat.color.setRGB(2.4, 1.8, 0.35);
@@ -3739,7 +4277,8 @@ export class CharacterRig {
       this.bossWheelMesh = wheel;
     }
 
-    (this.glbBackBridge ?? this.torso).add(grp);
+    // Procedural boss ornaments belong to procedural fallback torso only (never clip sculpted Colab Boss GLBs)
+    this.torso.add(grp);
     this.bossOrnamentGroup = grp;
   }
 
@@ -3798,14 +4337,17 @@ export class CharacterRig {
       return resolvedSkinId;
     }
 
-    // Li Xiaoyao skins use his sculpted 37,144-tri GLB model
+    // Li Xiaoyao skins use his sculpted 37,144-tri GLB model (models/lixiaoyao.glb)
     if (this.activeDistinctHeroId) {
       this.setDistinctHeroPrototype(null);
+    } else if (this.activeGlbKey !== 'xiaoyao') {
+      this.requestGlbSlot('xiaoyao');
     }
-    if (this.heroGlbRig) {
-      this.heroGlbRig.setBodyBuild('hero_male');
-      this.heroGlbRig.setAspectScale(1.0, 1.0, 1.0);
-      this.heroGlbRig.applySkinTheme(skin, resolvedSkinId);
+    const xiaoyaoGlb = this.glbRigs.xiaoyao;
+    if (xiaoyaoGlb) {
+      xiaoyaoGlb.setBodyBuild('hero_male');
+      xiaoyaoGlb.setAspectScale(1.0, 1.0, 1.0);
+      xiaoyaoGlb.applySkinTheme(skin, resolvedSkinId);
     }
 
     for (const [id, grp] of Object.entries(this.glbHeadAccessories)) {
@@ -4082,7 +4624,8 @@ export class CharacterRig {
 
   getWeaponTipWorld(out: THREE.Vector3): THREE.Vector3 {
     out.copy(this.weaponTipLocal);
-    return this.weaponMesh.localToWorld(out);
+    const activeWpn = this.activeDistinctWeapon ?? this.weaponMesh;
+    return activeWpn.localToWorld(out);
   }
 
   private updateHeroOrnamentsAnimation(elapsed: number): void {
@@ -4178,14 +4721,15 @@ export class CharacterRig {
       this.updateWeaponShimmer(Math.sin(elapsed * 4.2));
     }
 
-    // Fast path ONLY when Li Xiaoyao's 19-bone GLB model is active (other heroes/NPCs/enemies/Bosses use their own distinct articulated prototypes!)
-    if (this.heroGlbRig && this.heroGlbRig.isReady() && !this.activeDistinctHeroId) {
-      this.heroGlbRig.setHitFlash(this.hitFlash);
-      this.heroGlbRig.applyGlbPose(pose, t, elapsed, dt, moveSpeed);
-      if (this.gourdMesh && this.gourdHipMount) {
+    // Fast path whenever ANY character/NPC/enemy/boss 19-bone GLB model is active and ready!
+    const activeGlb = this.getActiveReadyGlb();
+    if (activeGlb) {
+      activeGlb.setHitFlash(this.hitFlash);
+      activeGlb.applyGlbPose(pose, t, elapsed, dt, moveSpeed);
+      if (this.activeGlbKey === 'xiaoyao' && this.gourdMesh && this.gourdHipMount) {
         if (pose === 'drink') {
-          if (this.gourdMesh.parent !== this.heroGlbRig.leftHandSocket) {
-            this.heroGlbRig.leftHandSocket.add(this.gourdMesh);
+          if (this.gourdMesh.parent !== activeGlb.leftHandSocket) {
+            activeGlb.leftHandSocket.add(this.gourdMesh);
           }
           this.gourdMesh.visible = true;
           this.gourdMesh.position.set(-0.02, 0.03, 0.04);
@@ -4198,47 +4742,19 @@ export class CharacterRig {
           }
         }
       }
-      // Animate capes, fairy silk ribbons, caster orbiting talismans, boss relic swords, dharma wheels & wing-blades!
-      const glbFlap = clamp(moveSpeed * 0.055, 0, 0.36);
-      if (this.capeMesh && this.archetype !== 'xiaoyao' && this.archetype !== 'ally') {
-        this.capeMesh.rotation.x = 0.08 + glbFlap * 0.78 + Math.sin(elapsed * 2.4) * 0.03;
-      }
       if (this.archetype === 'xiaoyao') {
         this.updateHeroOrnamentsAnimation(elapsed);
-        const lingerRib = this.glbBackAccessories.hero_linger;
-        if (lingerRib?.visible) {
-          lingerRib.rotation.z = Math.sin(elapsed * 2.2) * 0.06;
-          lingerRib.position.y = Math.sin(elapsed * 2.8) * 0.025;
-        }
-        const yueruRib = this.glbBackAccessories.hero_yueru;
-        if (yueruRib?.visible) {
-          yueruRib.rotation.x = 0.06 + glbFlap * 0.55 + Math.sin(elapsed * 3.1) * 0.04;
-        }
-        const taixuHalo = this.glbBackAccessories.skin_taixu_xian;
-        if (taixuHalo?.visible) {
-          taixuHalo.rotation.z = elapsed * 0.75;
+        if (this.activeGlbKey === 'xiaoyao') {
+          const taixuHalo = this.glbBackAccessories.skin_taixu_xian;
+          if (taixuHalo?.visible) {
+            taixuHalo.rotation.z = elapsed * 0.75;
+          }
         }
       } else if (this.archetype === 'caster') {
         for (const orb of this.floatingOrbitals) {
           const ph = (orb.userData.orbitPhase as number) + elapsed * 1.65;
           orb.position.set(Math.cos(ph) * 0.76, 0.26 + Math.sin(ph * 2) * 0.09, Math.sin(ph) * 0.76);
           orb.rotation.y = -ph + Math.PI / 2;
-        }
-      } else if (this.archetype === 'boss') {
-        const amp = this.phase2Active ? 0.075 : 0.038;
-        const spd = this.phase2Active ? 3.2 : 1.7;
-        for (const sw of this.floatingOrbitals) {
-          const baseY = (sw.userData.baseY as number) ?? 0.78;
-          const ph = (sw.userData.phase as number) ?? 0;
-          sw.position.y = baseY + Math.sin(elapsed * spd + ph) * amp;
-        }
-        if (this.bossWheelMesh) {
-          this.bossWheelMesh.rotation.z = elapsed * (this.phase2Active ? 2.2 : 1.15);
-        }
-        for (const blade of this.bossWingBlades) {
-          const baseY = (blade.userData.baseY as number) ?? 0.4;
-          const ph = (blade.userData.phase as number) ?? 0;
-          blade.position.y = baseY + Math.sin(elapsed * 3.4 + ph) * 0.055;
         }
       }
       this.bodyGroup.updateMatrixWorld(true);
@@ -4252,6 +4768,7 @@ export class CharacterRig {
     let tYaw = -0.16;
     let tRoll = 0;
     let hYaw = 0.14;
+    let hRoll = 0;
     // Poised Donghua swordsman combat stance (relaxed athletic arms, ZERO wide A-pose!)
     let rHand: [number, number, number] = [-0.29, 1.03 + Math.sin(elapsed * 2.3) * 0.015, 0.24];
     let lHand: [number, number, number] = [0.27, 1.14 - Math.sin(elapsed * 2.3) * 0.014, 0.28];
@@ -4260,31 +4777,77 @@ export class CharacterRig {
     let lFoot: [number, number, number] = [0.16, 0, 0.13];
     let drinking = false;
 
+    const breathIdle = Math.sin(elapsed * 1.9);
     if (pose === 'idle') {
-      // Natural heroic swordsman lobby/camp idle — relaxed poised arms closer to body!
-      tPitch = 0.015;
-      tYaw = -0.08;
-      hYaw = 0.08 + Math.sin(elapsed * 0.85) * 0.055;
-      rHand = [-0.26, 0.94 + Math.sin(elapsed * 1.9) * 0.012, 0.12];
-      lHand = [0.25, 0.99 - Math.sin(elapsed * 1.9) * 0.012, 0.14];
-      swordDir = [-0.20, -0.58, 0.78];
-      rFoot = [-0.14, 0, -0.04];
-      lFoot = [0.15, 0, 0.07];
+      if (this.activeDistinctHeroId === 'hero_linger') {
+        // 赵灵儿 · 仙灵流仙优雅立姿（右手轻执天蛇灵杖立于身侧，左手广袖轻扬兰花指，莲步微收绝不穿裙！）
+        pelX = 0.008;
+        pelY = -0.014 + breathIdle * 0.010;
+        tPitch = 0.010;
+        tYaw = -0.10;
+        tRoll = 0.022;
+        hYaw = 0.10 + Math.sin(elapsed * 0.78) * 0.045;
+        hRoll = -0.036;
+        rHand = [-0.265, 1.03 + breathIdle * 0.010, 0.135];
+        lHand = [0.215, 1.08 - breathIdle * 0.012, 0.205];
+        swordDir = [-0.12, 0.98, 0.12];
+        rFoot = [-0.088, 0, -0.025];
+        lFoot = [0.092, 0, 0.035];
+      } else if (this.activeDistinctHeroId === 'hero_yueru') {
+        // 林月如 · 江南女侠飒爽持剑立姿（右手斜垂越女金蛇剑，左手轻扶鎏金腰带，顾盼生辉！）
+        pelX = -0.010;
+        pelY = -0.018 + breathIdle * 0.011;
+        tPitch = 0.018;
+        tYaw = -0.16;
+        tRoll = -0.024;
+        hYaw = 0.15 + Math.sin(elapsed * 0.82) * 0.050;
+        hRoll = 0.030;
+        rHand = [-0.252, 0.96 + breathIdle * 0.010, 0.105];
+        lHand = [0.172, 0.96 - breathIdle * 0.009, 0.105];
+        swordDir = [-0.48, -0.78, 0.40];
+        rFoot = [-0.108, 0, -0.048];
+        lFoot = [0.114, 0, 0.072];
+      } else if (this.activeDistinctHeroId === 'hero_xuanying') {
+        // 玄影 · 蜀山暗影剑客冷峻持刃立姿（青冥暗影剑斜指身侧后下方，挺拔峻冷！）
+        pelY = -0.020 + breathIdle * 0.010;
+        tPitch = 0.024;
+        tYaw = -0.20;
+        tRoll = -0.012;
+        hYaw = 0.19 + Math.sin(elapsed * 0.72) * 0.040;
+        hRoll = -0.016;
+        rHand = [-0.268, 0.92 + breathIdle * 0.010, 0.085];
+        lHand = [0.228, 0.89 - breathIdle * 0.009, 0.075];
+        swordDir = [-0.40, -0.82, -0.40];
+        rFoot = [-0.142, 0, -0.058];
+        lFoot = [0.152, 0, 0.086];
+      } else {
+        // Natural heroic swordsman lobby/camp idle — relaxed poised arms closer to body!
+        tPitch = 0.015;
+        tYaw = -0.08;
+        hYaw = 0.08 + Math.sin(elapsed * 0.85) * 0.055;
+        rHand = [-0.26, 0.94 + breathIdle * 0.012, 0.12];
+        lHand = [0.25, 0.99 - breathIdle * 0.012, 0.14];
+        swordDir = [-0.20, -0.58, 0.78];
+        rFoot = [-0.14, 0, -0.04];
+        lFoot = [0.15, 0, 0.07];
+      }
     } else if (pose === 'run') {
       const cyc = elapsed * (this.archetype === 'boss' ? 7.0 : 11.2);
       const stride = Math.sin(cyc);
       const liftR = Math.max(0, Math.cos(cyc)) * 0.2;
       const liftL = Math.max(0, -Math.cos(cyc)) * 0.2;
+      const isLingerSkirt = this.activeDistinctHeroId === 'hero_linger';
+      const strideScale = isLingerSkirt ? 0.62 : 1.0;
       pelY = -0.06 + Math.abs(Math.sin(cyc)) * 0.072;
-      tPitch = 0.21;
+      tPitch = isLingerSkirt ? 0.15 : 0.21;
       tYaw = stride * 0.16;
       tRoll = -stride * 0.045;
       hYaw = -tYaw * 0.7;
-      rHand = [-0.38, 1.07 + stride * 0.08, -0.18 - stride * 0.12];
-      lHand = [0.36, 1.13 - stride * 0.08, 0.24 + stride * 0.2];
-      swordDir = [-0.32, -0.22, -0.92];
-      rFoot = [-0.18, liftR, stride * 0.44];
-      lFoot = [0.18, liftL, -stride * 0.44];
+      rHand = [-0.36, 1.07 + stride * 0.08, -0.16 - stride * 0.12];
+      lHand = [0.34, 1.13 - stride * 0.08, 0.22 + stride * 0.18];
+      swordDir = isLingerSkirt ? [-0.18, 0.88, -0.44] : [-0.32, -0.22, -0.92];
+      rFoot = [isLingerSkirt ? -0.10 : -0.18, liftR * strideScale, stride * 0.44 * strideScale];
+      lFoot = [isLingerSkirt ? 0.10 : 0.18, liftL * strideScale, -stride * 0.44 * strideScale];
     } else if (pose === 'combo1' || pose === 'combo2' || pose === 'combo3' || pose === 'parryCounter') {
       const table =
         pose === 'combo1'
@@ -4430,7 +4993,7 @@ export class CharacterRig {
       lFoot = [0.09, 0.02, 0.34];
     } else if (pose === 'showcaseFlourish') {
       const f = samplePoseFrames(SHOWCASE_FLOURISH_FRAMES, clamp(t, 0, 1));
-      const settleBreath = clamp((t - 0.70) / 0.30, 0, 1);
+      const settleBreath = clamp((t - 0.68) / 0.32, 0, 1);
       const breath = Math.sin(elapsed * 2.15) * settleBreath;
       pelX = f.pelvisOffset[0];
       pelY = f.pelvisOffset[1] + breath * 0.012;
@@ -4444,6 +5007,29 @@ export class CharacterRig {
       swordDir = f.swordDir;
       rFoot = f.rFoot;
       lFoot = f.lFoot;
+
+      if (this.activeDistinctHeroId === 'hero_linger') {
+        const s = settleBreath;
+        rHand = [lerp(rHand[0], -0.265, s), lerp(rHand[1], 1.03 + breath * 0.01, s), lerp(rHand[2], 0.135, s)];
+        lHand = [lerp(lHand[0], 0.215, s), lerp(lHand[1], 1.08 - breath * 0.012, s), lerp(lHand[2], 0.205, s)];
+        swordDir = [lerp(swordDir[0], -0.12, s), lerp(swordDir[1], 0.98, s), lerp(swordDir[2], 0.12, s)];
+        rFoot = [-0.088, 0, -0.025];
+        lFoot = [0.092, 0, 0.035];
+        hRoll = -0.036 * s;
+      } else if (this.activeDistinctHeroId === 'hero_yueru') {
+        const s = settleBreath;
+        rHand = [lerp(rHand[0], -0.245, s), lerp(rHand[1], 0.90 + breath * 0.01, s), lerp(rHand[2], 0.085, s)];
+        lHand = [lerp(lHand[0], 0.175, s), lerp(lHand[1], 0.97 - breath * 0.009, s), lerp(lHand[2], 0.115, s)];
+        swordDir = [lerp(swordDir[0], -0.44, s), lerp(swordDir[1], -0.83, s), lerp(swordDir[2], 0.34, s)];
+        rFoot = [-0.108, 0, -0.048];
+        lFoot = [0.114, 0, 0.072];
+        hRoll = 0.030 * s;
+      } else if (this.activeDistinctHeroId === 'hero_xuanying') {
+        const s = settleBreath;
+        rHand = [lerp(rHand[0], -0.265, s), lerp(rHand[1], 0.88 + breath * 0.01, s), lerp(rHand[2], 0.075, s)];
+        lHand = [lerp(lHand[0], 0.205, s), lerp(lHand[1], 0.96 - breath * 0.009, s), lerp(lHand[2], 0.135, s)];
+        swordDir = [lerp(swordDir[0], -0.36, s), lerp(swordDir[1], -0.84, s), lerp(swordDir[2], -0.40, s)];
+      }
     } else if (pose === 'dead') {
       const u = easeOutQuart(clamp(t, 0, 1));
       pelY = lerp(-0.08, -0.82, u);
@@ -4461,6 +5047,18 @@ export class CharacterRig {
     this.torso.rotation.set(tPitch, tYaw, tRoll);
     this.torsoRig.chestBone.rotation.set(tPitch, tYaw, tRoll);
     this.head.rotation.y = hYaw;
+    this.head.rotation.z = hRoll;
+
+    const useFemale = this.activeFemaleLimbs && Boolean(this.femRArmRig);
+    const activeRArm = useFemale ? this.femRArmRig! : this.rArmRig;
+    const activeLArm = useFemale ? this.femLArmRig! : this.lArmRig;
+    const activeRLeg = useFemale ? this.femRLegRig! : this.rLegRig;
+    const activeLLeg = useFemale ? this.femLLegRig! : this.lLegRig;
+    const activeRHand = useFemale ? this.femRHandGroup! : this.rHandGroup;
+    const activeLHand = useFemale ? this.femLHandGroup! : this.lHandGroup;
+    const activeRFoot = useFemale ? this.femRFootMesh! : this.rFootMesh;
+    const activeLFoot = useFemale ? this.femLFootMesh! : this.lFootMesh;
+    const activeHipX = useFemale ? 0.094 : this.hipX;
 
     // Exact 3D shoulder socket anchors derived directly from pitched/yawed/rolled torso (arms NEVER detach!)
     this._rShoulder
@@ -4473,12 +5071,12 @@ export class CharacterRig {
       .applyEuler(this.torso.rotation)
       .add(this.torso.position)
       .add(this.pelvis.position);
-    this._rHip.set(pelX - this.hipX, this.hipY + pelY + hoverY - 0.04, pelZ);
-    this._lHip.set(pelX + this.hipX, this.hipY + pelY + hoverY - 0.04, pelZ);
+    this._rHip.set(pelX - activeHipX, this.hipY + pelY + hoverY - 0.04, pelZ);
+    this._lHip.set(pelX + activeHipX, this.hipY + pelY + hoverY - 0.04, pelZ);
 
     // Right arm IK -> Continuous Seamless SkinnedMesh Bones
     this._rTarget.set(rHand[0], rHand[1] + hoverY, rHand[2]);
-    this._rPole.set(this._rShoulder.x - 0.35, this._rShoulder.y - 0.25, this._rShoulder.z - 0.42);
+    this._rPole.set(this._rShoulder.x - (useFemale ? 0.28 : 0.35), this._rShoulder.y - 0.25, this._rShoulder.z - 0.42);
     solveTwoBoneIK(
       this._rShoulder,
       this._rTarget,
@@ -4489,7 +5087,7 @@ export class CharacterRig {
       this._end,
     );
     solveContinuousLimbBones(
-      this.rArmRig,
+      activeRArm,
       this._rShoulder,
       this._mid,
       this._end,
@@ -4497,10 +5095,10 @@ export class CharacterRig {
       false,
       this._lowerQuat,
     );
-    this.rHandGroup.position.copy(this._end);
-    this.rHandGroup.quaternion.copy(this._lowerQuat);
+    activeRHand.position.copy(this._end);
+    activeRHand.quaternion.copy(this._lowerQuat);
 
-    if (this.weaponDrawn) {
+    if (this.weaponDrawn || this.isDistinctHeroShowcaseWeaponInHand()) {
       this.weaponHandMount.position.copy(this._end);
       this._dir.set(swordDir[0], swordDir[1], swordDir[2]).normalize();
       this.weaponHandMount.quaternion.setFromUnitVectors(this._upY, this._dir);
@@ -4508,7 +5106,7 @@ export class CharacterRig {
 
     // Left arm IK -> Continuous Seamless SkinnedMesh Bones
     this._lTarget.set(lHand[0], lHand[1] + hoverY, lHand[2]);
-    this._lPole.set(this._lShoulder.x + 0.35, this._lShoulder.y - 0.25, this._lShoulder.z - 0.38);
+    this._lPole.set(this._lShoulder.x + (useFemale ? 0.28 : 0.35), this._lShoulder.y - 0.25, this._lShoulder.z - 0.38);
     solveTwoBoneIK(
       this._lShoulder,
       this._lTarget,
@@ -4519,7 +5117,7 @@ export class CharacterRig {
       this._end,
     );
     solveContinuousLimbBones(
-      this.lArmRig,
+      activeLArm,
       this._lShoulder,
       this._mid,
       this._end,
@@ -4527,8 +5125,8 @@ export class CharacterRig {
       false,
       this._lowerQuat,
     );
-    this.lHandGroup.position.copy(this._end);
-    this.lHandGroup.quaternion.copy(this._lowerQuat);
+    activeLHand.position.copy(this._end);
+    activeLHand.quaternion.copy(this._lowerQuat);
 
     if (this.gourdMesh && this.gourdHipMount) {
       if (drinking) {
@@ -4543,8 +5141,10 @@ export class CharacterRig {
     }
 
     // Right & Left Leg IK -> Continuous Seamless SkinnedMesh Bones
+    // Soft knee forward pole on Zhao Linger guarantees knees NEVER pierce her flowing 流仙裙!
+    const kneePoleZ = this.activeDistinctHeroId === 'hero_linger' ? 0.30 : 0.56;
     this._rTarget.set(rFoot[0], rFoot[1] + 0.045 + hoverY * 0.85, rFoot[2]);
-    this._rPole.set(this._rHip.x - 0.06, this._rHip.y - 0.22, this._rHip.z + 0.58);
+    this._rPole.set(this._rHip.x - (useFemale ? 0.03 : 0.06), this._rHip.y - 0.22, this._rHip.z + kneePoleZ);
     solveTwoBoneIK(
       this._rHip,
       this._rTarget,
@@ -4554,11 +5154,11 @@ export class CharacterRig {
       this._mid,
       this._end,
     );
-    solveContinuousLimbBones(this.rLegRig, this._rHip, this._mid, this._end, this._rPole, true);
-    this.rFootMesh.position.set(this._end.x, Math.max(0.028, this._end.y - 0.014), this._end.z + 0.016);
+    solveContinuousLimbBones(activeRLeg, this._rHip, this._mid, this._end, this._rPole, true);
+    activeRFoot.position.set(this._end.x, Math.max(0.028, this._end.y - 0.014), this._end.z + 0.016);
 
     this._lTarget.set(lFoot[0], lFoot[1] + 0.045 + hoverY * 0.85, lFoot[2]);
-    this._lPole.set(this._lHip.x + 0.06, this._lHip.y - 0.22, this._lHip.z + 0.58);
+    this._lPole.set(this._lHip.x + (useFemale ? 0.03 : 0.06), this._lHip.y - 0.22, this._lHip.z + kneePoleZ);
     solveTwoBoneIK(
       this._lHip,
       this._lTarget,
@@ -4568,26 +5168,33 @@ export class CharacterRig {
       this._mid,
       this._end,
     );
-    solveContinuousLimbBones(this.lLegRig, this._lHip, this._mid, this._end, this._lPole, true);
-    this.lFootMesh.position.set(this._end.x, Math.max(0.028, this._end.y - 0.014), this._end.z + 0.016);
+    solveContinuousLimbBones(activeLLeg, this._lHip, this._mid, this._end, this._lPole, true);
+    activeLFoot.position.set(this._end.x, Math.max(0.028, this._end.y - 0.014), this._end.z + 0.016);
 
-    // Live Natural Anime Eye Blinking (smooth blink pulse every ~4.1s, wide open at elapsed=0..3.9s for clean previews!)
-    if (this.heroEyeGroupL && this.heroEyeGroupR) {
-      let eyeScaleY = 1.0;
-      if (pose === 'dead') {
-        eyeScaleY = 0.08;
-      } else if (pose === 'hit' || pose === 'stagger') {
-        eyeScaleY = 0.42;
-      } else {
-        const blinkCycle = elapsed % 4.1;
-        if (blinkCycle > 3.94 && blinkCycle < 4.09) {
-          const bp = (blinkCycle - 3.94) / 0.15;
-          const closed = Math.sin(bp * Math.PI);
-          eyeScaleY = Math.max(0.08, 1.0 - closed * 0.92);
-        }
+    // Live Natural Anime Eye Blinking for both default hero & distinct prototypes!
+    let eyeScaleY = 1.0;
+    if (pose === 'dead') {
+      eyeScaleY = 0.08;
+    } else if (pose === 'hit' || pose === 'stagger') {
+      eyeScaleY = 0.42;
+    } else {
+      const blinkCycle = elapsed % 4.1;
+      if (blinkCycle > 3.94 && blinkCycle < 4.09) {
+        const bp = (blinkCycle - 3.94) / 0.15;
+        const closed = Math.sin(bp * Math.PI);
+        eyeScaleY = Math.max(0.08, 1.0 - closed * 0.92);
       }
+    }
+    if (this.heroEyeGroupL && this.heroEyeGroupR) {
       this.heroEyeGroupL.scale.y = eyeScaleY;
       this.heroEyeGroupR.scale.y = eyeScaleY;
+    }
+    if (this.activeDistinctHeroId) {
+      const protoBlink = this.distinctPrototypes[this.activeDistinctHeroId];
+      if (protoBlink?.eyeGroupL && protoBlink?.eyeGroupR) {
+        protoBlink.eyeGroupL.scale.y = eyeScaleY;
+        protoBlink.eyeGroupR.scale.y = eyeScaleY;
+      }
     }
 
     // Secondary Cloth Motion: natural gravity-draped twin silk ribbons hanging downward behind shoulders (never flipping above head!)

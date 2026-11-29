@@ -1,5 +1,9 @@
 import './retention-overlay.css';
-import { getActivePlatformProfile } from '../platform/PlatformProfile';
+import {
+  formatPlatformCopy,
+  formatTelemetrySkillLabel,
+  getActivePlatformProfile,
+} from '../platform/PlatformProfile';
 import type { CampaignSaveStore } from '../game/CampaignData';
 import {
   ACHIEVEMENTS,
@@ -152,7 +156,7 @@ export class RetentionOverlay {
   }
 
   private showToast(msg: string, ok: boolean): void {
-    this.toastEl.textContent = msg;
+    this.toastEl.textContent = formatPlatformCopy(msg);
     this.toastEl.className = `ret-toast show ${ok ? 'ok' : 'err'}`;
     if (this.toastTimer) window.clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => {
@@ -1037,7 +1041,7 @@ export class RetentionOverlay {
         <div class="p1-kpi"><div class="p1-kpi-label">通关总场次</div><div class="p1-kpi-val">${tel.totalClears}</div></div>
         <div class="p1-kpi"><div class="p1-kpi-label">阵亡次数</div><div class="p1-kpi-val">${tel.totalDeaths}</div></div>
         <div class="p1-kpi"><div class="p1-kpi-label">最高难卡点关</div><div class="p1-kpi-val">${tel.hardestStageId ? `第 ${tel.hardestStageId} 关` : '无'}</div></div>
-        <div class="p1-kpi"><div class="p1-kpi-label">最常用招式</div><div class="p1-kpi-val">${tel.topSkill}</div></div>
+        <div class="p1-kpi"><div class="p1-kpi-label">最常用招式</div><div class="p1-kpi-val">${formatTelemetrySkillLabel(tel.topSkill)}</div></div>
         <div class="p1-kpi"><div class="p1-kpi-label">五行反应触发</div><div class="p1-kpi-val">${tel.totalReactions}</div></div>
       </div>
     `;

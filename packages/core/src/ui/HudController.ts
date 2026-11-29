@@ -1,5 +1,5 @@
 import iconYujian from '../assets/icon-yujian.jpg';
-import { getActivePlatformProfile } from '../platform/PlatformProfile';
+import { formatPlatformCopy, getActivePlatformProfile } from '../platform/PlatformProfile';
 import iconWanjian from '../assets/icon-wanjian.jpg';
 import iconTianjian from '../assets/icon-tianjian.jpg';
 import iconHulu from '../assets/icon-hulu.jpg';
@@ -74,7 +74,10 @@ import {
   getEffectiveForgeSuccessRate,
 } from '../game/EquipmentData';
 import { PLAYABLE_HEROES, type PlayableHeroDef, type PlayableHeroId } from '../game/PlayableHeroData';
-import type { InRunUpgradeCard } from '../game/InRunLevelSystem';
+import {
+  resolveInRunUpgradeCardForPlatform,
+  type InRunUpgradeCard,
+} from '../game/InRunLevelSystem';
 import type { TutorialStepDef } from '../game/TutorialDirector';
 import { CRAFT_MATERIAL_MAP, type MaterialId } from '../game/AlchemyCraftData';
 import {
@@ -618,6 +621,7 @@ export class HudController {
   private shopPreviewSpinOn = false;
   private shopPreviewZoomed = false;
   private shopPreviewFullscreenOn = false;
+  private shopOpenedFrom360Direct = false;
   private shopPreviewActivePreset = 'front';
   private lastTelemetryDeg = -1;
   private lastTelemetryZoomPct = -1;
@@ -1136,8 +1140,16 @@ export class HudController {
       e.stopPropagation();
       this.setShopPreviewFullscreen(!this.shopPreviewFullscreenOn);
     });
+    document.querySelector<HTMLButtonElement>('#btn-shop-preview-toggle')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.setShopPreviewFullscreen(!this.shopPreviewFullscreenOn);
+    });
     this.previewFsCloseBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (this.isMobileUi() && this.shopPreviewFullscreenOn && !this.shopOpenedFrom360Direct) {
+        this.setShopPreviewFullscreen(false);
+        return;
+      }
       this.closeShop();
     });
     for (const btn of this.previewPresetBtns) {
@@ -1456,6 +1468,7 @@ export class HudController {
     });
 
     this.lolToggleBtn.addEventListener('click', () => {
+      if (this.isMobileUi()) return;
       const isLol = this.callbacks.onToggleLolMode();
       this.lolToggleBtn.textContent = isLol ? '联盟鼠标' : '经典WASD';
       this.lolToggleBtn.classList.toggle('active-mode', isLol);
@@ -1792,13 +1805,16 @@ export class HudController {
   showInRunLevelUpModal(level: number, choices: InRunUpgradeCard[]): void {
     this.inRunLvBadge.textContent = `局内突破 · 升至 Lv.${level}`;
     this.inRunLvGrid.innerHTML = '';
-    for (const card of choices) {
+    const isMob = this.isMobileUi();
+    for (const rawCard of choices) {
+      const card = resolveInRunUpgradeCardForPlatform(rawCard);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'inrun-lv-choice';
       btn.style.setProperty('--card-accent', card.accentHex);
+      const tagText = isMob ? card.badge : `[${card.slot}] ${card.badge}`;
       btn.innerHTML = `
-        <span class="inrun-lv-choice-tag">[${card.slot}] ${card.badge}</span>
+        <span class="inrun-lv-choice-tag">${tagText}</span>
         <span class="inrun-lv-choice-title">${card.title}</span>
         <span class="inrun-lv-choice-desc">${card.desc}</span>
       `;
@@ -1904,7 +1920,7 @@ export class HudController {
       return;
     }
     this.tutGuideTitle.textContent = `✦ ${step.title} (+◆${step.rewardJade})`;
-    this.tutGuideText.textContent = step.prompt;
+    this.tutGuideText.textContent = formatPlatformCopy(step.prompt);
     this.tutorialGuidePill.classList.add('visible');
   }
 
@@ -2045,7 +2061,7 @@ export class HudController {
         </div>
         <div class="tw-name">${fl.name}</div>
         <div class="tw-affix" style="color:${affix.colorHex}">词缀：${affix.name}</div>
-        <div class="tw-sub">${fl.subtitle}</div>
+        <div class="tw-sub">${formatPlatformCopy(fl.subtitle)}</div>
         <div class="tw-foot">
           <span class="dg-power ${metPower ? 'met' : 'warn'}">推荐 ${fl.recommendedPower}</span>
           <button type="button" class="xianxia-btn primary tw-enter-btn">${stars > 0 ? `再战 ◆+${fl.repeatJade}` : `首通 ◆+${fl.firstClearJade}`}</button>
@@ -2067,8 +2083,8 @@ export class HudController {
           <strong>${p.name}</strong>
           <span>${p.tag}</span>
         </div>
-        <div class="rl-res-box"><b>${p.res2Title}</b><span>${p.res2Desc}</span></div>
-        <div class="rl-res-box prime"><b>${p.res3Title}</b><span>${p.res3Desc}</span></div>
+        <div class="rl-res-box"><b>${p.res2Title}</b><span>${formatPlatformCopy(p.res2Desc)}</span></div>
+        <div class="rl-res-box prime"><b>${p.res3Title}</b><span>${formatPlatformCopy(p.res3Desc)}</span></div>
       </div>`,
     ).join('');
 
@@ -2416,6 +2432,7 @@ export class HudController {
     if (cat) this.activeShopCategory = cat;
     this.shopPreviewSpinOn = false;
     this.shopPreviewZoomed = false;
+    this.shopOpenedFrom360Direct = fullscreen;
     this.pendingTryOnTrigger = null;
     this.shopOverlay.classList.add('visible');
     this.appRoot.classList.add('shop-preview-open');
@@ -2532,7 +2549,16 @@ export class HudController {
         : '近景看脸';
     this.shopPreviewZoomBtn.classList.toggle('active', this.shopPreviewZoomed);
     this.shopPreviewResetBtn.textContent = mob ? '恢复' : '恢复已穿';
-    this.previewFsBtn.textContent = this.shopPreviewFullscreenOn ? '◧ 藏宝阁' : '⛶ 全屏360°';
+    this.previewFsBtn.textContent = this.shopPreviewFullscreenOn
+      ? mob
+        ? '◧ 返回清单'
+        : '◧ 藏宝阁'
+      : mob
+        ? '⛶ 360°鉴赏'
+        : '⛶ 全屏360°';
+    if (mob) {
+      this.previewFsCloseBtn.textContent = this.shopOpenedFrom360Direct ? '✕ 返回' : '返回清单';
+    }
     this.previewBarSpinBtn.classList.toggle('active', this.shopPreviewSpinOn);
     this.previewBarSpinBtn.textContent = this.shopPreviewSpinOn ? '自转:开' : '自转';
   }
@@ -2558,7 +2584,7 @@ export class HudController {
     tone: 'info' | 'gold' | 'warn' | 'err' = 'info',
     durationMs = 2800,
   ): void {
-    const clean = text.trim();
+    const clean = formatPlatformCopy(text).trim();
     if (!clean) return;
     this.mobileNotifyCurrentText = clean;
     this.mobileNotifyIcon.textContent =
@@ -2614,11 +2640,12 @@ export class HudController {
   }
 
   showCampToast(text: string, ok: boolean): void {
+    const clean = formatPlatformCopy(text);
     if (this.isMobileUi()) {
-      this.showMobileNotify(text, ok ? 'info' : 'err', 2400);
+      this.showMobileNotify(clean, ok ? 'info' : 'err', 2400);
       return;
     }
-    this.campToastEl.textContent = text;
+    this.campToastEl.textContent = clean;
     this.campToastEl.classList.toggle('err', !ok);
     this.campToastEl.classList.add('visible');
     if (this.campToastTimer !== null) {
@@ -2710,7 +2737,7 @@ export class HudController {
         <span class="dlg-seal">${line.seal}</span>
         <div class="dlg-bubble">
           <div class="dlg-speaker">${line.speaker}</div>
-          <div class="dlg-text">${line.text}</div>
+          <div class="dlg-text">${formatPlatformCopy(line.text)}</div>
         </div>
       </div>`,
       )
@@ -2720,7 +2747,7 @@ export class HudController {
     this.selectedDialogueChoiceId = choices[0]?.id;
     this.dlgChoices.innerHTML = '';
     this.dlgChoices.style.display = choices.length > 0 ? 'grid' : 'none';
-    this.dlgTip.textContent = dlg.tipText ?? '阅毕战前秘报，点击确认即刻入阵对决';
+    this.dlgTip.textContent = formatPlatformCopy(dlg.tipText ?? '阅毕战前秘报，点击确认即刻入阵对决');
     this.dlgConfirmBtn.textContent = dlg.confirmLabel ?? '确定 · 拔剑开战';
 
     const syncHeroChoiceReply = (choice: EpisodeChoiceDef | undefined, animate: boolean) => {
@@ -2729,7 +2756,7 @@ export class HudController {
       const targetLine = heroLines.length > 0 ? heroLines[heroLines.length - 1] : null;
       const txtEl = targetLine?.querySelector<HTMLElement>('.dlg-text');
       if (targetLine && txtEl) {
-        txtEl.textContent = choice.heroReply;
+        txtEl.textContent = formatPlatformCopy(choice.heroReply);
         if (animate) {
           targetLine.classList.remove('dlg-line-flash');
           void targetLine.offsetWidth;
@@ -2747,7 +2774,7 @@ export class HudController {
       btn.type = 'button';
       btn.className = `dlg-choice-card${idx === 0 ? ' active' : ''}`;
       btn.dataset.choiceId = choice.id;
-      const hintHtml = choice.storyHint ? `<div class="dlg-choice-hint">${choice.storyHint}</div>` : '';
+      const hintHtml = choice.storyHint ? `<div class="dlg-choice-hint">${formatPlatformCopy(choice.storyHint)}</div>` : '';
       const alignTag =
         dlg.mode === 'preStage'
           ? choice.alignment === 'heart' || idx === 1
@@ -2781,7 +2808,9 @@ export class HudController {
       this.renderHeroPickerInto(this.dlgHeroPicker, this.saveStore, false);
       const curTal = this.saveStore.getEquippedTalisman();
       this.dlgTalismanPicker.classList.add('visible');
-      this.dlgTalismanPicker.innerHTML = '<span class="dlg-tal-label">随身法宝 [T]：</span>';
+      const dlgTalLabel =
+        getActivePlatformProfile().dlgTalismanLabel ?? (this.isMobileUi() ? '随身法宝：' : '随身法宝 [T]：');
+      this.dlgTalismanPicker.innerHTML = `<span class="dlg-tal-label">${dlgTalLabel}</span>`;
       for (const t of TALISMAN_DEFS) {
         const b = document.createElement('button');
         b.type = 'button';
@@ -2848,8 +2877,9 @@ export class HudController {
     const realm = getSwordRealm(store.getTotalStars());
     const power = computeCombatPower(realm.hpBonus, realm.dmgMult, stats);
 
+    const isMob = this.isMobileUi();
     this.shopJadeBalance.textContent = `◆ ${jade} 灵石`;
-    this.shopPowerPill.textContent = `剑道战力 ${power}`;
+    this.shopPowerPill.textContent = isMob ? `战力 ${power}` : `剑道战力 ${power}`;
 
     const totalHp = realm.hpBonus + stats.maxHpBonus;
     const totalAtkPct = Math.round((realm.dmgMult * stats.dmgMult - 1) * 100);
@@ -2861,23 +2891,39 @@ export class HudController {
     if (stats.parryReflectBonus > 0) extras.push(`弹反反伤+${Math.round(stats.parryReflectBonus * 100)}%`);
     if (stats.killHealPct > 0) extras.push(`斩敌回血${Math.round(stats.killHealPct * 100)}%`);
     if (stats.bossDmgMult > 1.001) extras.push(`精英/首领+${Math.round((stats.bossDmgMult - 1) * 100)}%`);
-    this.shopPowerSummary.textContent = `总加护：气血+${totalHp} · 剑伤+${totalAtkPct}% · 暴击${critPct}% · 减伤${reducePct}%${extras.length ? ` · ${extras.join(' · ')}` : ''}`;
+    this.shopPowerSummary.textContent = isMob
+      ? `加护：血+${totalHp} · 伤+${totalAtkPct}% · 暴${critPct}% · 减${reducePct}%`
+      : `总加护：气血+${totalHp} · 剑伤+${totalAtkPct}% · 暴击${critPct}% · 减伤${reducePct}%${extras.length ? ` · ${extras.join(' · ')}` : ''}`;
 
     // v1.70 Gear Set Resonance Strip (显示已激活套装件数与2件/3件效果)
     if (baseStats.activeSets.length > 0) {
       this.shopSetBonusBar.classList.add('visible');
       this.shopSetBonusBar.innerHTML = baseStats.activeSets
-        .map(
-          (st) => `
+        .map((st) => {
+          const b2 = formatPlatformCopy(st.def.bonus2Desc);
+          const b3 = formatPlatformCopy(st.def.bonus3Desc);
+          if (isMob) {
+            const activeTip = st.threePieceActive
+              ? `${st.def.bonus3Title}生效`
+              : st.twoPieceActive
+                ? `${st.def.bonus2Title}生效`
+                : `再配${2 - st.count}件激活`;
+            return `
+              <div class="set-chip-box set-chip-compact" style="border-color:${st.def.accentHex}66" title="[2件] ${st.def.bonus2Title}：${b2}\n[3件] ${st.def.bonus3Title}：${b3}">
+                <span class="set-chip-head" style="color:${st.def.accentHex}">✦ ${st.def.name} (${st.count}/3)</span>
+                <span class="set-chip-line${st.twoPieceActive ? ' active' : ''}">${activeTip}</span>
+              </div>`;
+          }
+          return `
           <div class="set-chip-box" style="border-color:${st.def.accentHex}66">
             <div class="set-chip-head" style="color:${st.def.accentHex}">
               <span>✦ ${st.def.name}</span>
               <span>(${st.count}/3)</span>
             </div>
-            <div class="set-chip-line${st.twoPieceActive ? ' active' : ''}">[2件] ${st.def.bonus2Title}：${st.def.bonus2Desc}</div>
-            <div class="set-chip-line${st.threePieceActive ? ' active' : ''}">[3件] ${st.def.bonus3Title}：${st.def.bonus3Desc}</div>
-          </div>`,
-        )
+            <div class="set-chip-line${st.twoPieceActive ? ' active' : ''}">[2件] ${st.def.bonus2Title}：${b2}</div>
+            <div class="set-chip-line${st.threePieceActive ? ' active' : ''}">[3件] ${st.def.bonus3Title}：${b3}</div>
+          </div>`;
+        })
         .join('');
     } else {
       this.shopSetBonusBar.classList.remove('visible');
@@ -2890,12 +2936,24 @@ export class HudController {
     const wpnLv = store.getEquippedWeaponForgeLevel();
     const wpnLuck = store.getForgeLuck(store.data.equipped.weapon);
     const nextRatePct = Math.round(getEffectiveForgeSuccessRate(wpnLv, wpnLuck) * 100);
-    this.shopForgeProtectBar.innerHTML = `
+    const hideForgeBar = isMob && (this.activeShopCategory === 'skin' || this.activeShopCategory === 'bag');
+    this.shopForgeProtectBar.classList.toggle('hidden-empty', hideForgeBar);
+    this.shopForgeProtectBar.classList.toggle('is-hidden', hideForgeBar);
+    this.shopForgeProtectBar.style.display = hideForgeBar ? 'none' : '';
+    this.shopForgeProtectBar.innerHTML = isMob
+      ? `
+      <label class="shop-forge-protect-toggle">
+        <input type="checkbox" id="chk-forge-protect" ${protectOn ? 'checked' : ''} />
+        <span>☁ 羊脂保底(${yangzhiQty})</span>
+      </label>
+      <span class="forge-short-meta">主剑+${wpnLv} · ${nextRatePct}%</span>
+    `
+      : `
       <label class="shop-forge-protect-toggle">
         <input type="checkbox" id="chk-forge-protect" ${protectOn ? 'checked' : ''} />
         <span>☁ 祥云羊脂保底（余 ${yangzhiQty}）</span>
       </label>
-      <span>淬炼上限 <b>+${MAX_FORGE_LEVEL}</b> · +7/+10 觉醒神兵灵光 · 主剑当前 +${wpnLv}（下级成功率 ${nextRatePct}% · 幸运 ${wpnLuck}%）</span>
+      <span>主剑 +${wpnLv} · 成功率 ${nextRatePct}% · 幸运 ${wpnLuck}% · 上限 +${MAX_FORGE_LEVEL}</span>
     `;
     this.shopForgeProtectBar.querySelector('#chk-forge-protect')?.addEventListener('change', (e) => {
       const checked = (e.target as HTMLInputElement).checked;
@@ -2912,11 +2970,19 @@ export class HudController {
 
     this.shopTabsEl.innerHTML = '';
     const categories: EquipCategory[] = ['weapon', 'armor', 'relic', 'skin'];
+    const mobileTabLabels: Record<EquipCategory, string> = {
+      weapon: '仙剑',
+      armor: '玄甲',
+      relic: '灵宝',
+      skin: '外观',
+    };
     for (const cat of categories) {
       const tab = document.createElement('button');
       tab.type = 'button';
       tab.className = `shop-tab${cat === this.activeShopCategory ? ' active' : ''}`;
-      tab.innerHTML = `<strong>${CATEGORY_LABELS[cat]}</strong><span>${store.getEquippedItemName(cat)}</span>`;
+      tab.innerHTML = isMob
+        ? `<strong>${mobileTabLabels[cat]}</strong>`
+        : `<strong>${CATEGORY_LABELS[cat]}</strong><span>${store.getEquippedItemName(cat)}</span>`;
       tab.addEventListener('click', () => {
         this.activeShopCategory = cat;
         this.shopGridEl.scrollTop = 0;
@@ -2928,7 +2994,9 @@ export class HudController {
     const bagTab = document.createElement('button');
     bagTab.type = 'button';
     bagTab.className = `shop-tab bag-tab${this.activeShopCategory === 'bag' ? ' active' : ''}`;
-    bagTab.innerHTML = `<strong>打宝背包</strong><span>${inventory.length}/${MAX_INVENTORY_SIZE}</span>`;
+    bagTab.innerHTML = isMob
+      ? `<strong>背囊</strong><span>${inventory.length}</span>`
+      : `<strong>打宝背包</strong><span>${inventory.length}/${MAX_INVENTORY_SIZE}</span>`;
     bagTab.addEventListener('click', () => {
       this.activeShopCategory = 'bag';
       this.shopGridEl.scrollTop = 0;
@@ -3150,6 +3218,9 @@ export class HudController {
             this.previewBagUid = item.uid;
             this.pendingTryOnTrigger = { category: item.category, itemId: item.uid };
             this.renderShopModal();
+            if (isMob && window.innerHeight > window.innerWidth && window.innerWidth < 680) {
+              this.setShopPreviewFullscreen(true);
+            }
           });
           card.querySelector('[data-bag-act="equip"]')?.addEventListener('click', () => {
             const ok = this.callbacks.onEquipRolled(item.uid);
@@ -3233,10 +3304,13 @@ export class HudController {
           item.category === 'skin'
             ? ''
             : lv >= MAX_FORGE_LEVEL
-              ? '<span class="shop-done-lbl max">满阶 +5</span>'
+              ? `<span class="shop-done-lbl max">满阶 +${MAX_FORGE_LEVEL}</span>`
               : `<button type="button" class="shop-act-btn forge${canAffordForge ? '' : ' locked'}" data-act="upgrade" data-id="${item.id}"${canAffordForge ? '' : ' disabled'}>淬炼 ◆${forgeCost}</button>`;
         actionsHtml = `${tryOnBtn}${equipBtn}${forgeBtn}`;
       }
+
+      const compactStatLine = item.category !== 'skin' ? formatCompactItemStats(item.stats) : '';
+      const statLineHtml = compactStatLine ? `<div class="shop-card-stats">${compactStatLine}</div>` : '';
 
       card.innerHTML = `
         <div class="shop-card-top">
@@ -3248,7 +3322,8 @@ export class HudController {
           ${swatchHtml}
           <div class="shop-card-name">${item.name}</div>
         </div>
-        <div class="shop-card-desc">${item.desc}</div>
+        ${statLineHtml}
+        <div class="shop-card-desc">${formatPlatformCopy(item.desc)}</div>
         <div class="shop-card-actions">${actionsHtml}</div>
       `;
 
@@ -3274,6 +3349,9 @@ export class HudController {
             e.stopPropagation();
             applyCardPreview(id);
             this.renderShopModal();
+            if (isMob && window.innerHeight > window.innerWidth && window.innerWidth < 680) {
+              this.setShopPreviewFullscreen(true);
+            }
             return;
           }
           if (act === 'buy') {
@@ -3473,7 +3551,9 @@ export class HudController {
   setWheelForced(enabled: boolean): void {
     this.wheelForced = enabled;
     this.appRoot.classList.toggle('force-wheel', enabled);
-    this.wheelToggleBtn.textContent = enabled ? '键鼠' : '轮盘';
+    if (!this.isMobileUi()) {
+      this.wheelToggleBtn.textContent = enabled ? '键鼠' : '轮盘';
+    }
     this.wheelToggleBtn.classList.toggle('active-mode', enabled);
   }
 
@@ -3627,22 +3707,24 @@ export class HudController {
   }
 
   showStageBanner(kicker: string, title: string, duration = 2.6): void {
+    const cleanTitle = formatPlatformCopy(title);
     if (this.isMobileUi()) {
-      this.showMobileNotify(`${kicker} · ${title}`, 'gold', Math.round(duration * 1000));
+      this.showMobileNotify(`${kicker} · ${cleanTitle}`, 'gold', Math.round(duration * 1000));
       return;
     }
     this.stageBannerKicker.textContent = kicker;
-    this.stageBannerTitle.textContent = title;
+    this.stageBannerTitle.textContent = cleanTitle;
     this.stageBanner.classList.add('visible');
     this.stageBannerTimer = duration;
   }
 
   showSubtitle(line: string, duration = 3.2): void {
+    const clean = formatPlatformCopy(line);
     if (this.isMobileUi()) {
-      this.showMobileNotify(line, 'info', Math.round(duration * 1000));
+      this.showMobileNotify(clean, 'info', Math.round(duration * 1000));
       return;
     }
-    this.subtitleBanner.textContent = line;
+    this.subtitleBanner.textContent = clean;
     this.subtitleBanner.classList.add('visible');
     this.subtitleTimer = duration;
   }
@@ -3673,7 +3755,7 @@ export class HudController {
   spawnCallout(text: string, screenX: number, screenY: number, kind: 'dmg' | 'crit' | 'parry' | 'heal' | 'info'): void {
     const el = document.createElement('div');
     el.className = `callout callout-${kind}`;
-    el.textContent = text;
+    el.textContent = formatPlatformCopy(text);
     el.style.left = `${clamp(screenX, 60, window.innerWidth - 60)}px`;
     el.style.top = `${clamp(screenY, 70, window.innerHeight - 90)}px`;
     this.calloutContainer.appendChild(el);
@@ -3815,7 +3897,7 @@ export class HudController {
         card.innerHTML = `
           <span class="bl-tag">${b.tag}</span>
           <strong class="bl-name">${b.name}</strong>
-          <span class="bl-desc">${b.desc}</span>
+          <span class="bl-desc">${formatPlatformCopy(b.desc)}</span>
         `;
         card.addEventListener('click', () => {
           this.selectedBlessingId = b.id;
@@ -4471,9 +4553,9 @@ export class HudController {
     resumeLabel?: string,
     miniGoalText?: string,
   ): void {
-    this.worldGuideGoal.textContent = title;
-    this.worldGuideDir.textContent = dirText;
-    this.worldGuideHowto.textContent = howto;
+    this.worldGuideGoal.textContent = formatPlatformCopy(title);
+    this.worldGuideDir.textContent = formatPlatformCopy(dirText);
+    this.worldGuideHowto.textContent = formatPlatformCopy(howto);
     const rawMini = (miniGoalText ?? title.replace(/^[^·]+·\s*/, '')).trim();
     const compactMini = rawMini
       .replace(/^点亮锚点\s*·\s*/, '')
@@ -4496,7 +4578,7 @@ export class HudController {
     if (!this.guideCompactPref && !this.isMobileUi()) {
       this.setWorldGuideCollapsed(false);
     }
-    this.worldGuideHowto.textContent = summaryText;
+    this.worldGuideHowto.textContent = formatPlatformCopy(summaryText);
     this.worldGuideCard.classList.add('next-pulse');
     if (this.worldGuidePulseTimer !== null) window.clearTimeout(this.worldGuidePulseTimer);
     this.worldGuidePulseTimer = window.setTimeout(() => {
@@ -4510,16 +4592,17 @@ export class HudController {
       this.worldInteractBtn.classList.remove('visible');
       return;
     }
-    this.worldInteractLabel.textContent = label;
+    this.worldInteractLabel.textContent = formatPlatformCopy(label);
     this.worldInteractBtn.classList.add('visible');
   }
 
   showWorldToast(text: string, ok = true, durationMs = 2800): void {
+    const clean = formatPlatformCopy(text);
     if (this.isMobileUi()) {
-      this.showMobileNotify(text, ok ? 'info' : 'err', durationMs);
+      this.showMobileNotify(clean, ok ? 'info' : 'err', durationMs);
       return;
     }
-    this.worldToastEl.textContent = text;
+    this.worldToastEl.textContent = clean;
     this.worldToastEl.classList.toggle('err', !ok);
     this.worldToastEl.classList.add('visible');
     if (this.worldToastTimer !== null) window.clearTimeout(this.worldToastTimer);

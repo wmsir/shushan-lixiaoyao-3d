@@ -145,22 +145,22 @@ export class ShowcaseStage {
     // with the ShushanArena courtyard floor (y = 0.0) at any pitch including top-down +0.72 rad.
     const whiteJadeMat = new THREE.MeshStandardMaterial({
       map: jadeTex,
-      color: '#e8f3ef',
-      roughness: 0.34,
+      color: '#cbe0dc',
+      roughness: 0.42,
       metalness: 0.14,
-      emissive: new THREE.Color('#18363c'),
-      emissiveIntensity: 0.24,
+      emissive: new THREE.Color('#143038'),
+      emissiveIntensity: 0.14,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
     const carvedJadeSideMat = new THREE.MeshStandardMaterial({
       map: jadeTex,
-      color: '#c4dbd6',
-      roughness: 0.44,
+      color: '#acc8c4',
+      roughness: 0.48,
       metalness: 0.18,
-      emissive: new THREE.Color('#122830'),
-      emissiveIntensity: 0.22,
+      emissive: new THREE.Color('#10242c'),
+      emissiveIntensity: 0.14,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
@@ -323,8 +323,8 @@ export class ShowcaseStage {
           // Compass ticks
           float ticks = step(0.84, cos(a * 32.0 - uTime * 0.2)) * smoothstep(0.025, 0.005, abs(r - 0.90));
 
-          // Soft ambient jade radiance across dais surface
-          float softGlow = smoothstep(0.98, 0.18, r) * 0.14;
+          // Soft restrained jade radiance across dais surface (keeps hero gown & boots crisp!)
+          float softGlow = smoothstep(0.98, 0.20, r) * 0.08;
 
           float lineMask = clamp(
             rOuter + rMid * 0.82 + rInner * 0.90 + octLine * 0.85 +
@@ -334,8 +334,8 @@ export class ShowcaseStage {
           );
           float pulse = 0.86 + 0.14 * sin(uTime * 2.2 - r * 5.0);
           vec3 col = mix(uAccent, uRim, smoothstep(0.32, 0.92, r) * 0.72 + rOuter * 0.35);
-          float alpha = (lineMask * 0.64 + softGlow) * pulse * (0.84 + uFlourish * 0.32);
-          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.92));
+          float alpha = (lineMask * 0.56 + softGlow) * pulse * (0.82 + uFlourish * 0.30);
+          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.78));
         }
       `,
     });
@@ -346,29 +346,39 @@ export class ShowcaseStage {
     runeDisc.renderOrder = 3;
     this.pedestalSpinGroup.add(runeDisc);
 
-    // 16 Glowing Translucent Jade-Gold Lotus Petals ringing the pedestal edge cleanly above y = 0.0
-    const petalGeo = new THREE.ConeGeometry(0.18, 0.42, 5);
-    petalGeo.translate(0, 0.15, 0);
+    // 16 Gracefully Curved Translucent Jade-Gold Lotus Petals ringing the pedestal smoothly (zero sharp spikes!)
+    const petalShape = new THREE.Shape();
+    petalShape.moveTo(0, 0);
+    petalShape.bezierCurveTo(0.16, 0.08, 0.17, 0.24, 0.0, 0.36);
+    petalShape.bezierCurveTo(-0.17, 0.24, -0.16, 0.08, 0, 0);
+    const petalGeo = new THREE.ExtrudeGeometry(petalShape, {
+      depth: 0.018,
+      bevelEnabled: true,
+      bevelThickness: 0.008,
+      bevelSize: 0.008,
+      bevelSegments: 2,
+    });
+    petalGeo.translate(0, 0.0, -0.009);
     this.lotusPetalMat = new THREE.MeshStandardMaterial({
-      color: '#dff8f0',
+      color: '#c8ebe4',
       emissive: this.accentColor.clone(),
-      emissiveIntensity: 0.44,
-      roughness: 0.26,
-      metalness: 0.26,
+      emissiveIntensity: 0.28,
+      roughness: 0.32,
+      metalness: 0.22,
       transparent: true,
-      opacity: 0.86,
+      opacity: 0.82,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
     this.lotusOuterMat = new THREE.MeshStandardMaterial({
-      color: '#f7e4b6',
+      color: '#e8d09e',
       emissive: this.rimColor.clone(),
-      emissiveIntensity: 0.38,
-      roughness: 0.28,
-      metalness: 0.52,
+      emissiveIntensity: 0.24,
+      roughness: 0.32,
+      metalness: 0.48,
       transparent: true,
-      opacity: 0.84,
+      opacity: 0.78,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -377,13 +387,13 @@ export class ShowcaseStage {
     for (let i = 0; i < 16; i++) {
       const isOuter = i % 2 === 1;
       const a = (i / 16) * Math.PI * 2;
-      const rad = isOuter ? 1.24 : 1.12;
+      const rad = isOuter ? 1.15 : 1.06;
       const petal = new THREE.Mesh(petalGeo, isOuter ? this.lotusOuterMat : this.lotusPetalMat);
-      petal.scale.set(isOuter ? 1.06 : 0.92, isOuter ? 1.02 : 0.88, 0.24);
-      petal.position.set(Math.sin(a) * rad, isOuter ? 0.015 : 0.034, Math.cos(a) * rad);
+      petal.scale.set(isOuter ? 1.02 : 0.88, isOuter ? 0.96 : 0.82, 1.0);
+      petal.position.set(Math.sin(a) * rad, isOuter ? 0.008 : 0.022, Math.cos(a) * rad);
       petal.rotation.order = 'YXZ';
       petal.rotation.y = a;
-      petal.rotation.x = isOuter ? 1.06 : 0.88;
+      petal.rotation.x = isOuter ? 1.18 : 1.02;
       petal.renderOrder = 2;
       this.pedestalSpinGroup.add(petal);
     }
@@ -873,8 +883,8 @@ export class ShowcaseStage {
     this.pedestalSpinGroup.rotation.y += clampedDt * (0.24 + this.flourishMix * 1.15);
     this.runeDiscMat.uniforms.uTime.value = elapsed;
     this.runeDiscMat.uniforms.uFlourish.value = this.flourishMix;
-    this.lotusPetalMat.emissiveIntensity = 0.42 + 0.12 * Math.sin(elapsed * 2.1) + this.flourishMix * 0.30;
-    this.lotusOuterMat.emissiveIntensity = 0.36 + 0.10 * Math.cos(elapsed * 1.8) + this.flourishMix * 0.24;
+    this.lotusPetalMat.emissiveIntensity = 0.26 + 0.08 * Math.sin(elapsed * 2.1) + this.flourishMix * 0.24;
+    this.lotusOuterMat.emissiveIntensity = 0.22 + 0.07 * Math.cos(elapsed * 1.8) + this.flourishMix * 0.20;
 
     // 2. Layered cloud sea skirt & drifting puffs
     for (const cl of this.cloudLayers) {

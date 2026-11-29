@@ -122,8 +122,10 @@ import {
   BOSS_MECHANIC_META,
   buildTetherVisuals,
   createBossMechanicRuntime,
+  disposeAllBossMechanicVisuals,
   disposeBossMechanicVisuals,
   getBossMechanicForStage,
+  getLiveBossMechanicVisualCount,
   updateTetherBeamTransform,
   type BossMechanicRuntime,
 } from './BossMechanics';
@@ -404,7 +406,7 @@ export class Game {
   private readonly tutorialDirector = new TutorialDirector();
   private inRunLevel: InRunUpgradeState = createInitialInRunState();
   private pendingLevelUpPause = false;
-  private activeBossMechanic: BossMechanicRuntime | null = null;
+  private readonly bossMechanics = new Map<number, BossMechanicRuntime>();
   private activeWeeklyRealm: WeeklyRealmDef | null = null;
   private readonly extraPeers = new Map<string, PeerHeroState>();
   private readonly worldBossDamageByHero = new Map<string, number>();
@@ -620,7 +622,7 @@ export class Game {
         this.mp.leave();
         this.clearPeerHero();
         this.hud.setMpHudBadge('');
-        this.hud.setHeroName('李逍遥');
+        this.hud.setHeroName(this.getActiveHeroDef().name);
         this.blessings = createEmptyBlessings();
         this.startNewRun(false, stageId, false, false);
       },
@@ -674,7 +676,7 @@ export class Game {
         this.mp.leave();
         this.clearPeerHero();
         this.hud.setMpHudBadge('');
-        this.hud.setHeroName('李逍遥');
+        this.hud.setHeroName(this.getActiveHeroDef().name);
         this.blessings = createEmptyBlessings();
         this.startNewRun(false, stageId, false, false);
       },
@@ -744,7 +746,7 @@ export class Game {
         this.clearPeerHero();
         this.hud.setMpHudBadge('');
         this.hud.setMpLobbyStatus('', false, false);
-        this.hud.setHeroName('李逍遥');
+        this.hud.setHeroName(this.getActiveHeroDef().name);
         this.enterTitleMode();
       },
       onToggleMute: () => {
@@ -2418,20 +2420,20 @@ export class Game {
       fogHex = '#a45238';
       fogDensity = 0.0062;
     } else if (biome === 'celestial_sanctum') {
-      bgHex = '#7ebce0';
-      fogHex = '#bce4f6';
-      fogDensity = 0.0044;
+      bgHex = '#6e649c';
+      fogHex = '#9e92c8';
+      fogDensity = 0.0046;
     } else if (biome === 'astral_void') {
-      bgHex = '#384c88';
-      fogHex = '#5874b6';
-      fogDensity = 0.0054;
+      bgHex = '#2a4678';
+      fogHex = '#4874b0';
+      fogDensity = 0.0052;
     } else if (chDef) {
       // Blend chapter mood with luminous Honor-of-Kings sunlit horizon so vistas stay vivid
-      const cBg = new THREE.Color(chDef.bgHex).lerp(new THREE.Color('#6ea8c4'), 0.68);
-      const cFog = new THREE.Color(chDef.fogHex).lerp(new THREE.Color('#8ec4d4'), 0.72);
+      const cBg = new THREE.Color(chDef.bgHex).lerp(new THREE.Color('#6ea8c4'), 0.62);
+      const cFog = new THREE.Color(chDef.fogHex).lerp(new THREE.Color('#8ec4d4'), 0.66);
       bgHex = '#' + cBg.getHexString();
       fogHex = '#' + cFog.getHexString();
-      fogDensity = 0.0052;
+      fogDensity = 0.0050;
     }
 
     const bgColor = new THREE.Color(bgHex);
@@ -2620,7 +2622,7 @@ export class Game {
     this.clearPeerHero();
     this.hud.setMpHudBadge('');
     this.hud.setMpLobbyStatus('', false, false);
-    this.hud.setHeroName('李逍遥');
+    this.hud.setHeroName(this.getActiveHeroDef().name);
     this.clearCombatEntities();
     this.activeDungeon = null;
     this.activeTowerFloor = null;
@@ -2734,7 +2736,7 @@ export class Game {
     this.clearPeerHero();
     this.hud.setMpHudBadge('');
     this.hud.setMpLobbyStatus('', false, false);
-    this.hud.setHeroName('李逍遥');
+    this.hud.setHeroName(this.getActiveHeroDef().name);
     this.clearCombatEntities();
     this.setCampNpcsVisible(false);
     this.activeDungeon = null;
@@ -2870,7 +2872,9 @@ export class Game {
       } else {
         this.worldEventExpireTimer -= dt;
         if (this.worldEventExpireTimer <= 0) {
-          this.vfx.spawnShockRing(goblin.pos, new THREE.Color(2.2, 1.8, 0.5), 0.3, 3.0, 0.4);
+          this.vfx.spawnShockRing(goblin.pos, new THREE.Color(1.4, 1.15, 0.4), 0.3, 3.0, 0.4);
+          goblin.telegraph?.dispose();
+          goblin.telegraph = null;
           this.scene.remove(goblin.rig.root);
           const idx = this.enemies.indexOf(goblin);
           if (idx >= 0) this.enemies.splice(idx, 1);
@@ -3662,7 +3666,8 @@ export class Game {
       wpName = wp.name;
     }
 
-    this.vfx.spawnShockRing(this.hero.pos, new THREE.Color(0.45, 2.2, 2.35), 0.3, 2.8, 0.38);
+    this.clearTransientCombatEffects(false);
+    this.vfx.spawnShockRing(this.hero.pos, new THREE.Color(0.45, 1.3, 1.35), 0.3, 2.8, 0.38);
     this.hero.pos.copy(dest);
     this.arena.constrainPosition(this.hero.pos, this.hero.radius);
     this.hero.rig.root.position.set(this.hero.pos.x, this.mountMode !== 'none' ? this.hero.rig.root.position.y : 0, this.hero.pos.z);
@@ -3670,9 +3675,9 @@ export class Game {
     this.rmbMoveTarget = null;
     this.vfx.spawnBaguaArray({
       pos: this.hero.pos.clone(),
-      radius: 3.2,
-      color: new THREE.Color(0.45, 2.3, 2.2),
-      duration: 1.1,
+      radius: 3.0,
+      color: new THREE.Color(0.42, 1.25, 1.2),
+      duration: 1.0,
     });
     this.audio.playDodge(true);
     this.cameraRig.snapTo(this.hero.pos);
@@ -3753,7 +3758,7 @@ export class Game {
     this.mp.leave();
     this.clearPeerHero();
     this.hud.setMpHudBadge('');
-    this.hud.setHeroName('李逍遥');
+    this.hud.setHeroName(this.getActiveHeroDef().name);
     const dungeon = getDungeonDef(dungeonId);
     this.audio.unlock();
     this.clearCombatEntities();
@@ -3793,7 +3798,7 @@ export class Game {
     this.mp.leave();
     this.clearPeerHero();
     this.hud.setMpHudBadge('');
-    this.hud.setHeroName('李逍遥');
+    this.hud.setHeroName(this.getActiveHeroDef().name);
     const floor = getTowerFloorDef(floorNum);
     this.audio.unlock();
     this.clearCombatEntities();
@@ -3836,7 +3841,7 @@ export class Game {
     this.mp.leave();
     this.clearPeerHero();
     this.hud.setMpHudBadge('');
-    this.hud.setHeroName('李逍遥');
+    this.hud.setHeroName(this.getActiveHeroDef().name);
     this.audio.unlock();
     this.clearCombatEntities();
     this.activeDungeon = null;
@@ -3957,7 +3962,7 @@ export class Game {
         this.mp.leave();
         this.clearPeerHero();
         this.hud.setMpHudBadge('');
-        this.hud.setHeroName('李逍遥');
+        this.hud.setHeroName(this.getActiveHeroDef().name);
         this.blessings = createEmptyBlessings();
         this.startNewRun(false, targetStage, false, false);
         return true;
@@ -4401,31 +4406,150 @@ export class Game {
     this.rmbMoveTarget = null;
   }
 
-  private clearCombatEntities(): void {
+  private disposeObject3D(obj: THREE.Object3D): void {
+    obj.parent?.remove(obj);
+    this.scene.remove(obj);
+    obj.traverse((child) => {
+      const meshLike = child as THREE.Mesh;
+      if (meshLike.geometry) {
+        meshLike.geometry.dispose();
+      }
+      const mat = meshLike.material;
+      if (Array.isArray(mat)) {
+        for (const m of mat) m?.dispose();
+      } else if (mat) {
+        mat.dispose();
+      }
+    });
+  }
+
+  private cleanupBossMechanic(bossId: number, killClones = false): void {
+    const rt = this.bossMechanics.get(bossId);
+    if (!rt) return;
+    disposeBossMechanicVisuals(this.scene, rt);
+    if (killClones && rt.cloneEnemyIds.length > 0) {
+      for (const cid of rt.cloneEnemyIds) {
+        const clone = this.enemies.find((x) => x.id === cid && x.aiState !== 'dead');
+        if (clone) {
+          clone.telegraph?.dispose();
+          clone.telegraph = null;
+          clone.hp = 0;
+          clone.aiState = 'dead';
+          clone.stateTime = 0;
+          clone.deathTimer = 0;
+          clone.counterRing.visible = false;
+          clone.hpBarGroup.visible = false;
+        }
+      }
+    }
+    this.bossMechanics.delete(bossId);
+    this.syncBossMechanicBanner();
+  }
+
+  private disposeAllBossMechanics(): void {
+    for (const rt of this.bossMechanics.values()) {
+      disposeBossMechanicVisuals(this.scene, rt);
+    }
+    this.bossMechanics.clear();
+    disposeAllBossMechanicVisuals(this.scene);
+    this.hud.updateBossMechanicBanner(null);
+  }
+
+  private getDisplayedBossMechanic(): BossMechanicRuntime | null {
+    let bestActive: BossMechanicRuntime | null = null;
+    let bestActiveDist = Infinity;
+    let fallback: BossMechanicRuntime | null = null;
+    for (const rt of this.bossMechanics.values()) {
+      const boss = this.enemies.find((e) => e.id === rt.bossId && e.aiState !== 'dead');
+      if (!boss) continue;
+      if (!fallback) fallback = rt;
+      if (!rt.active) continue;
+      const dist = Math.hypot(boss.pos.x - this.hero.pos.x, boss.pos.z - this.hero.pos.z);
+      if (dist < bestActiveDist) {
+        bestActiveDist = dist;
+        bestActive = rt;
+      }
+    }
+    return bestActive ?? fallback;
+  }
+
+  private syncBossMechanicBanner(): void {
+    let chosen: { boss: EnemyEntity; rt: BossMechanicRuntime; dist: number } | null = null;
+    for (const [bossId, rt] of Array.from(this.bossMechanics.entries())) {
+      const boss = this.enemies.find((e) => e.id === bossId && e.aiState !== 'dead');
+      if (!boss) {
+        disposeBossMechanicVisuals(this.scene, rt);
+        this.bossMechanics.delete(bossId);
+        continue;
+      }
+      if (!rt.active) continue;
+      const dist = Math.hypot(boss.pos.x - this.hero.pos.x, boss.pos.z - this.hero.pos.z);
+      if (this.mode === 'world' && dist > 28) continue;
+      if (!chosen || dist < chosen.dist) {
+        chosen = { boss, rt, dist };
+      }
+    }
+    if (!chosen) {
+      this.hud.updateBossMechanicBanner(null);
+      return;
+    }
+    const { rt } = chosen;
+    const meta = BOSS_MECHANIC_META[rt.kind];
+    let pct = 100;
+    if (rt.kind === 'weakpoint_shield') {
+      pct = (rt.shieldHp / Math.max(1, rt.maxShieldHp)) * 100;
+    } else if (rt.kind === 'channel_tether') {
+      pct = (rt.tetherHp / Math.max(1, rt.tetherMaxHp)) * 100;
+    } else if (rt.kind === 'mirror_clones') {
+      const aliveClones = rt.cloneEnemyIds.filter((cid) =>
+        this.enemies.some((x) => x.id === cid && x.aiState !== 'dead'),
+      ).length;
+      pct = (aliveClones / Math.max(1, rt.cloneEnemyIds.length)) * 100;
+    }
+    this.hud.updateBossMechanicBanner({
+      active: true,
+      title: meta.name,
+      hint: meta.hint,
+      pct,
+      remainSec: rt.timer,
+      accentHex: meta.accentHex,
+    });
+  }
+
+  private clearTransientCombatEffects(clearDrops = false): void {
+    this.pendingLevelUpPause = false;
+    this.hud.hideInRunLevelUpModal();
     for (const e of this.enemies) {
       e.telegraph?.dispose();
-      this.scene.remove(e.rig.root);
+      e.telegraph = null;
     }
-    this.enemies = [];
     for (const p of this.projectiles) {
-      this.scene.remove(p.mesh);
+      this.disposeObject3D(p.mesh);
     }
     this.projectiles = [];
     for (const hz of this.hazards) {
       hz.telegraph.dispose();
     }
     this.hazards = [];
-    disposeBossMechanicVisuals(this.scene, this.activeBossMechanic);
-    this.activeBossMechanic = null;
-    this.hud.updateBossMechanicBanner(null);
+    this.disposeAllBossMechanics();
     for (const zm of this.swordMarkZones) {
-      this.scene.remove(zm.mesh);
-      zm.mesh.geometry.dispose();
-      (zm.mesh.material as THREE.Material).dispose();
+      this.disposeObject3D(zm.mesh);
     }
     this.swordMarkZones.length = 0;
+    if (clearDrops) {
+      this.vfx.clearAll();
+    } else {
+      this.vfx.clearTransient();
+    }
+  }
+
+  private clearCombatEntities(): void {
+    this.clearTransientCombatEffects(true);
+    for (const e of this.enemies) {
+      this.scene.remove(e.rig.root);
+    }
+    this.enemies = [];
     this.clearWorldEscort();
-    this.vfx.clearAll();
   }
 
   private spawnEnemy(
@@ -5097,13 +5221,12 @@ export class Game {
       const z = this.swordMarkZones[i];
       z.ttl -= dt;
       z.mesh.rotation.z += dt * 1.4;
+      (z.mesh.material as THREE.MeshBasicMaterial).opacity = 0.34 * clamp(z.ttl / 1.2, 0, 1);
       if (Math.hypot(h.pos.x - z.pos.x, h.pos.z - z.pos.z) <= z.radius) {
         inSwordMark = true;
       }
       if (z.ttl <= 0) {
-        this.scene.remove(z.mesh);
-        z.mesh.geometry.dispose();
-        (z.mesh.material as THREE.Material).dispose();
+        this.disposeObject3D(z.mesh);
         this.swordMarkZones.splice(i, 1);
       }
     }
@@ -6484,18 +6607,18 @@ export class Game {
 
   private castSkillRAt(center: THREE.Vector3, isLocalDamage: boolean): void {
     const h = this.hero;
-    const goldColor = new THREE.Color(2.2, 1.7, 0.5);
+    const goldColor = new THREE.Color(1.25, 1.02, 0.42);
     this.vfx.spawnSkySwordGate(
       center.clone().add(new THREE.Vector3(0, 14.0, 0)),
-      7.0,
+      4.4,
       goldColor,
-      1.95,
+      1.5,
     );
     this.vfx.spawnBaguaArray({
       pos: new THREE.Vector3(center.x, 0.1, center.z),
-      radius: 6.4,
-      color: new THREE.Color(2.2, 1.65, 0.45),
-      duration: 2.1,
+      radius: 4.4,
+      color: new THREE.Color(1.25, 0.98, 0.38),
+      duration: 1.5,
     });
 
     // 4 perimeter guard swords plunging cleanly around center (zero crater overlap!)
@@ -6507,7 +6630,7 @@ export class Game {
         targetPos: spot,
         delay: 0.04 + i * 0.065,
         tiltRad: 0.12 + (i % 2) * 0.03,
-        color: new THREE.Color(1.45, 1.15, 0.42),
+        color: new THREE.Color(1.25, 1.0, 0.42),
         onImpact: (pos) => {
           if (i % 2 === 0) this.audio.playHit(false);
           if (!isLocalDamage) return;
@@ -6528,16 +6651,8 @@ export class Game {
       delay: 0.28,
       tiltRad: 0.04,
       onImpact: (pos) => {
-        this.cameraRig.addShake(0.85);
-        this.vfx.spawnShockRing(pos, new THREE.Color(2.4, 1.75, 0.45), 0.6, 8.2, 0.65);
-        this.vfx.spawnGroundCrater(pos, 3.6, new THREE.Color(2.4, 1.7, 0.45), 4.2);
-        this.vfx.spawnHitSparks(
-          pos.clone().add(new THREE.Vector3(0, 0.5, 0)),
-          new THREE.Vector3(0, 1, 0),
-          new THREE.Color(2.4, 1.9, 0.55),
-          26,
-          this.rng,
-        );
+        // Giant falling sword impact ring/crater/sparks are spawned once inside VfxSystem.update()
+        this.cameraRig.addShake(0.62);
         if (!isLocalDamage) return;
         triggerHaptic('ultimate');
         for (const e of this.enemies) {
@@ -6554,7 +6669,7 @@ export class Game {
             .slice(0, 3);
           const chainDmg = Math.round(78 * this.getHeroDamageScale());
           for (const t of targets) {
-            this.vfx.spawnShockRing(t.pos, new THREE.Color(1.75, 0.65, 2.55), 0.25, 3.4, 0.45);
+            this.vfx.spawnShockRing(t.pos, new THREE.Color(1.1, 0.55, 1.45), 0.25, 3.2, 0.42);
             this.spawnWorldCallout('锁妖雷链!', t.pos.clone().add(new THREE.Vector3(0, 0.7, 0)), 'parry');
             this.applyHeroAttackToEnemy(t, chainDmg, true, h.yaw, 28, false, 'setSuoyao');
           }
@@ -6572,33 +6687,33 @@ export class Game {
     const h = this.hero;
     this.vfx.spawnSkySwordGate(
       center.clone().add(new THREE.Vector3(0, 15.2, 0)),
-      5.2,
-      new THREE.Color(1.45, 1.25, 0.52),
-      1.85,
+      4.4,
+      new THREE.Color(1.2, 1.05, 0.48),
+      1.5,
     );
     this.vfx.spawnBaguaArray({
       pos: new THREE.Vector3(center.x, 0.1, center.z),
-      radius: 6.2,
-      color: new THREE.Color(1.35, 1.45, 0.85),
-      duration: 1.9,
+      radius: 4.4,
+      color: new THREE.Color(1.15, 1.2, 0.72),
+      duration: 1.5,
     });
 
     const swordHitCounts = new Map<number, number>();
     const rainDmg = Math.round(38 * this.getHeroDamageScale());
-    for (let i = 0; i < 9; i++) {
-      const ang = (i / 9) * Math.PI * 2 + this.rng() * 0.25;
-      const r = 1.2 + (i % 3) * 1.25 + this.rng() * 0.45;
+    for (let i = 0; i < 7; i++) {
+      const ang = (i / 7) * Math.PI * 2 + this.rng() * 0.25;
+      const r = 1.2 + (i % 3) * 1.2 + this.rng() * 0.4;
       const spot = new THREE.Vector3(center.x + Math.cos(ang) * r, 0, center.z + Math.sin(ang) * r);
       this.vfx.spawnFallingSword({
         targetPos: spot,
         comboUlt: true,
-        delay: i * 0.055,
+        delay: i * 0.06,
         tiltRad: 0.1 + (i % 4) * 0.035,
-        color: i % 2 === 0 ? new THREE.Color(1.45, 1.2, 0.48) : new THREE.Color(0.55, 1.35, 1.4),
+        color: i % 2 === 0 ? new THREE.Color(1.25, 1.05, 0.45) : new THREE.Color(0.48, 1.2, 1.25),
         onImpact: (pos) => {
           if (i % 3 === 0) {
             this.audio.playHit(true);
-            this.cameraRig.addShake(0.16);
+            this.cameraRig.addShake(0.14);
           }
           if (!isLocalDamage) return;
           for (const e of this.enemies) {
@@ -6618,18 +6733,10 @@ export class Game {
       comboUlt: true,
       delay: 0.34,
       tiltRad: 0.03,
-      color: new THREE.Color(2.3, 1.85, 0.65),
+      color: new THREE.Color(1.3, 1.1, 0.48),
       onImpact: (pos) => {
-        this.cameraRig.addShake(0.95);
-        this.vfx.spawnShockRing(pos, new THREE.Color(2.35, 1.9, 0.65), 0.7, 9.0, 0.7);
-        this.vfx.spawnGroundCrater(pos, 4.0, new THREE.Color(2.3, 1.8, 0.55), 4.4);
-        this.vfx.spawnHitSparks(
-          pos.clone().add(new THREE.Vector3(0, 0.6, 0)),
-          new THREE.Vector3(0, 1, 0),
-          new THREE.Color(2.4, 2.0, 0.65),
-          30,
-          this.rng,
-        );
+        // Giant falling sword impact ring/crater/sparks are spawned once inside VfxSystem.update()
+        this.cameraRig.addShake(0.68);
         if (!isLocalDamage) return;
         triggerHaptic('ultimate');
         for (const e of this.enemies) {
@@ -6953,6 +7060,9 @@ export class Game {
     e.deathTimer = 0;
     e.counterRing.visible = false;
     e.hpBarGroup.visible = false;
+    if (e.kind === 'boss' && !e.isBossClone) {
+      this.cleanupBossMechanic(e.id, true);
+    }
     if (this.hero.counterTargetId === e.id) {
       this.hero.counterTargetId = null;
       this.hero.counterWindowTimer = 0;
@@ -7309,25 +7419,27 @@ export class Game {
 
     for (let i = this.hazards.length - 1; i >= 0; i--) {
       const hz = this.hazards[i];
+      if (!hz) continue;
       hz.elapsed += dt;
       const p = clamp(hz.elapsed / hz.duration, 0, 1);
       hz.telegraph.updateProgress(p);
       if (p >= 1) {
+        this.hazards.splice(i, 1);
         hz.telegraph.dispose();
         const ringCol =
           hz.kind === 'ember'
-            ? new THREE.Color(2.4, 0.65, 0.2)
+            ? new THREE.Color(1.45, 0.55, 0.2)
             : hz.kind === 'lightning'
-              ? new THREE.Color(1.6, 0.6, 2.4)
-              : new THREE.Color(2.2, 0.28, 0.68);
+              ? new THREE.Color(1.15, 0.52, 1.55)
+              : new THREE.Color(1.35, 0.28, 0.62);
         this.vfx.spawnShockRing(hz.pos, ringCol, 0.35, hz.radius, 0.4);
-        this.vfx.spawnGroundCrater(hz.pos, hz.radius * 0.85, ringCol, 2.8);
+        this.vfx.spawnGroundCrater(hz.pos, hz.radius * 0.85, ringCol, 2.0);
         this.audio.playHit(false);
         this.cameraRig.addShake(0.24);
         if (Math.hypot(this.hero.pos.x - hz.pos.x, this.hero.pos.z - hz.pos.z) <= hz.radius) {
           this.tryHitHero(null, hz.damage, true, hz.pos);
         }
-        this.hazards.splice(i, 1);
+        if (this.hazards.length === 0) break;
       }
     }
   }
@@ -7677,6 +7789,18 @@ export class Game {
         const aggroR = e.aggroRadius ?? 16;
         const leashR = e.leashRadius ?? 26;
         if (dHome > leashR || (hHome > aggroR + 7 && dHome > 2.2)) {
+          if (e.telegraph) {
+            e.telegraph.dispose();
+            e.telegraph = null;
+          }
+          if (e.kind === 'boss' && !e.isBossClone) {
+            const rt = this.bossMechanics.get(e.id);
+            if (rt?.active) {
+              rt.active = false;
+              rt.retriggerCd = 8;
+              disposeBossMechanicVisuals(this.scene, rt);
+            }
+          }
           const hx = e.homePos.x - e.pos.x;
           const hz = e.homePos.z - e.pos.z;
           const retDist = Math.hypot(hx, hz);
@@ -7694,6 +7818,10 @@ export class Game {
           continue;
         }
         if (hHome > aggroR) {
+          if (e.telegraph) {
+            e.telegraph.dispose();
+            e.telegraph = null;
+          }
           e.yaw = dampAngle(e.yaw, toHeroYaw, 3.5, dt);
           e.rig.root.rotation.y = e.yaw;
           e.rig.applyPose('combatIdle', 0, this.elapsed, dt, 0);
@@ -7923,6 +8051,7 @@ export class Game {
         }
       }
     }
+    this.syncBossMechanicBanner();
   }
 
   private updateGuestEnemiesVisual(dt: number): void {
@@ -8257,6 +8386,7 @@ export class Game {
     this.vfx.spawnShockRing(monoPos, new THREE.Color(2.2, 0.3, 0.42), 0.35, 2.5, 0.38);
     this.spawnWorldCallout(`灵脉受击 -${dmg}`, monoPos, 'crit');
     if (this.monolithHp <= 0) {
+      this.clearTransientCombatEffects(true);
       this.mode = 'defeat';
       this.hud.setMode('defeat');
       this.hud.showResult(false, this.runElapsed, this.hero, {
@@ -8309,7 +8439,7 @@ export class Game {
         this.addCombatStyle(20, 'perfectDodge');
         if (this.blessings.pathCounts.thunder >= 3) {
           h.cdQ = 0;
-          this.spawnWorldCallout('雷尊步虚 · 重置Q!', h.pos, 'info');
+          this.spawnWorldCallout(this.hud.isMobileUi() ? '雷尊步虚 · 刷新一技!' : '雷尊步虚 · 重置Q!', h.pos, 'info');
         }
         this.timeScale = 0.28;
         this.slowMoTimer = 0.34;
@@ -8364,8 +8494,12 @@ export class Game {
           // 剑冢残锋 3件套：完美弹反触发剑气震爆 + 立即重置御剑术[Q]冷却
           if (loadout.setFlags.canfengParryResetQ) {
             h.cdQ = 0;
-            this.vfx.spawnShockRing(h.pos, new THREE.Color(2.4, 1.7, 0.55), 0.35, 5.4, 0.45);
-            this.spawnWorldCallout('残锋震反 · 重置Q!', h.pos.clone().add(new THREE.Vector3(0, 1.25, 0)), 'parry');
+            this.vfx.spawnShockRing(h.pos, new THREE.Color(1.45, 1.05, 0.38), 0.35, 4.8, 0.42);
+            this.spawnWorldCallout(
+              this.hud.isMobileUi() ? '残锋震反 · 刷新一技!' : '残锋震反 · 重置Q!',
+              h.pos.clone().add(new THREE.Vector3(0, 1.25, 0)),
+              'parry',
+            );
             const blastDmg = Math.round(72 * this.getHeroDamageScale());
             for (const other of this.enemies) {
               if (other.aiState !== 'dead' && Math.hypot(other.pos.x - h.pos.x, other.pos.z - h.pos.z) <= 5.2 + other.radius) {
@@ -8462,6 +8596,7 @@ export class Game {
         this.hud.showSubtitle('气血垂危！等待同门靠近援护即可重返剑阵！', 4.0);
       } else if (this.mp.mode === 'solo') {
         this.pvpResultDecided = true;
+        this.clearTransientCombatEffects(true);
         this.mode = 'defeat';
         this.hud.setMode('defeat');
         this.hud.showResult(false, this.runElapsed, h, {
@@ -8469,10 +8604,12 @@ export class Game {
           customSub: '技差一招，整顿剑意后再战！',
         });
       } else if (this.mode === 'world') {
+        this.clearTransientCombatEffects(false);
         this.resetHero(new THREE.Vector3(WORLD_SPAWN_POS.x, 0, WORLD_SPAWN_POS.z), Math.PI);
         this.cameraRig.snapTo(this.hero.pos);
         this.showStorySubtitle('真气耗竭，已御风退回蜀山云台重整旗鼓！', 3.4);
       } else {
+        this.clearTransientCombatEffects(true);
         this.mode = 'defeat';
         this.hud.setMode('defeat');
         this.hud.showResult(false, this.runElapsed, h, {
@@ -8548,6 +8685,7 @@ export class Game {
     const h = this.hero;
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
+      if (!p) continue;
       p.age += dt;
       p.pos.addScaledVector(p.vel, dt);
       p.mesh.position.copy(p.pos);
@@ -8613,9 +8751,13 @@ export class Game {
       }
 
       if (remove) {
-        this.scene.remove(p.mesh);
-        this.projectiles.splice(i, 1);
+        const idx = this.projectiles.indexOf(p);
+        if (idx >= 0) {
+          this.disposeObject3D(p.mesh);
+          this.projectiles.splice(idx, 1);
+        }
       }
+      if (this.projectiles.length === 0) break;
     }
   }
 
@@ -8782,6 +8924,7 @@ export class Game {
       this.saveStore.addRolledItem(gear);
       this.stageDroppedGear.push(gear);
     }
+    this.clearTransientCombatEffects(true);
 
     const diff = getDifficultyTier(this.saveStore.getSelectedDifficulty());
     const combatRank = evaluateCombatRank(this.combatStylePeak);
@@ -9145,6 +9288,7 @@ export class Game {
       });
     }
     if (this.mp.mode === 'coop' && this.coopDowned && p.dead && this.mode === 'playing') {
+      this.clearTransientCombatEffects(true);
       this.mode = 'defeat';
       this.hud.setMode('defeat');
       this.hud.showResult(false, this.runElapsed, this.hero, {
@@ -9356,6 +9500,7 @@ export class Game {
           });
         } else if (name === 'defeat') {
           this.startNewRun(false, 1, false, true);
+          this.clearTransientCombatEffects(true);
           this.hud.clearSubtitle();
           this.hero.hp = 0;
           this.hero.state = 'dead';
@@ -9537,6 +9682,18 @@ export class Game {
         };
       },
       getFallingSwordStats: () => this.vfx.getFallingSwordStats(),
+      getEnvStats: () => this.arena.getEnvUpgradeStats(),
+      getVfxAudit: () => ({
+        ...this.vfx.getActiveVfxCounts(),
+        hazards: this.hazards.length,
+        projectiles: this.projectiles.length,
+        swordMarkZones: this.swordMarkZones.length,
+        bossMechanicsTracked: this.bossMechanics.size,
+        bossMechanicsActive: Array.from(this.bossMechanics.values()).filter((rt) => rt.active).length,
+        liveBossMechanicVisuals: getLiveBossMechanicVisualCount(),
+        activeEnemyTelegraphs: this.enemies.filter((e) => Boolean(e.telegraph)).length,
+        sceneChildren: this.scene.children.length,
+      }),
       triggerComboUlt: () => {
         if (this.mode !== 'playing' && this.mode !== 'camp') return false;
         this.hero.comboSigils = ['A', 'Q', 'E'];
@@ -10025,7 +10182,7 @@ export class Game {
           this.mp.leave();
           this.clearPeerHero();
           this.hud.setMpHudBadge('');
-          this.hud.setHeroName('李逍遥');
+          this.hud.setHeroName(this.getActiveHeroDef().name);
           this.blessings = createEmptyBlessings();
           this.startNewRun(false, ep, false, false);
           this.pipeline.render();
@@ -10125,6 +10282,9 @@ export class Game {
         }
         if (action === 'forceWinStage' || action === 'forceWinStage:epilogue') {
           for (const e of this.enemies) {
+            e.telegraph?.dispose();
+            e.telegraph = null;
+            if (e.kind === 'boss') this.cleanupBossMechanic(e.id, true);
             if (e.aiState !== 'dead') e.aiState = 'dead';
           }
           this.completeCurrentStage(action !== 'forceWinStage:epilogue');
@@ -10484,14 +10644,15 @@ export class Game {
         const codex = this.saveStore.getCodexSummary();
         const bp = this.saveStore.getBattlePassState();
         const ladder = this.saveStore.getLadderState();
+        const shownBm = this.getDisplayedBossMechanic();
         return {
           activeHeroId: this.saveStore.getActiveHeroId(),
           activeHeroName: this.getActiveHeroDef().name,
           inRunLevel: this.inRunLevel.level,
           inRunEnabled: this.saveStore.isInRunLevelEnabled(),
           reactionTriggerTotal: this.reactionTriggerTotal,
-          bossMechanic: this.activeBossMechanic
-            ? { kind: this.activeBossMechanic.kind, active: this.activeBossMechanic.active, shieldHp: this.activeBossMechanic.shieldHp }
+          bossMechanic: shownBm
+            ? { kind: shownBm.kind, active: shownBm.active, shieldHp: shownBm.shieldHp }
             : null,
           spiritPetId: pet.pet.id,
           spiritPetLevel: pet.level,
@@ -10559,8 +10720,9 @@ export class Game {
           if (!boss) return false;
           boss.kind = 'boss';
           boss.hp = Math.max(10, Math.floor(boss.maxHp * 0.45));
-          this.updateBossMechanicForBoss(boss, 0.05);
-          return this.activeBossMechanic?.kind ?? null;
+          this.updateBossMechanicForBoss(boss, 0.05, true);
+          this.syncBossMechanicBanner();
+          return this.bossMechanics.get(boss.id)?.kind ?? null;
         }
         if (action === 'testOffline') {
           this.saveStore.data.lastOnlineAt = Date.now() - 3600 * 1000 * 3;
@@ -10598,6 +10760,7 @@ export class Game {
     this.hero.activeHeroId = heroId;
     const def = this.getActiveHeroDef();
     this.localHeroName = def.name;
+    this.hud.setHeroName(def.name);
     this.applyCurrentLoadoutVisuals();
     this.syncLiveHeroCapsFromLoadout();
     this.hud.syncActiveHeroHud(def);
@@ -10760,9 +10923,9 @@ export class Game {
       h.shieldHp = Math.max(h.shieldHp, Math.round(h.maxHp * 0.25));
       h.shieldTimer = Math.max(h.shieldTimer, 7.0);
       this.vfx.spawnHealVortex(h.pos);
-      this.vfx.spawnBaguaArray({ pos: center, radius: 7.5 * areaMult, color: col, duration: 2.2 });
-      this.vfx.spawnShockRing(center, col, 0.5, 9.0 * areaMult, 0.72);
-      this.cameraRig.addShake(0.65);
+      this.vfx.spawnBaguaArray({ pos: center, radius: Math.min(4.8, 4.4 * areaMult), color: col, duration: 1.6 });
+      this.vfx.spawnShockRing(center, col, 0.5, Math.min(5.2, 4.8 * areaMult), 0.55);
+      this.cameraRig.addShake(0.55);
       for (const e of this.enemies) {
         if (e.aiState !== 'dead' && Math.hypot(e.pos.x - center.x, e.pos.z - center.z) <= 8.5 * areaMult + e.radius) {
           this.applyHeroAttackToEnemy(e, Math.round(230 * scale), true, h.yaw, 88, true, 'skillR');
@@ -10771,10 +10934,10 @@ export class Game {
       this.spawnWorldCallout(`梦蛇圣灵 +${heal}`, h.pos.clone().add(new THREE.Vector3(0, 1.6, 0)), 'heal');
     } else if (heroDef.rSkill.behavior === 'fortune_nova') {
       // 林月如：乾坤一掷 —— 赤金风暴大范围斩杀破盾
-      this.vfx.spawnBaguaArray({ pos: center, radius: 7.2 * areaMult, color: col, duration: 2.0 });
-      this.vfx.spawnShockRing(center, col, 0.5, 8.6 * areaMult, 0.68);
-      this.vfx.spawnGroundCrater(center, 3.8, col, 4.0);
-      this.cameraRig.addShake(0.7);
+      this.vfx.spawnBaguaArray({ pos: center, radius: Math.min(4.8, 4.4 * areaMult), color: col, duration: 1.5 });
+      this.vfx.spawnShockRing(center, col, 0.5, Math.min(5.2, 4.8 * areaMult), 0.55);
+      this.vfx.spawnGroundCrater(center, 2.8, col, 1.9);
+      this.cameraRig.addShake(0.6);
       for (const e of this.enemies) {
         if (e.aiState !== 'dead' && Math.hypot(e.pos.x - center.x, e.pos.z - center.z) <= 8.0 * areaMult + e.radius) {
           const execMult = e.kind === 'boss' || e.kind === 'elite' ? 1.35 : 1.0;
@@ -10787,12 +10950,14 @@ export class Game {
       const targets = this.enemies.filter(
         (e) => e.aiState !== 'dead' && Math.hypot(e.pos.x - h.pos.x, e.pos.z - h.pos.z) <= 9.2 * areaMult + e.radius,
       );
-      this.vfx.spawnShockRing(h.pos, col, 0.4, 8.6 * areaMult, 0.6);
-      this.cameraRig.addShake(0.62);
-      for (const e of targets) {
-        this.vfx.spawnAfterimage(e.pos, h.yaw, col, h.rig.root);
+      this.vfx.spawnShockRing(h.pos, col, 0.4, Math.min(5.2, 4.8 * areaMult), 0.5);
+      this.cameraRig.addShake(0.55);
+      targets.forEach((e, idx) => {
+        if (idx < 4) {
+          this.vfx.spawnAfterimage(e.pos, h.yaw, col, h.rig.root);
+        }
         this.applyHeroAttackToEnemy(e, Math.round(255 * scale), true, h.yaw, 86, true, 'skillR');
-      }
+      });
       this.spawnWorldCallout('影杀千重!', h.pos.clone().add(new THREE.Vector3(0, 1.6, 0)), 'parry');
     } else {
       this.castSkillRAt(center, true);
@@ -10934,17 +11099,52 @@ export class Game {
     return false;
   }
 
-  private updateBossMechanicForBoss(boss: EnemyEntity, dt: number): void {
-    if (boss.aiState === 'dead') return;
-    if (!this.activeBossMechanic || this.activeBossMechanic.bossId !== boss.id) {
+  private updateBossMechanicForBoss(boss: EnemyEntity, dt: number, forceEngage = false): void {
+    if (boss.aiState === 'dead') {
+      this.cleanupBossMechanic(boss.id, true);
+      return;
+    }
+
+    let rt = this.bossMechanics.get(boss.id);
+    if (!rt) {
       const stageDef = this.getActiveStageDef();
       const kind = getBossMechanicForStage(stageDef.id, stageDef.chapter, Boolean(boss.worldBossId));
-      this.activeBossMechanic = createBossMechanicRuntime(boss.id, kind);
+      rt = createBossMechanicRuntime(boss.id, kind);
+      this.bossMechanics.set(boss.id, rt);
     }
-    const rt = this.activeBossMechanic;
 
     if (rt.vulnerableTimer > 0) {
       rt.vulnerableTimer = Math.max(0, rt.vulnerableTimer - dt);
+    }
+
+    // In Open World, multiple world bosses stay alive simultaneously across the 180m map.
+    // Only engage/tick a world boss mechanic when the hero is within active combat distance,
+    // and immediately dispose its tether/clones when the hero leaves the encounter!
+    if (this.mode === 'world' && !forceEngage) {
+      const distToHero = Math.hypot(this.hero.pos.x - boss.pos.x, this.hero.pos.z - boss.pos.z);
+      if (rt.active && distToHero > 26) {
+        rt.active = false;
+        rt.retriggerCd = 8;
+        disposeBossMechanicVisuals(this.scene, rt);
+        if (rt.cloneEnemyIds.length > 0) {
+          for (const cid of rt.cloneEnemyIds) {
+            const clone = this.enemies.find((x) => x.id === cid && x.aiState !== 'dead');
+            if (clone) {
+              clone.telegraph?.dispose();
+              clone.telegraph = null;
+              clone.hp = 0;
+              clone.aiState = 'dead';
+              clone.counterRing.visible = false;
+              clone.hpBarGroup.visible = false;
+            }
+          }
+          rt.cloneEnemyIds = [];
+        }
+        return;
+      }
+      if (!rt.active && distToHero > 22) {
+        return;
+      }
     }
 
     // Trigger Boss Phase Mechanic at <= 65% HP or after cooldown
@@ -10958,15 +11158,15 @@ export class Game {
         rt.timer = rt.maxTimer;
         const meta = BOSS_MECHANIC_META[rt.kind];
         this.hud.showSubtitle(`⚠ ${meta.name}：${meta.hint}`, 3.8);
-        this.cameraRig.addShake(0.38);
+        this.cameraRig.addShake(0.32);
 
         if (rt.kind === 'weakpoint_shield') {
           rt.maxShieldHp = Math.max(120, Math.round(boss.maxHp * 0.24));
           rt.shieldHp = rt.maxShieldHp;
-          this.vfx.spawnBaguaArray({ pos: boss.pos, radius: 3.4, color: new THREE.Color(2.5, 1.9, 0.5), duration: 2.2 });
+          this.vfx.spawnBaguaArray({ pos: boss.pos, radius: 3.2, color: new THREE.Color(1.25, 0.95, 0.35), duration: 1.7 });
         } else if (rt.kind === 'channel_tether') {
           const ang = this.rng() * Math.PI * 2;
-          rt.tetherPos.set(boss.pos.x + Math.cos(ang) * 6.0, 0, boss.pos.z + Math.sin(ang) * 6.0);
+          rt.tetherPos.set(boss.pos.x + Math.cos(ang) * 5.6, 0, boss.pos.z + Math.sin(ang) * 5.6);
           this.arena.constrainPosition(rt.tetherPos, 1.0);
           rt.tetherMaxHp = Math.max(90, Math.round(boss.maxHp * 0.16));
           rt.tetherHp = rt.tetherMaxHp;
@@ -10991,22 +11191,17 @@ export class Game {
             this.enemies.push(clone);
             rt.cloneEnemyIds.push(clone.id);
           }
-          this.vfx.spawnShockRing(boss.pos, new THREE.Color(0.45, 2.35, 2.35), 0.4, 6.2, 0.55);
+          this.vfx.spawnShockRing(boss.pos, new THREE.Color(0.35, 1.25, 1.25), 0.4, 4.6, 0.48);
         }
       } else {
-        this.hud.updateBossMechanicBanner(null);
         return;
       }
     }
 
     // Tick active Boss Phase Mechanic
     rt.timer = Math.max(0, rt.timer - dt);
-    const meta = BOSS_MECHANIC_META[rt.kind];
-    let pct = 100;
 
-    if (rt.kind === 'weakpoint_shield') {
-      pct = (rt.shieldHp / Math.max(1, rt.maxShieldHp)) * 100;
-    } else if (rt.kind === 'channel_tether') {
+    if (rt.kind === 'channel_tether') {
       boss.hp = Math.min(boss.maxHp, boss.hp + boss.maxHp * 0.022 * dt);
       if (rt.tetherBeam) updateTetherBeamTransform(rt.tetherBeam, rt.tetherPos, boss.pos);
       if (rt.tetherMesh) rt.tetherMesh.rotation.y += dt * 2.4;
@@ -11021,33 +11216,21 @@ export class Game {
           return;
         }
       }
-      pct = (rt.tetherHp / Math.max(1, rt.tetherMaxHp)) * 100;
     } else if (rt.kind === 'mirror_clones') {
       const aliveClones = rt.cloneEnemyIds.filter((cid) => this.enemies.some((x) => x.id === cid && x.aiState !== 'dead')).length;
       if (aliveClones === 0) {
         this.completeBossMechanicBreak(boss, rt, '幻影尽破 · 真身显露破势!');
         return;
       }
-      pct = (aliveClones / Math.max(1, rt.cloneEnemyIds.length)) * 100;
     }
-
-    this.hud.updateBossMechanicBanner({
-      active: true,
-      title: meta.name,
-      hint: meta.hint,
-      pct,
-      remainSec: rt.timer,
-      accentHex: meta.accentHex,
-    });
 
     if (rt.timer <= 0) {
       // Failed to break in time -> Boss unleashes shockwave
       rt.active = false;
       rt.retriggerCd = 20;
       disposeBossMechanicVisuals(this.scene, rt);
-      this.hud.updateBossMechanicBanner(null);
-      this.vfx.spawnShockRing(boss.pos, new THREE.Color(2.5, 0.35, 0.45), 0.5, 9.5, 0.65);
-      this.cameraRig.addShake(0.55);
+      this.vfx.spawnShockRing(boss.pos, new THREE.Color(1.35, 0.28, 0.34), 0.5, 5.0, 0.52);
+      this.cameraRig.addShake(0.45);
       this.spawnWorldCallout('玄阵爆裂!', boss.pos.clone().add(new THREE.Vector3(0, 1.8, 0)), 'crit');
     }
   }
@@ -11057,19 +11240,21 @@ export class Game {
     rt.retriggerCd = 22;
     rt.vulnerableTimer = 6.5;
     disposeBossMechanicVisuals(this.scene, rt);
-    this.hud.updateBossMechanicBanner(null);
+    this.syncBossMechanicBanner();
+    boss.telegraph?.dispose();
+    boss.telegraph = null;
     boss.poise = boss.maxPoise;
     boss.aiState = 'stagger';
     boss.stateTime = 0;
     boss.stateDuration = 2.6;
-    this.vfx.spawnShockRing(boss.pos, new THREE.Color(2.5, 2.05, 0.55), 0.45, 6.4, 0.58);
+    this.vfx.spawnShockRing(boss.pos, new THREE.Color(1.35, 1.1, 0.38), 0.45, 4.8, 0.5);
     this.audio.playParry();
     this.spawnWorldCallout(msg, boss.pos.clone().add(new THREE.Vector3(0, 1.9, 0)), 'parry');
   }
 
   private evaluateBossMechanicHit(e: EnemyEntity, rawDmg: number, heavy: boolean, skill?: string): number {
-    const rt = this.activeBossMechanic;
-    if (!rt || rt.bossId !== e.id) return 1.0;
+    const rt = this.bossMechanics.get(e.id);
+    if (!rt) return 1.0;
     if (rt.vulnerableTimer > 0) return 1.65;
     if (!rt.active) return 1.0;
 
@@ -11134,12 +11319,8 @@ export class Game {
       }
       this.worldBossDamageByHero.clear();
     }
-    // Dispose boss mechanic visuals if boss died
-    if (this.activeBossMechanic && this.activeBossMechanic.bossId === e.id) {
-      disposeBossMechanicVisuals(this.scene, this.activeBossMechanic);
-      this.activeBossMechanic = null;
-      this.hud.updateBossMechanicBanner(null);
-    }
+    // Dispose boss mechanic visuals & clones if boss died
+    this.cleanupBossMechanic(e.id, true);
   }
 
   private updateSpiritPet(dt: number, allowAssist: boolean): void {
@@ -11374,11 +11555,15 @@ export class Game {
   }
 
   private spawnSwordMarkZone(center: THREE.Vector3): void {
-    const geo = new THREE.RingGeometry(1.85, 2.85, 28);
+    while (this.swordMarkZones.length >= 2) {
+      const oldest = this.swordMarkZones.shift();
+      if (oldest) this.disposeObject3D(oldest.mesh);
+    }
+    const geo = new THREE.RingGeometry(1.85, 2.65, 28);
     const mat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0.35, 2.3, 2.1),
+      color: new THREE.Color(0.28, 1.15, 1.08),
       transparent: true,
-      opacity: 0.62,
+      opacity: 0.34,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
@@ -11390,7 +11575,7 @@ export class Game {
     this.swordMarkZones.push({
       pos: new THREE.Vector3(center.x, 0, center.z),
       mesh,
-      ttl: 6.0,
+      ttl: 5.5,
       radius: 3.1,
     });
     this.spawnWorldCallout('青云剑痕 · 踏入回气!', center.clone().add(new THREE.Vector3(0, 0.6, 0)), 'info');
@@ -11490,7 +11675,7 @@ export class Game {
       new THREE.MeshBasicMaterial({
         color: '#ffe278',
         transparent: true,
-        opacity: 0.75,
+        opacity: 0.38,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
