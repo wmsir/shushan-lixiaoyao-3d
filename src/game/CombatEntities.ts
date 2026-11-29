@@ -72,6 +72,13 @@ export interface HeroState {
   cdE: number;
   cdR: number;
   cdHeal: number;
+  cdTalisman: number;
+
+  // Talisman & Set Bonus active states
+  shieldHp: number;
+  shieldTimer: number;
+  superArmorTimer: number;
+  swordMarkBuffTimer: number;
 
   // Slide magnetism target
   magnetTargetId: number | null;
@@ -231,6 +238,12 @@ export function createHero(): HeroState {
     cdE: 0,
     cdR: 0,
     cdHeal: 0,
+    cdTalisman: 0,
+
+    shieldHp: 0,
+    shieldTimer: 0,
+    superArmorTimer: 0,
+    swordMarkBuffTimer: 0,
 
     magnetTargetId: null,
     magnetSlideRemain: 0,

@@ -58,6 +58,7 @@ export interface MpCallbacks {
   onStageSync: (stageNum: number, bossIntro: boolean) => void;
   onPeerRevive: () => void;
   onRematch: () => void;
+  onPeerChat?: (pkt: { id: string; emoji: string; text: string; senderName: string }) => void;
   onPeerLeft: (reason: string) => void;
   onError: (msg: string) => void;
 }
@@ -260,6 +261,15 @@ export class MultiplayerClient {
       this.cb.onRematch();
       return;
     }
+    if (t === 'chat') {
+      this.cb.onPeerChat?.({
+        id: String(msg.id || ''),
+        emoji: String(msg.emoji || '💬'),
+        text: String(msg.text || '').slice(0, 32),
+        senderName: String(msg.senderName || '同门'),
+      });
+      return;
+    }
     if (t === 'peer_left') {
       this.peerConnected = false;
       this.cb.onPeerLeft(String(msg.reason || '对方已离开'));
@@ -338,6 +348,16 @@ export class MultiplayerClient {
   sendRematch(): void {
     if (!this.peerConnected) return;
     this.sendRaw({ t: 'rematch' });
+  }
+
+  sendQuickChat(id: string, emoji: string, text: string, senderName: string): void {
+    if (!this.peerConnected) return;
+    this.sendRaw({ t: 'chat', id, emoji, text, senderName });
+  }
+
+  sendLootAnnounce(playerName: string, bossName: string, itemName: string, rarity: string): void {
+    if (!this.peerConnected) return;
+    this.sendAction('loot_announce', { playerName, bossName, itemName, rarity });
   }
 
   private closeSocketOnly(): void {

@@ -1436,13 +1436,13 @@ export class VfxSystem {
 
     const pillar = new THREE.Group();
     const pillarCyls: Array<{ mat: THREE.MeshBasicMaterial; baseOpacity: number }> = [];
-    const pillarH = r === 'legendary' ? 9.4 : r === 'epic' ? 7.2 : r === 'rare' ? 5.5 : 3.2;
+    const pillarH = r === 'legendary' ? 13.8 : r === 'epic' ? 8.2 : r === 'rare' ? 5.8 : 3.2;
     const layers: Array<[number, number]> =
       r === 'legendary'
         ? [
-            [0.09, 0.98],
-            [0.24, 0.56],
-            [0.48, 0.24],
+            [0.12, 1.0],
+            [0.32, 0.65],
+            [0.64, 0.28],
           ]
         : r === 'epic'
           ? [
@@ -1568,7 +1568,7 @@ export class VfxSystem {
     elapsed: number,
     heroPos: THREE.Vector3,
     onCollectDrop?: (kind: LootDrop['kind'], gearItem?: RolledGearItem) => void,
-    onDropBounce?: (kind: LootDrop['kind']) => void,
+    onDropBounce?: (kind: LootDrop['kind'], gearItem?: RolledGearItem) => void,
     cameraPos?: THREE.Vector3,
   ): void {
     // 1. Slash arcs
@@ -1836,8 +1836,20 @@ export class VfxSystem {
           d.bounced = true;
           d.pillar.visible = true;
           d.pillar.position.set(d.pos.x, 0, d.pos.z);
-          this.spawnShockRing(d.pos, new THREE.Color(2.0, 1.75, 0.85), 0.2, 1.35, 0.32);
-          onDropBounce?.(d.kind);
+          if (d.kind === 'gear' && d.rarity === 'legendary') {
+            this.spawnShockRing(d.pos, new THREE.Color(2.6, 1.85, 0.35), 0.3, 4.6, 0.55);
+            this.spawnShockRing(d.pos, new THREE.Color(2.4, 0.45, 0.25), 0.2, 3.2, 0.42);
+            this.spawnHitSparks(
+              d.pos.clone().add(new THREE.Vector3(0, 0.6, 0)),
+              new THREE.Vector3(0, 1, 0),
+              new THREE.Color(2.5, 1.95, 0.45),
+              26,
+              Math.random,
+            );
+          } else {
+            this.spawnShockRing(d.pos, new THREE.Color(2.0, 1.75, 0.85), 0.2, 1.35, 0.32);
+          }
+          onDropBounce?.(d.kind, d.gearItem);
         }
       } else {
         d.mesh.rotation.y += dt * 2.6;

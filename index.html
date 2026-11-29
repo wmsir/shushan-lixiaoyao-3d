@@ -14,6 +14,30 @@
       <!-- Floating World Damage & Parry Callouts -->
       <div id="callout-layer" aria-hidden="true"></div>
 
+      <!-- v1.70 Overhead 3D Projected Titles, Quick Chat Bubbles & Escort Caravan Tags -->
+      <div id="overhead-bubbles-layer" class="overhead-bubbles-layer" aria-hidden="true"></div>
+
+      <!-- v1.70 Kill-Streak Calligraphy Banner (双杀 / 三连斩 / 四方诛邪 / 一剑破军) -->
+      <div id="kill-streak-banner" class="kill-streak-banner" role="status" aria-live="polite">
+        <div id="kill-streak-title" class="kill-streak-title">双 杀</div>
+        <div id="kill-streak-sub" class="kill-streak-sub">双剑合璧 · 斩妖除魔</div>
+      </div>
+
+      <!-- v1.70 Legendary Loot Full-Room Announcement Ticker -->
+      <div id="legendary-loot-banner" class="legendary-loot-banner" role="status" aria-live="polite">
+        <span class="leg-banner-icon" aria-hidden="true">✦</span>
+        <span id="legendary-loot-text" class="leg-banner-text"></span>
+      </div>
+
+      <!-- v1.70 Achievement Unlock Toast Banner -->
+      <div id="achievement-toast-banner" class="achievement-toast-banner" role="status" aria-live="polite">
+        <span class="ach-toast-seal" aria-hidden="true">功</span>
+        <div class="ach-toast-col">
+          <div id="ach-toast-title" class="ach-toast-title">成就达成</div>
+          <div id="ach-toast-sub" class="ach-toast-sub"></div>
+        </div>
+      </div>
+
       <!-- Cinematic Stage Transition Banner -->
       <div id="stage-banner" role="status" aria-live="polite">
         <div id="stage-banner-kicker" class="stage-kicker">第一章 · 第 1 关</div>
@@ -44,9 +68,12 @@
             <div class="title-top-bar">
               <div class="title-kicker">
                 <span class="title-kicker-en">SHUSHAN DEMON-LOCK COURT · 25 STAGES</span>
-                <span id="app-version-badge" class="version-pill">v1.69</span>
+                <span id="app-version-badge" class="version-pill">v1.70</span>
               </div>
               <div class="title-top-utils" aria-label="快捷入口">
+                <button id="btn-open-retention" class="title-util-pill retention-pill" type="button" title="七日签到 · 每日委托 · 成就与随身法宝">
+                  📜 仙途日志<span id="retention-badge-dot" class="ret-pill-dot" aria-hidden="true"></span>
+                </button>
                 <button id="btn-open-settings" class="title-util-pill settings-pill" type="button" title="美化与画质设置">⚙ 美化设置</button>
                 <button id="btn-open-mp-drawer" class="title-util-pill mp-pill" type="button" title="双人联机阁">⚔ 联机阁</button>
                 <button id="btn-open-roster" class="title-util-pill roster-pill" type="button" title="群英人物志">❖ 群英志</button>
@@ -65,6 +92,8 @@
                 <span id="title-stars-text" class="stars-badge">★ 0 / 75</span>
                 <span id="title-jade-pill" class="jade-badge">◆ 280 灵石</span>
                 <span id="title-clear-text" class="clear-badge">已破 0 / 25 关</span>
+                <button id="title-talisman-pill" class="talisman-strip-pill" type="button" title="切换随身法宝（快捷键 T）">法宝·缩地成寸</button>
+                <span id="title-equipped-title-pill" class="title-badge-pill" style="display:none"></span>
               </div>
               <div class="campaign-selected-row">
                 <span id="title-selected-stage" class="selected-stage-label">当前目标：第 1 关 · 剑启山门</span>
@@ -301,6 +330,7 @@
             </div>
           </div>
           <div id="shop-tabs" class="shop-tabs" role="tablist" aria-label="藏宝阁分类"></div>
+          <div id="shop-set-bonus-bar" class="shop-set-bonus-bar"></div>
           <div id="shop-bag-bar" class="shop-bag-bar"></div>
           <div id="shop-item-grid" class="shop-grid"></div>
           <div class="shop-footer">
@@ -371,6 +401,7 @@
           </div>
           <div id="dlg-lines" class="dlg-lines"></div>
           <div id="dlg-choices" class="dlg-choices"></div>
+          <div id="dlg-talisman-picker" class="dlg-talisman-picker" aria-label="开局随身法宝选择"></div>
           <div class="dlg-footer">
             <span id="dlg-tip" class="dlg-tip">阅毕战前秘报，点击确认即刻入阵对决</span>
             <button id="btn-dialogue-confirm" class="xianxia-btn primary dlg-confirm-btn" type="button">确定 · 拔剑开战</button>
@@ -398,6 +429,7 @@
               <div class="bar-track hp-track">
                 <div id="hp-delay" class="bar-delay"></div>
                 <div id="hp-fill" class="bar-fill hp-fill"></div>
+                <div id="hp-shield-fill" class="bar-shield-fill"></div>
                 <span id="hp-text" class="bar-value">180 / 180</span>
               </div>
             </div>
@@ -464,11 +496,14 @@
             <button id="btn-hud-map" class="util-btn hud-map-btn" type="button" title="展开中国古代九州舆图">舆图</button>
             <button id="btn-hud-menu-toggle" class="util-btn hud-menu-toggle-btn" type="button" aria-expanded="false" aria-controls="hud-menu-drawer" title="展开战斗辅助菜单">菜单☰</button>
             <div id="hud-menu-drawer" class="hud-menu-drawer">
+              <button id="btn-hud-retention" class="util-btn" type="button" title="查看签到/每日委托/成就/法宝">仙途</button>
               <button id="btn-hud-roster" class="util-btn hud-roster-btn" type="button" title="查看角色物理属性与人物志">人物</button>
               <button id="btn-mute" class="util-btn" type="button">音律</button>
             </div>
+            <button id="btn-quick-chat" class="util-btn quick-chat-btn" type="button" title="快捷语与表情 (快捷键 Y)">💬</button>
             <button id="btn-pause" class="util-btn" type="button">暂停</button>
           </div>
+          <div id="quick-chat-popover" class="quick-chat-popover" aria-label="快捷语与表情"></div>
           <span id="mp-hud-badge" class="mp-hud-badge"></span>
           <div id="combo-box" class="combo-box">
             <span id="combo-rank" class="combo-rank">凡</span>
@@ -521,6 +556,12 @@
             <span class="skill-key">F</span>
             <span class="skill-name">灵葫酒</span>
           </button>
+          <button id="slot-t" class="skill-slot talisman-slot medal-btn" type="button" title="随身法宝 (快捷键 T)">
+            <span class="medal-frame talisman-frame"><span id="glyph-t" class="talisman-slot-glyph">瞬</span><span id="sweep-t" class="cd-sweep"></span><span class="medal-sheen"></span></span>
+            <span id="cd-t" class="skill-cd"></span>
+            <span class="skill-key">T</span>
+            <span id="name-t" class="skill-name">缩地成寸</span>
+          </button>
         </div>
 
         <!-- Dual-Mode Mount & Sword-Flight Quick Bar -->
@@ -548,6 +589,7 @@
               <span id="world-toast" class="shop-toast world-toast" role="status" aria-live="polite"></span>
             </div>
             <div class="world-top-actions">
+              <button id="btn-world-retention" class="util-btn" type="button">仙途</button>
               <button id="btn-world-shop" class="util-btn camp-shop-btn" type="button">藏宝阁</button>
               <button id="btn-world-craft" class="util-btn craft-util-btn" type="button">炼丹</button>
               <button id="btn-world-roster" class="util-btn world-roster-btn" type="button">群英属性</button>
@@ -604,6 +646,7 @@
               <span id="camp-toast" class="shop-toast camp-toast" role="status" aria-live="polite"></span>
             </div>
             <div class="camp-top-actions">
+              <button id="btn-camp-retention" class="util-btn" type="button">仙途</button>
               <button id="btn-camp-world" class="util-btn camp-shop-btn" type="button">九州</button>
               <button id="btn-camp-shop" class="util-btn camp-shop-btn" type="button">藏宝阁</button>
               <button id="btn-camp-craft" class="util-btn craft-util-btn" type="button">炼丹</button>
@@ -681,6 +724,11 @@
             <span id="t-gourd-count" class="gourd-badge">3</span>
             <span class="t-lbl">灵葫</span>
           </button>
+          <button id="btn-talisman" class="t-btn t-talisman medal-btn" type="button" aria-label="随身法宝">
+            <span class="medal-frame talisman-frame"><span id="t-glyph-t" class="talisman-slot-glyph">瞬</span><span id="t-sweep-t" class="cd-sweep"></span><span class="medal-sheen"></span></span>
+            <span id="t-cd-t" class="skill-cd"></span>
+            <span id="t-lbl-t" class="t-lbl">闪现</span>
+          </button>
           <button id="btn-block" class="t-btn t-mid medal-btn" type="button" aria-label="剑格弹反">
             <span class="medal-frame"><img id="t-img-parry" alt="弹反" /><span class="medal-sheen"></span></span>
             <span class="t-lbl">弹反</span>
@@ -701,7 +749,7 @@
         <div class="modal-card pause-modal-card">
           <div class="modal-head-row">
             <h2 class="modal-title">暂歇剑势</h2>
-            <span id="pause-version-badge" class="version-pill">v1.69</span>
+            <span id="pause-version-badge" class="version-pill">v1.70</span>
           </div>
           <div id="pause-combo-codex" class="combo-codex"></div>
           <p id="pause-desc" class="modal-desc">暂歇剑势，随时继续试剑。</p>

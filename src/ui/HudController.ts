@@ -55,6 +55,7 @@ import {
   CATEGORY_LABELS,
   type EquipCategory,
   type EquipRarity,
+  GEAR_SET_MAP,
   MAX_FORGE_LEVEL,
   MAX_INVENTORY_SIZE,
   RARITY_LABELS,
@@ -64,11 +65,20 @@ import {
   type ShopItemStats,
   computeCombatPower,
   computeHeroLoadoutStats,
+  getItemSetDef,
   getRolledItemStats,
   getRolledUpgradeCost,
   getSalvageJade,
   getUpgradeCost,
 } from '../game/EquipmentData';
+import {
+  QUICK_CHAT_PRESETS,
+  TALISMAN_DEFS,
+  TALISMAN_MAP,
+  type KillStreakInfo,
+  type TalismanId,
+} from '../game/RetentionAndTalismanData';
+import type { RetentionTabId } from './RetentionOverlay';
 import { clamp } from '../utils/math';
 import { isPureMobileDevice } from '../core/NativeBridge';
 import type {
@@ -210,6 +220,9 @@ export interface HudCallbacks {
   onCloseSettings?: () => void;
   onUpdateVisualSetting?: (patch: Partial<VisualSettingsState>) => void;
   onOpenCraft?: (tab?: 'elixir' | 'forge') => void;
+  onOpenRetention?: (tab?: RetentionTabId) => void;
+  onSelectTalisman?: (id: TalismanId) => void;
+  onSendQuickChat?: (presetId: string) => void;
 }
 
 export interface ResultDisplayOptions {
@@ -378,27 +391,38 @@ export class HudController {
   private readonly slotE = this.q('#slot-e');
   private readonly slotR = this.q('#slot-r');
   private readonly slotF = this.q('#slot-f');
+  private readonly slotT = this.q('#slot-t');
   private readonly sweepQ = this.q('#sweep-q');
   private readonly sweepE = this.q('#sweep-e');
   private readonly sweepR = this.q('#sweep-r');
   private readonly sweepF = this.q('#sweep-f');
+  private readonly sweepT = this.q('#sweep-t');
   private readonly cdQEl = this.q('#cd-q');
   private readonly cdEEl = this.q('#cd-e');
   private readonly cdREl = this.q('#cd-r');
+  private readonly cdTEl = this.q('#cd-t');
+  private readonly glyphTEl = this.q('#glyph-t');
+  private readonly nameTEl = this.q('#name-t');
   private readonly gourdCountEl = this.q('#gourd-count');
+  private readonly hpShieldFill = this.q('#hp-shield-fill');
 
   // Honor-of-Kings mobile/APK sculpted skill wheel medallions
   private readonly tSlotQ = this.q('#btn-skill-q');
   private readonly tSlotE = this.q('#btn-skill-e');
   private readonly tSlotR = this.q('#btn-skill-r');
   private readonly tSlotF = this.q('#btn-heal');
+  private readonly tSlotT = this.q('#btn-talisman');
   private readonly tSweepQ = this.q('#t-sweep-q');
   private readonly tSweepE = this.q('#t-sweep-e');
   private readonly tSweepR = this.q('#t-sweep-r');
   private readonly tSweepF = this.q('#t-sweep-f');
+  private readonly tSweepT = this.q('#t-sweep-t');
   private readonly tCdQEl = this.q('#t-cd-q');
   private readonly tCdEEl = this.q('#t-cd-e');
   private readonly tCdREl = this.q('#t-cd-r');
+  private readonly tCdTEl = this.q('#t-cd-t');
+  private readonly tGlyphTEl = this.q('#t-glyph-t');
+  private readonly tLblTEl = this.q('#t-lbl-t');
   private readonly tGourdCountEl = this.q('#t-gourd-count');
 
   // Tactical Corridor Minimap, Q2 & 3-Sigil Combo Ult HUD
@@ -436,6 +460,27 @@ export class HudController {
   private readonly mobileNotifyIcon = this.q('#mobile-notify-icon');
   private readonly mobileNotifyText = this.q('#mobile-notify-text');
   private readonly calloutContainer = this.q('#callout-layer');
+  private readonly overheadLayer = this.q('#overhead-bubbles-layer');
+  private readonly killStreakBanner = this.q('#kill-streak-banner');
+  private readonly killStreakTitle = this.q('#kill-streak-title');
+  private readonly killStreakSub = this.q('#kill-streak-sub');
+  private readonly legendaryLootBanner = this.q('#legendary-loot-banner');
+  private readonly legendaryLootText = this.q('#legendary-loot-text');
+  private readonly achToastBanner = this.q('#achievement-toast-banner');
+  private readonly achToastTitle = this.q('#ach-toast-title');
+  private readonly achToastSub = this.q('#ach-toast-sub');
+  private readonly quickChatBtn = this.q('#btn-quick-chat');
+  private readonly quickChatPopover = this.q('#quick-chat-popover');
+  private readonly retentionBadgeDot = this.q('#retention-badge-dot');
+  private readonly titleTalismanPill = this.q('#title-talisman-pill');
+  private readonly titleEquippedTitlePill = this.q('#title-equipped-title-pill');
+  private readonly shopSetBonusBar = this.q('#shop-set-bonus-bar');
+  private readonly dlgTalismanPicker = this.q('#dlg-talisman-picker');
+  private killStreakTimer: number | null = null;
+  private legendaryLootTimer: number | null = null;
+  private achToastTimer: number | null = null;
+  private quickChatOpen = false;
+  private activeTalismanId: TalismanId = 'blink';
 
   // Title & 20-Stage Campaign Map elements
   private readonly appVersionBadge = this.q('#app-version-badge');
@@ -1443,9 +1488,46 @@ export class HudController {
         } else if (e.code === 'KeyB') {
           e.preventDefault();
           this.callbacks.onToggleMount?.('sword');
+        } else if (e.code === 'KeyY') {
+          e.preventDefault();
+          this.toggleQuickChatPopover();
         }
       }
     });
+
+    // v1.70 Retention Hub, Talisman & Quick Chat bindings
+    this.q('#btn-open-retention').addEventListener('click', () => this.callbacks.onOpenRetention?.());
+    this.q('#btn-hud-retention').addEventListener('click', () => {
+      this.closeAllHudDrawers();
+      this.callbacks.onOpenRetention?.('daily');
+    });
+    this.q('#btn-world-retention').addEventListener('click', () => {
+      this.closeAllHudDrawers();
+      this.callbacks.onOpenRetention?.('daily');
+    });
+    this.q('#btn-camp-retention').addEventListener('click', () => {
+      this.closeAllHudDrawers();
+      this.callbacks.onOpenRetention?.('daily');
+    });
+    this.titleTalismanPill.addEventListener('click', () => this.callbacks.onOpenRetention?.('talisman'));
+
+    this.quickChatBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.toggleQuickChatPopover();
+    });
+    this.quickChatPopover.innerHTML = '';
+    for (const preset of QUICK_CHAT_PRESETS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'qchat-item-btn';
+      btn.textContent = `${preset.emoji} ${preset.text}`;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.toggleQuickChatPopover(false);
+        this.callbacks.onSendQuickChat?.(preset.id);
+      });
+      this.quickChatPopover.appendChild(btn);
+    }
 
     this.q('#btn-mp-coop').addEventListener('click', () => this.callbacks.onMpCreate('coop', this.selectedStage));
     this.q('#btn-mp-solo').addEventListener('click', () => this.callbacks.onMpCreate('solo', 20));
@@ -1494,6 +1576,104 @@ export class HudController {
     this.renderDungeonModal();
     this.renderCampPanel();
     this.dungeonBountyDot.classList.toggle('visible', store.hasAnyClaimableReward());
+    const pendingRet = store.getPendingRetentionCount();
+    this.retentionBadgeDot.classList.toggle('visible', pendingRet > 0);
+    this.syncTalismanUi(store.getEquippedTalisman());
+    const eqTitle = store.getEquippedTitle();
+    if (eqTitle) {
+      this.titleEquippedTitlePill.style.display = '';
+      this.titleEquippedTitlePill.textContent = `【${eqTitle.name}】`;
+      this.titleEquippedTitlePill.style.color = eqTitle.colorHex;
+      this.titleEquippedTitlePill.style.borderColor = eqTitle.borderHex;
+    } else {
+      this.titleEquippedTitlePill.style.display = 'none';
+    }
+  }
+
+  syncTalismanUi(id: TalismanId): void {
+    this.activeTalismanId = id;
+    const def = TALISMAN_MAP[id];
+    if (!def) return;
+    this.glyphTEl.textContent = def.glyph;
+    this.tGlyphTEl.textContent = def.glyph;
+    this.nameTEl.textContent = def.name;
+    this.tLblTEl.textContent = def.shortName;
+    this.slotT.title = `${def.name}：${def.desc}（快捷键 T）`;
+    this.titleTalismanPill.textContent = `法宝·${def.name}`;
+  }
+
+  toggleQuickChatPopover(force?: boolean): void {
+    const next = typeof force === 'boolean' ? force : !this.quickChatOpen;
+    this.quickChatOpen = next;
+    this.quickChatPopover.classList.toggle('visible', next);
+  }
+
+  showKillStreakBanner(info: KillStreakInfo): void {
+    this.killStreakTitle.textContent = info.title;
+    this.killStreakTitle.style.color = info.accentHex;
+    this.killStreakSub.textContent = info.subtitle;
+    this.killStreakBanner.classList.remove('visible');
+    void this.killStreakBanner.offsetWidth;
+    this.killStreakBanner.classList.add('visible');
+    if (this.killStreakTimer !== null) window.clearTimeout(this.killStreakTimer);
+    this.killStreakTimer = window.setTimeout(() => {
+      this.killStreakBanner.classList.remove('visible');
+      this.killStreakTimer = null;
+    }, 2350);
+  }
+
+  showLegendaryLootBanner(text: string): void {
+    this.legendaryLootText.textContent = text;
+    this.legendaryLootBanner.classList.add('visible');
+    if (this.legendaryLootTimer !== null) window.clearTimeout(this.legendaryLootTimer);
+    this.legendaryLootTimer = window.setTimeout(() => {
+      this.legendaryLootBanner.classList.remove('visible');
+      this.legendaryLootTimer = null;
+    }, 4500);
+  }
+
+  showAchievementToast(title: string, sub: string): void {
+    this.achToastTitle.textContent = `成就达成 · ${title}`;
+    this.achToastSub.textContent = sub;
+    this.achToastBanner.classList.add('visible');
+    if (this.achToastTimer !== null) window.clearTimeout(this.achToastTimer);
+    this.achToastTimer = window.setTimeout(() => {
+      this.achToastBanner.classList.remove('visible');
+      this.achToastTimer = null;
+    }, 3600);
+  }
+
+  updateOverheadElements(
+    items: Array<{
+      kind: 'title' | 'chat' | 'peerChat' | 'caravan';
+      text: string;
+      x: number;
+      y: number;
+      colorHex?: string;
+      borderHex?: string;
+    }>,
+  ): void {
+    if (items.length === 0) {
+      if (this.overheadLayer.childElementCount > 0) this.overheadLayer.innerHTML = '';
+      return;
+    }
+    this.overheadLayer.innerHTML = items
+      .map((it) => {
+        const cls =
+          it.kind === 'title'
+            ? 'overhead-title-tag'
+            : it.kind === 'caravan'
+              ? 'overhead-caravan-tag'
+              : it.kind === 'peerChat'
+                ? 'overhead-chat-bubble peer'
+                : 'overhead-chat-bubble';
+        const styleExtra =
+          it.kind === 'title' && it.colorHex
+            ? `color:${it.colorHex};border-color:${it.borderHex ?? it.colorHex};`
+            : '';
+        return `<div class="${cls}" style="left:${it.x.toFixed(1)}px;top:${it.y.toFixed(1)}px;${styleExtra}">${it.text}</div>`;
+      })
+      .join('');
   }
 
   openDungeon(): void {
@@ -1911,6 +2091,7 @@ export class HudController {
     if (!preserveWorldTp) {
       this.worldTpDrawer.classList.remove('visible');
     }
+    this.toggleQuickChatPopover(false);
   }
 
   toggleHudDrawer(kind: 'world' | 'camp' | 'hud', force?: boolean): boolean {
@@ -2350,6 +2531,31 @@ export class HudController {
       this.dlgChoices.appendChild(btn);
     });
 
+    // v1.70 Pre-stage Summoner Talisman quick picker (开局择一随身法宝)
+    if (dlg.mode === 'preStage' && this.saveStore) {
+      const curTal = this.saveStore.getEquippedTalisman();
+      this.dlgTalismanPicker.classList.add('visible');
+      this.dlgTalismanPicker.innerHTML = '<span class="dlg-tal-label">随身法宝 [T]：</span>';
+      for (const t of TALISMAN_DEFS) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `dlg-tal-btn${t.id === curTal ? ' active' : ''}`;
+        b.textContent = `${t.glyph} ${t.name}`;
+        b.title = t.detail;
+        b.addEventListener('click', () => {
+          this.callbacks.onSelectTalisman?.(t.id);
+          for (const sib of Array.from(this.dlgTalismanPicker.querySelectorAll('.dlg-tal-btn'))) {
+            sib.classList.remove('active');
+          }
+          b.classList.add('active');
+        });
+        this.dlgTalismanPicker.appendChild(b);
+      }
+    } else {
+      this.dlgTalismanPicker.classList.remove('visible');
+      this.dlgTalismanPicker.innerHTML = '';
+    }
+
     this.setMode('dialogue');
   }
 
@@ -2407,7 +2613,29 @@ export class HudController {
     if (stats.lifesteal > 0) extras.push(`吸血${Math.round(stats.lifesteal * 100)}%`);
     if (stats.parryReflectBonus > 0) extras.push(`弹反反伤+${Math.round(stats.parryReflectBonus * 100)}%`);
     if (stats.killHealPct > 0) extras.push(`斩敌回血${Math.round(stats.killHealPct * 100)}%`);
+    if (stats.bossDmgMult > 1.001) extras.push(`精英/首领+${Math.round((stats.bossDmgMult - 1) * 100)}%`);
     this.shopPowerSummary.textContent = `总加护：气血+${totalHp} · 剑伤+${totalAtkPct}% · 暴击${critPct}% · 减伤${reducePct}%${extras.length ? ` · ${extras.join(' · ')}` : ''}`;
+
+    // v1.70 Gear Set Resonance Strip (显示已激活套装件数与2件/3件效果)
+    if (baseStats.activeSets.length > 0) {
+      this.shopSetBonusBar.classList.add('visible');
+      this.shopSetBonusBar.innerHTML = baseStats.activeSets
+        .map(
+          (st) => `
+          <div class="set-chip-box" style="border-color:${st.def.accentHex}66">
+            <div class="set-chip-head" style="color:${st.def.accentHex}">
+              <span>✦ ${st.def.name}</span>
+              <span>(${st.count}/3)</span>
+            </div>
+            <div class="set-chip-line${st.twoPieceActive ? ' active' : ''}">[2件] ${st.def.bonus2Title}：${st.def.bonus2Desc}</div>
+            <div class="set-chip-line${st.threePieceActive ? ' active' : ''}">[3件] ${st.def.bonus3Title}：${st.def.bonus3Desc}</div>
+          </div>`,
+        )
+        .join('');
+    } else {
+      this.shopSetBonusBar.classList.remove('visible');
+      this.shopSetBonusBar.innerHTML = '';
+    }
     this.shopBattleBtn.textContent =
       this.currentScreenMode === 'paused'
         ? '返回试剑'
@@ -2603,7 +2831,11 @@ export class HudController {
           card.dataset.uid = item.uid;
 
           const lvTag = item.forgeLevel > 0 ? `<span class="forge-lv">+${item.forgeLevel}</span>` : '';
-          const eqTag = isEquipped ? '<span class="eq-pill">已穿戴</span>' : '';
+          const bagSetDef = getItemSetDef(item.templateId);
+          const bagSetTag = bagSetDef
+            ? `<span class="item-set-pill" style="border-color:${bagSetDef.accentHex}88;color:${bagSetDef.accentHex}">${bagSetDef.name}</span>`
+            : '';
+          const eqTag = isEquipped ? `<span class="eq-pill">已穿戴</span>${bagSetTag}` : bagSetTag;
           const deltaHtml =
             !isEquipped && scoreDelta > 0
               ? `<span class="power-delta-up">↑ +${scoreDelta} 战力</span>`
@@ -2712,7 +2944,9 @@ export class HudController {
       }
 
       const lvTag = item.category !== 'skin' && lv > 0 ? `<span class="forge-lv">+${lv}</span>` : '';
-      const eqTag = isEquipped ? '<span class="eq-pill">已穿戴</span>' : '';
+      const setDef = item.setId ? GEAR_SET_MAP[item.setId] : null;
+      const setTag = setDef ? `<span class="item-set-pill" style="border-color:${setDef.accentHex}88;color:${setDef.accentHex}">${setDef.name}</span>` : '';
+      const eqTag = isEquipped ? `<span class="eq-pill">已穿戴</span>${setTag}` : setTag;
       const isPreviewing =
         (item.category === 'skin' && (this.previewSkinId ?? equipped.skin) === item.id) ||
         (item.category === 'weapon' && (this.previewWeaponId ?? equipped.weapon) === item.id) ||
@@ -3341,7 +3575,12 @@ export class HudController {
 
     this.hpFill.style.width = `${hpPct.toFixed(1)}%`;
     this.hpDelay.style.width = `${delayPct.toFixed(1)}%`;
-    this.hpText.textContent = `${Math.ceil(hero.hp)} / ${hero.maxHp}`;
+    const shieldPct = clamp((hero.shieldHp ?? 0) / Math.max(1, hero.maxHp), 0, 1) * 100;
+    this.hpShieldFill.style.width = `${shieldPct.toFixed(1)}%`;
+    this.hpText.textContent =
+      hero.shieldHp > 1
+        ? `${Math.ceil(hero.hp)} (+${Math.ceil(hero.shieldHp)}) / ${hero.maxHp}`
+        : `${Math.ceil(hero.hp)} / ${hero.maxHp}`;
     this.spiritFill.style.width = `${spPct.toFixed(1)}%`;
     this.staminaFill.style.width = `${stPct.toFixed(1)}%`;
     this.ultPctText.textContent = `${ultPct}%`;
@@ -3466,6 +3705,20 @@ export class HudController {
     this.tSweepF.style.setProperty('--cd-deg', `${healPct.toFixed(1)}deg`);
     this.gourdCountEl.textContent = `${hero.gourds}`;
     this.tGourdCountEl.textContent = `${hero.gourds}`;
+
+    const talDef = TALISMAN_MAP[this.activeTalismanId];
+    this.updateSkillPair(
+      this.slotT,
+      this.tSlotT,
+      this.sweepT,
+      this.tSweepT,
+      this.cdTEl,
+      this.tCdTEl,
+      hero.cdTalisman,
+      talDef?.cooldownSec ?? 18,
+      true,
+      hero.cdTalisman <= 0.05,
+    );
 
     const counterReady = hero.counterWindowTimer > 0 && hero.counterTargetId !== null;
     const shadowReady = hero.shadowStrikeTimer > 0;
@@ -3898,8 +4151,16 @@ export class HudController {
     this.drawMinimapHeroArrow(ctx, toX(tactical.heroX), toY(tactical.heroZ), tactical.heroYaw);
   }
 
-  setWorldStatus(regionName: string, waypoints: number, chests: number, bosses: number, orbs = 0): void {
-    this.worldRegionName.textContent = regionName;
+  setWorldStatus(
+    regionName: string,
+    waypoints: number,
+    chests: number,
+    bosses: number,
+    orbs = 0,
+    regionExplorePct?: number,
+  ): void {
+    this.worldRegionName.textContent =
+      typeof regionExplorePct === 'number' ? `${regionName} · 探索 ${regionExplorePct}%` : regionName;
     this.worldProgressPill.textContent = `锚点 ${waypoints}/${WORLD_WAYPOINTS.length} · 宝箱 ${chests}/${WORLD_CHESTS.length} · 灵瞳 ${orbs}/${WORLD_SPIRIT_ORBS.length} · 首领 ${bosses}/${WORLD_BOSS_SPAWNS.length}`;
   }
 

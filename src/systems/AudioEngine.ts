@@ -616,11 +616,71 @@ export class AudioEngine {
       this.playChime(now + 0.12, 880, 0.28, 0.62);
       this.playChime(now + 0.19, 1174.66, 0.28, 0.78);
     } else {
-      const notes = [587.33, 739.99, 880, 1174.66, 1479.98];
+      // Legendary drop ritual: deep temple bronze bell + soaring 5-note golden chime cascade
+      this.playChime(now, 220, 0.36, 1.55);
+      this.playChime(now + 0.03, 440, 0.28, 1.35);
+      const notes = [587.33, 739.99, 880, 1174.66, 1479.98, 1760];
       notes.forEach((f, idx) => {
-        this.playChime(now + idx * 0.06, f, idx >= 3 ? 0.32 : 0.26, 0.58 + idx * 0.1);
+        this.playChime(now + idx * 0.055, f, idx >= 3 ? 0.34 : 0.28, 0.68 + idx * 0.12);
       });
     }
+  }
+
+  playTalisman(id: 'blink' | 'cleanse' | 'thunder' | 'aegis'): void {
+    if (this.muted || !this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+    if (id === 'blink') {
+      this.playChime(now, 987.77, 0.22, 0.22);
+      this.playChime(now + 0.04, 1479.98, 0.24, 0.34);
+    } else if (id === 'cleanse') {
+      this.playChime(now, 587.33, 0.24, 0.42);
+      this.playChime(now + 0.07, 880, 0.26, 0.48);
+      this.playChime(now + 0.14, 1174.66, 0.22, 0.56);
+    } else if (id === 'thunder') {
+      this.playChime(now, 1174.66, 0.28, 0.35);
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(185, now);
+      osc.frequency.exponentialRampToValueAtTime(42, now + 0.55);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.45, now + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + 0.64);
+    } else {
+      // Aegis golden bell barrier
+      this.playChime(now, 329.63, 0.3, 0.72);
+      this.playChime(now + 0.05, 493.88, 0.28, 0.78);
+      this.playChime(now + 0.11, 659.25, 0.26, 0.86);
+    }
+  }
+
+  playKillStreakChime(streakCount: number): void {
+    if (this.muted || !this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+    const baseNotes = [587.33, 739.99, 880, 1174.66, 1479.98];
+    const count = Math.min(baseNotes.length, Math.max(2, streakCount));
+    for (let i = 0; i < count; i++) {
+      this.playChime(now + i * 0.065, baseNotes[i], 0.24 + i * 0.02, 0.45 + i * 0.08);
+    }
+  }
+
+  playQuickChatPop(): void {
+    if (this.muted || !this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+    this.playChime(now, 739.99, 0.16, 0.18);
+    this.playChime(now + 0.04, 1046.5, 0.14, 0.22);
+  }
+
+  playAchievementFanfare(): void {
+    if (this.muted || !this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+    [587.33, 739.99, 880, 1174.66].forEach((f, idx) => {
+      this.playChime(now + idx * 0.075, f, 0.24, 0.62 + idx * 0.12);
+    });
   }
 
   private playChime(start: number, freq: number, vol: number, dur: number): void {

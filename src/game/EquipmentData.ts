@@ -1,5 +1,44 @@
 export type EquipCategory = 'weapon' | 'armor' | 'relic' | 'skin';
 export type EquipRarity = 'common' | 'rare' | 'epic' | 'legendary';
+export type GearSetId = 'set_qingyun' | 'set_canfeng' | 'set_suoyao' | 'set_chiyan' | 'set_taixu';
+
+export interface GearSetDef {
+  id: GearSetId;
+  chapter: 1 | 2 | 3 | 4 | 5;
+  name: string;
+  accentHex: string;
+  weaponId: string;
+  armorId: string;
+  relicId: string;
+  bonus2Title: string;
+  bonus2Desc: string;
+  bonus2Stats: ShopItemStats;
+  bonus2BossDmgPct?: number;
+  bonus3Title: string;
+  bonus3Desc: string;
+}
+
+export interface ActiveSetStatus {
+  def: GearSetDef;
+  count: number; // 0..3
+  equippedSlots: Array<'weapon' | 'armor' | 'relic'>;
+  twoPieceActive: boolean;
+  threePieceActive: boolean;
+}
+
+export interface SetBonusRuntimeFlags {
+  bossDmgPct: number;
+  /** 青云3件套：万剑诀命中留下青云剑痕，踩剑痕每秒回22真气+12%移速 */
+  qingyunSwordMark: boolean;
+  /** 残锋3件套：完美弹反触发范围剑气震爆并重置御剑术[Q]冷却 */
+  canfengParryResetQ: boolean;
+  /** 锁妖3件套：天剑[R]额外召唤三道锁妖雷链追击 */
+  suoyaoUltThunder: boolean;
+  /** 赤焰3件套：暴击附加灼烧真伤并获得6%最大生命护盾 */
+  chiyanCritBurnShield: boolean;
+  /** 太虚3件套：连招每达12击自动唤出3柄星河飞剑追击 */
+  taixuComboStarSwords: boolean;
+}
 
 export interface ShopItemStats {
   atkPct?: number;
@@ -47,6 +86,7 @@ export interface ShopItemDef {
   price: number;
   badge: string;
   desc: string;
+  setId?: GearSetId;
   stats: ShopItemStats;
   weaponVisual?: WeaponVisual;
   skinVisual?: HeroSkinVisual;
@@ -77,6 +117,9 @@ export interface HeroLoadoutStats {
   parryHeal: number;
   parryReflectBonus: number;
   parrySpiritBonus: number;
+  bossDmgMult: number;
+  activeSets: ActiveSetStatus[];
+  setFlags: SetBonusRuntimeFlags;
 }
 
 export const DEFAULT_EQUIPPED: EquippedLoadout = {
@@ -133,6 +176,84 @@ export const RARITY_LABELS: Record<EquipRarity, string> = {
   legendary: '仙品',
 };
 
+export const GEAR_SETS: GearSetDef[] = [
+  {
+    id: 'set_qingyun',
+    chapter: 1,
+    name: '青云剑意套',
+    accentHex: '#56e8d4',
+    weaponId: 'wpn_qixing',
+    armorId: 'arm_xuanlin',
+    relicId: 'rel_yupei',
+    bonus2Title: '青云流风',
+    bonus2Desc: '剑伤 +12% · 回气 +18%',
+    bonus2Stats: { atkPct: 0.12, spiritRegenPct: 0.18 },
+    bonus3Title: '青云剑痕',
+    bonus3Desc: '万剑诀命中在地面留下青云剑痕(6s)，踩剑痕每秒回 22 真气且移速 +12%',
+  },
+  {
+    id: 'set_canfeng',
+    chapter: 2,
+    name: '剑冢残锋套',
+    accentHex: '#f0b260',
+    weaponId: 'wpn_xuantie',
+    armorId: 'arm_canfeng',
+    relicId: 'rel_canfeng',
+    bonus2Title: '破甲断锋',
+    bonus2Desc: '破势 +28% · 暴击 +8%',
+    bonus2Stats: { poisePct: 0.28, critRate: 0.08 },
+    bonus3Title: '断锋震反',
+    bonus3Desc: '完美弹反触发范围剑气震爆，并立即重置御剑术[Q]冷却',
+  },
+  {
+    id: 'set_suoyao',
+    chapter: 3,
+    name: '锁妖镇魔套',
+    accentHex: '#c684ff',
+    weaponId: 'wpn_ziying',
+    armorId: 'arm_yunjin',
+    relicId: 'rel_shihun',
+    bonus2Title: '镇狱神威',
+    bonus2Desc: '对精英与首领伤害 +16% · 斩敌回血 +8%',
+    bonus2Stats: { killHealPct: 0.08 },
+    bonus2BossDmgPct: 0.16,
+    bonus3Title: '锁妖雷链',
+    bonus3Desc: '天剑[R]降世时额外召下 3 道锁妖雷链追击周围强敌',
+  },
+  {
+    id: 'set_chiyan',
+    chapter: 4,
+    name: '赤焰玄冥套',
+    accentHex: '#ff784c',
+    weaponId: 'wpn_chiyan',
+    armorId: 'arm_chiyan',
+    relicId: 'rel_chiyan',
+    bonus2Title: '焚穹烈阳',
+    bonus2Desc: '暴击 +10% · 暴伤 +24%',
+    bonus2Stats: { critRate: 0.1, critDmg: 0.24 },
+    bonus3Title: '离火护体',
+    bonus3Desc: '暴击命中附加离火真伤，并凝聚 6% 最大气血护盾（最高叠加 25%）',
+  },
+  {
+    id: 'set_taixu',
+    chapter: 5,
+    name: '太虚星河套',
+    accentHex: '#ffe072',
+    weaponId: 'wpn_taixu',
+    armorId: 'arm_xuanwu',
+    relicId: 'rel_bagua',
+    bonus2Title: '太虚归一',
+    bonus2Desc: '气血 +140 · 全技能冷却 -12%',
+    bonus2Stats: { hpBonus: 140, cdReduce: 0.12 },
+    bonus3Title: '星河剑雨',
+    bonus3Desc: '连招每达 12 击自动唤出 3 柄太虚飞剑追击周围妖魔',
+  },
+];
+
+export const GEAR_SET_MAP: Record<GearSetId, GearSetDef> = Object.fromEntries(
+  GEAR_SETS.map((s) => [s.id, s]),
+) as Record<GearSetId, GearSetDef>;
+
 export const SHOP_ITEMS: ShopItemDef[] = [
   // === 仙剑 Weapons ===
   {
@@ -158,8 +279,9 @@ export const SHOP_ITEMS: ShopItemDef[] = [
     category: 'weapon',
     rarity: 'rare',
     price: 180,
-    badge: '北斗寒芒',
-    desc: '剑伤+14% · 暴击+15% · 破势+15% · 回气+12%。',
+    badge: '青云套装',
+    setId: 'set_qingyun',
+    desc: '剑伤+14% · 暴击+15% · 破势+15% · 回气+12%【青云剑意套】。',
     stats: { atkPct: 0.14, critRate: 0.15, poisePct: 0.15, spiritRegenPct: 0.12 },
     weaponVisual: {
       steelHex: '#c4def7',
@@ -175,8 +297,9 @@ export const SHOP_ITEMS: ShopItemDef[] = [
     category: 'weapon',
     rarity: 'epic',
     price: 420,
-    badge: '重剑无锋',
-    desc: '剑伤+24% · 破势+38% · 气血+35 · 暴击+12%。',
+    badge: '残锋套装',
+    setId: 'set_canfeng',
+    desc: '剑伤+24% · 破势+38% · 气血+35 · 暴击+12%【剑冢残锋套】。',
     stats: { atkPct: 0.24, hpBonus: 35, poisePct: 0.38, critRate: 0.12 },
     weaponVisual: {
       steelHex: '#8d96a4',
@@ -192,8 +315,9 @@ export const SHOP_ITEMS: ShopItemDef[] = [
     category: 'weapon',
     rarity: 'epic',
     price: 820,
-    badge: '蜀山镇派',
-    desc: '剑伤+36% · 暴击+24% · 暴伤+25% · 冷却-12%。',
+    badge: '锁妖套装',
+    setId: 'set_suoyao',
+    desc: '剑伤+36% · 暴击+24% · 暴伤+25% · 冷却-12%【锁妖镇魔套】。',
     stats: { atkPct: 0.36, critRate: 0.24, critDmg: 0.25, cdReduce: 0.12 },
     weaponVisual: {
       steelHex: '#d8caf8',
@@ -204,13 +328,32 @@ export const SHOP_ITEMS: ShopItemDef[] = [
     },
   },
   {
+    id: 'wpn_chiyan',
+    name: '赤焰焚穹剑',
+    category: 'weapon',
+    rarity: 'epic',
+    price: 1080,
+    badge: '赤焰套装',
+    setId: 'set_chiyan',
+    desc: '剑伤+42% · 暴击+28% · 暴伤+32%【赤焰玄冥套】。',
+    stats: { atkPct: 0.42, critRate: 0.28, critDmg: 0.32, poisePct: 0.2 },
+    weaponVisual: {
+      steelHex: '#f5b89a',
+      glowHex: '#ff9058',
+      emissiveHex: '#e84818',
+      trailCore: [2.55, 1.35, 0.45],
+      trailEdge: [2.05, 0.38, 0.14],
+    },
+  },
+  {
     id: 'wpn_taixu',
     name: '太虚镇岳',
     category: 'weapon',
     rarity: 'legendary',
     price: 1500,
-    badge: '上古仙兵',
-    desc: '剑伤+52% · 暴击+32% · 吸血+6% · 破势+28%。',
+    badge: '太虚套装',
+    setId: 'set_taixu',
+    desc: '剑伤+52% · 暴击+32% · 吸血+6% · 破势+28%【太虚星河套】。',
     stats: { atkPct: 0.52, critRate: 0.32, lifestealPct: 0.06, poisePct: 0.28 },
     weaponVisual: {
       steelHex: '#f6e4ab',
@@ -238,9 +381,21 @@ export const SHOP_ITEMS: ShopItemDef[] = [
     category: 'armor',
     rarity: 'rare',
     price: 200,
-    badge: '内甲护心',
-    desc: '气血+45 · 减伤+10% · 身法移速+5%。',
+    badge: '青云套装',
+    setId: 'set_qingyun',
+    desc: '气血+45 · 减伤+10% · 身法移速+5%【青云剑意套】。',
     stats: { hpBonus: 45, dmgReduce: 0.10, speedPct: 0.05 },
+  },
+  {
+    id: 'arm_canfeng',
+    name: '残锋战袍',
+    category: 'armor',
+    rarity: 'epic',
+    price: 440,
+    badge: '残锋套装',
+    setId: 'set_canfeng',
+    desc: '气血+75 · 减伤+14% · 破势+16% · 弹反回气+10【剑冢残锋套】。',
+    stats: { hpBonus: 75, dmgReduce: 0.14, poisePct: 0.16, parrySpirit: 10 },
   },
   {
     id: 'arm_yunjin',
@@ -248,9 +403,21 @@ export const SHOP_ITEMS: ShopItemDef[] = [
     category: 'armor',
     rarity: 'epic',
     price: 520,
-    badge: '天蚕织造',
-    desc: '气血+95 · 减伤+18% · 灵葫+1 · 弹反回气+12。',
+    badge: '锁妖套装',
+    setId: 'set_suoyao',
+    desc: '气血+95 · 减伤+18% · 灵葫+1 · 弹反回气+12【锁妖镇魔套】。',
     stats: { hpBonus: 95, dmgReduce: 0.18, gourdBonus: 1, parrySpirit: 12 },
+  },
+  {
+    id: 'arm_chiyan',
+    name: '炎龙玄冥甲',
+    category: 'armor',
+    rarity: 'epic',
+    price: 880,
+    badge: '赤焰套装',
+    setId: 'set_chiyan',
+    desc: '气血+130 · 减伤+22% · 暴击+6% · 移速+5%【赤焰玄冥套】。',
+    stats: { hpBonus: 130, dmgReduce: 0.22, critRate: 0.06, speedPct: 0.05 },
   },
   {
     id: 'arm_xuanwu',
@@ -258,8 +425,9 @@ export const SHOP_ITEMS: ShopItemDef[] = [
     category: 'armor',
     rarity: 'legendary',
     price: 1150,
-    badge: '不动如山',
-    desc: '气血+165 · 减伤+26% · 移速+6% · 弹反反伤+25%。',
+    badge: '太虚套装',
+    setId: 'set_taixu',
+    desc: '气血+165 · 减伤+26% · 移速+6% · 弹反反伤+25%【太虚星河套】。',
     stats: { hpBonus: 165, dmgReduce: 0.26, speedPct: 0.06, parryReflectPct: 0.25 },
   },
 
@@ -280,9 +448,21 @@ export const SHOP_ITEMS: ShopItemDef[] = [
     category: 'relic',
     rarity: 'rare',
     price: 240,
-    badge: '凝神聚气',
-    desc: '剑意获取+28% · 技能冷却-10% · 暴伤+15%。',
+    badge: '青云套装',
+    setId: 'set_qingyun',
+    desc: '剑意获取+28% · 技能冷却-10% · 暴伤+15%【青云剑意套】。',
     stats: { ultGainPct: 0.28, cdReduce: 0.10, critDmg: 0.15 },
+  },
+  {
+    id: 'rel_canfeng',
+    name: '断剑灵匣',
+    category: 'relic',
+    rarity: 'epic',
+    price: 480,
+    badge: '残锋套装',
+    setId: 'set_canfeng',
+    desc: '弹反判定+0.07s · 弹反回血+14 · 破势+18%【剑冢残锋套】。',
+    stats: { parryWindow: 0.07, parryHeal: 14, poisePct: 0.18 },
   },
   {
     id: 'rel_shihun',
@@ -290,9 +470,21 @@ export const SHOP_ITEMS: ShopItemDef[] = [
     category: 'relic',
     rarity: 'epic',
     price: 600,
-    badge: '以战养战',
-    desc: '斩敌回血14% · 剑伤+10% · 暴击率+10%。',
+    badge: '锁妖套装',
+    setId: 'set_suoyao',
+    desc: '斩敌回血14% · 剑伤+10% · 暴击率+10%【锁妖镇魔套】。',
     stats: { killHealPct: 0.14, atkPct: 0.10, critRate: 0.10 },
+  },
+  {
+    id: 'rel_chiyan',
+    name: '离火炼妖炉',
+    category: 'relic',
+    rarity: 'epic',
+    price: 920,
+    badge: '赤焰套装',
+    setId: 'set_chiyan',
+    desc: '暴伤+26% · 剑伤+14% · 吸血+4%【赤焰玄冥套】。',
+    stats: { critDmg: 0.26, atkPct: 0.14, lifestealPct: 0.04 },
   },
   {
     id: 'rel_bagua',
@@ -300,8 +492,9 @@ export const SHOP_ITEMS: ShopItemDef[] = [
     category: 'relic',
     rarity: 'legendary',
     price: 1280,
-    badge: '阴阳逆转',
-    desc: '弹反判定+0.11s · 弹反回血+22 · 弹反反伤+35% · 剑意+20%。',
+    badge: '太虚套装',
+    setId: 'set_taixu',
+    desc: '弹反判定+0.11s · 弹反回血+22 · 弹反反伤+35% · 剑意+20%【太虚星河套】。',
     stats: { parryWindow: 0.11, parryHeal: 22, parryReflectPct: 0.35, ultGainPct: 0.20 },
   },
 
@@ -554,6 +747,7 @@ export function rollEquipmentDrop(opts: {
   tier: 1 | 2 | 3;
   guaranteedMinRarity?: EquipRarity;
   pityTriggered?: boolean;
+  preferredChapter?: 1 | 2 | 3 | 4 | 5;
   source: string;
   rng?: () => number;
 }): RolledGearItem {
@@ -581,10 +775,21 @@ export function rollEquipmentDrop(opts: {
   const category = categories[Math.floor(rng() * categories.length) % categories.length];
 
   let candidates: ShopItemDef[] = [];
-  for (let r = RARITY_RANK[rarity]; r >= 0; r--) {
-    const targetRarity = RARITY_FALLBACK_ORDER[r];
-    candidates = SHOP_ITEMS.filter((it) => it.category === category && it.rarity === targetRarity);
-    if (candidates.length > 0) break;
+  if (opts.preferredChapter && rng() < 0.55) {
+    const chSet = GEAR_SETS.find((s) => s.chapter === opts.preferredChapter);
+    if (chSet) {
+      const targetId =
+        category === 'weapon' ? chSet.weaponId : category === 'armor' ? chSet.armorId : chSet.relicId;
+      const setItem = SHOP_ITEM_MAP[targetId];
+      if (setItem) candidates = [setItem];
+    }
+  }
+  if (candidates.length === 0) {
+    for (let r = RARITY_RANK[rarity]; r >= 0; r--) {
+      const targetRarity = RARITY_FALLBACK_ORDER[r];
+      candidates = SHOP_ITEMS.filter((it) => it.category === category && it.rarity === targetRarity);
+      if (candidates.length > 0) break;
+    }
   }
   const tpl = candidates[Math.floor(rng() * candidates.length) % candidates.length];
 
@@ -651,6 +856,65 @@ export function rollEquipmentDrop(opts: {
   return item;
 }
 
+export function getItemSetDef(itemOrTemplateId: string, inventory?: RolledGearItem[]): GearSetDef | null {
+  const rolled = inventory?.find((x) => x.uid === itemOrTemplateId);
+  const tplId = rolled ? rolled.templateId : itemOrTemplateId;
+  const setId = SHOP_ITEM_MAP[tplId]?.setId;
+  return setId ? GEAR_SET_MAP[setId] ?? null : null;
+}
+
+export function computeActiveGearSets(
+  equipped: EquippedLoadout,
+  inventory?: RolledGearItem[],
+): { activeSets: ActiveSetStatus[]; setFlags: SetBonusRuntimeFlags } {
+  const slotMap = new Map<GearSetId, Array<'weapon' | 'armor' | 'relic'>>();
+  const gearSlots: Array<'weapon' | 'armor' | 'relic'> = ['weapon', 'armor', 'relic'];
+  for (const slot of gearSlots) {
+    const def = getItemSetDef(equipped[slot], inventory);
+    if (!def) continue;
+    const arr = slotMap.get(def.id) ?? [];
+    arr.push(slot);
+    slotMap.set(def.id, arr);
+  }
+
+  const activeSets: ActiveSetStatus[] = [];
+  const setFlags: SetBonusRuntimeFlags = {
+    bossDmgPct: 0,
+    qingyunSwordMark: false,
+    canfengParryResetQ: false,
+    suoyaoUltThunder: false,
+    chiyanCritBurnShield: false,
+    taixuComboStarSwords: false,
+  };
+
+  for (const [setId, slots] of slotMap.entries()) {
+    const def = GEAR_SET_MAP[setId];
+    if (!def) continue;
+    const count = slots.length;
+    const twoPieceActive = count >= 2;
+    const threePieceActive = count >= 3;
+    activeSets.push({
+      def,
+      count,
+      equippedSlots: slots,
+      twoPieceActive,
+      threePieceActive,
+    });
+    if (twoPieceActive && def.bonus2BossDmgPct) {
+      setFlags.bossDmgPct += def.bonus2BossDmgPct;
+    }
+    if (threePieceActive) {
+      if (setId === 'set_qingyun') setFlags.qingyunSwordMark = true;
+      else if (setId === 'set_canfeng') setFlags.canfengParryResetQ = true;
+      else if (setId === 'set_suoyao') setFlags.suoyaoUltThunder = true;
+      else if (setId === 'set_chiyan') setFlags.chiyanCritBurnShield = true;
+      else if (setId === 'set_taixu') setFlags.taixuComboStarSwords = true;
+    }
+  }
+  activeSets.sort((a, b) => b.count - a.count || a.def.chapter - b.def.chapter);
+  return { activeSets, setFlags };
+}
+
 export function computeHeroLoadoutStats(
   equipped: EquippedLoadout,
   upgrades: Record<string, number>,
@@ -710,6 +974,13 @@ export function computeHeroLoadoutStats(
     accumulate(item.stats, 1 + lv * 0.1);
   }
 
+  const { activeSets, setFlags } = computeActiveGearSets(equipped, inventory);
+  for (const s of activeSets) {
+    if (s.twoPieceActive) {
+      accumulate(s.def.bonus2Stats, 1);
+    }
+  }
+
   return {
     dmgMult: Number((1 + atkPct).toFixed(3)),
     maxHpBonus,
@@ -728,6 +999,9 @@ export function computeHeroLoadoutStats(
     parryHeal,
     parryReflectBonus: Number(parryReflectBonus.toFixed(3)),
     parrySpiritBonus,
+    bossDmgMult: Number((1 + setFlags.bossDmgPct).toFixed(3)),
+    activeSets,
+    setFlags,
   };
 }
 

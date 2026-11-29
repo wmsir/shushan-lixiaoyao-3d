@@ -24,22 +24,22 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
           cache: 'npm'
 
       - name: Setup Java 21 (Temurin)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '21'
 
       - name: Setup Gradle caching
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
 
       - name: Install Node dependencies
         run: npm ci
@@ -91,7 +91,7 @@ jobs:
           ls -lh apk-out
 
       - name: Upload APK Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: lixiaoyao-android-apk
           path: apk-out/*.apk
@@ -104,10 +104,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
           cache: 'npm'
@@ -173,7 +173,7 @@ jobs:
           ls -lh "$IPA_FILE"
 
       - name: Upload iOS IPA Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: lixiaoyao-ios-ipa
           path: ipa-out/*.ipa
@@ -188,10 +188,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
           cache: 'npm'
@@ -257,7 +257,7 @@ jobs:
           ls -lh "$IPA_FILE"
 
       - name: Upload iOS IPA Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: lixiaoyao-ios-ipa
           path: ipa-out/*.ipa
@@ -271,16 +271,16 @@ jobs:
 
     steps:
       - name: Checkout repository (read APP_VERSION)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Download Android APKs
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: lixiaoyao-android-apk
           path: release-assets
 
       - name: Download iOS IPA
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: lixiaoyao-ios-ipa
           path: release-assets
@@ -316,7 +316,7 @@ jobs:
           } > release-notes.md
 
       - name: Publish GitHub Release with Android APK & iOS IPA
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: "仙剑·锁妖剑台 ${{ steps.meta.outputs.tag }} (Android + iOS)"

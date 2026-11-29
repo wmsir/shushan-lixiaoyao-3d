@@ -91,6 +91,17 @@ import {
   type TowerFloorDef,
 } from './EndgameData';
 import { APP_VERSION } from '../version';
+import { RetentionOverlay, type RetentionTabId } from '../ui/RetentionOverlay';
+import {
+  KILL_STREAK_WINDOW_SEC,
+  QUICK_CHAT_MAP,
+  TALISMAN_MAP,
+  resolveKillStreakInfo,
+  type DailyCommissionDef,
+  type TalismanId,
+} from './RetentionAndTalismanData';
+import { ACHIEVEMENTS } from './AchievementsData';
+import type { WorldRegionId } from './OpenWorldData';
 import {
   MultiplayerClient,
   type EnemyNetSnapshot,
@@ -273,7 +284,7 @@ export class Game {
   private worldBossTimers = new Map<string, number>();
   private worldHerbTimers = new Map<string, number>();
   private worldLastRegionId = '';
-  private activeWorldInteract: { kind: 'waypoint' | 'chest' | 'herb'; id: string; label: string } | null = null;
+  private activeWorldInteract: { kind: 'waypoint' | 'chest' | 'herb' | 'offer_orb'; id: string; label: string } | null = null;
   private worldLavaBurnTimer = 0;
   private worldEventTimer = 38;
   private worldEventEnemyId: number | null = null;
@@ -338,6 +349,27 @@ export class Game {
   private combatStyleDecayTimer = 0;
   private lastStyleAction = '';
   private lotusProcCooldown = 0;
+
+  // v1.70 Retention, Talisman, Kill-Streak, Quick Chat, Set Bonuses & Escort Caravan state
+  private readonly retentionOverlay: RetentionOverlay;
+  private killStreakCount = 0;
+  private killStreakTimer = 0;
+  private firstKillInRunDone = false;
+  private stageTookDamage = false;
+  private taixuLastComboTrigger = 0;
+  private heroChatBubble: { text: string; timer: number } | null = null;
+  private peerChatBubble: { text: string; timer: number } | null = null;
+  private readonly swordMarkZones: Array<{ pos: THREE.Vector3; mesh: THREE.Mesh; ttl: number; radius: number }> = [];
+  private worldEscort: {
+    commId: string;
+    title: string;
+    pos: THREE.Vector3;
+    startPos: THREE.Vector3;
+    endPos: THREE.Vector3;
+    endLabel: string;
+    mesh: THREE.Group;
+    ambushStage: 0 | 1 | 2;
+  } | null = null;
 
   private frame = 0;
   private elapsed = 0;
@@ -486,6 +518,10 @@ export class Game {
             this.peer.name,
           );
         }
+      },
+      onPeerChat: (pkt) => {
+        this.peerChatBubble = { text: `${pkt.emoji} ${pkt.text}`, timer: 3.6 };
+        this.audio.playQuickChatPop();
       },
       onPeerLeft: (reason) => {
         this.hud.setMpLobbyStatus(reason, true, false);
@@ -895,6 +931,15 @@ export class Game {
       onOpenCraft: (tab) => {
         this.openCraftOverlay(tab);
       },
+      onOpenRetention: (tab) => {
+        this.openRetentionOverlay(tab);
+      },
+      onSelectTalisman: (id) => {
+        this.selectTalisman(id);
+      },
+      onSendQuickChat: (presetId) => {
+        this.sendQuickChat(presetId);
+      },
     });
 
     const appMount = document.querySelector<HTMLElement>('#app') ?? document.body;
@@ -917,6 +962,44 @@ export class Game {
       onInspectCharacter: (charId: string) => {
         this.ancientMap.close();
         this.openRosterOverlay(charId);
+      },
+      onClaimRegionMilestone: (regionId: WorldRegionId, threshold: 40 | 70 | 100) => {
+        const res = this.saveStore.claimRegionMilestone(regionId, threshold, this.rng);
+        if (res.ok) {
+          this.audio.playGearDropChime(res.item?.rarity ?? 'rare');
+          triggerHaptic('medium');
+          this.checkAndAnnounceAchievements();
+          this.hud.syncCampaignProgress(this.saveStore, this.currentStageId);
+          this.ancientMap.update(this.buildAncientMapSnapshot());
+        }
+        return { ok: res.ok, reason: res.reason };
+      },
+      onOfferOrb: () => {
+        const res = this.offerSpiritOrbInteractive();
+        this.ancientMap.update(this.buildAncientMapSnapshot());
+        return res;
+      },
+      onOpenDailyLog: () => {
+        this.openRetentionOverlay('daily');
+      },
+    });
+
+    this.retentionOverlay = new RetentionOverlay(appMount, {
+      onDataChanged: () => {
+        this.syncLiveHeroCapsFromLoadout();
+        this.checkAndAnnounceAchievements();
+        this.hud.syncCampaignProgress(this.saveStore, this.currentStageId);
+      },
+      onTrackCommission: (comm: DailyCommissionDef) => {
+        this.trackDailyCommission(comm);
+      },
+      onSelectTalisman: (id: TalismanId) => {
+        this.selectTalisman(id);
+      },
+      onEquipTitle: (titleId: string | null) => {
+        this.saveStore.setEquippedTitle(titleId);
+        this.syncLiveHeroCapsFromLoadout();
+        this.hud.syncCampaignProgress(this.saveStore, this.currentStageId);
       },
     });
 
@@ -1945,6 +2028,8 @@ export class Game {
       if (rem > 0) herbCooldowns[hid] = Math.ceil(rem);
     }
 
+    const dailyState = this.saveStore.getDailyState();
+    const todayComms = this.saveStore.getTodayCommissions();
     return {
       hero: {
         x: this.hero.pos.x,
@@ -1964,6 +2049,24 @@ export class Game {
       bosses,
       npcs,
       activeTarget,
+      regionExploration: this.saveStore.getAllRegionsExploration(),
+      claimedRegionMilestones: new Set(this.saveStore.data.claimedRegionMilestones ?? []),
+      orbOfferLevel: this.saveStore.getOrbOfferLevel(),
+      availableOrbsToOffer: this.saveStore.getAvailableOrbsToOffer(),
+      dailyCommissions: todayComms.map((c) => {
+        const prog = Math.min(c.target, dailyState.commissionProgress[c.id] ?? 0);
+        return {
+          id: c.id,
+          title: c.title,
+          prog,
+          target: c.target,
+          done: prog >= c.target,
+          claimed: dailyState.claimedCommissions.includes(c.id),
+          navX: c.navX,
+          navZ: c.navZ,
+          navLabel: c.navLabel,
+        };
+      }),
     };
   }
 
@@ -2199,6 +2302,8 @@ export class Game {
     const cultivation = this.saveStore.getCultivationBonus();
     const elixir = this.saveStore.getElixirBonus();
     const swordHeart = getSwordHeartSummary(this.saveStore.getSwordHeart());
+    const orbOffer = this.saveStore.getOrbOfferingBonuses();
+    const titleStats = this.saveStore.getEquippedTitle()?.stats;
     const h = this.hero;
     const prevMaxHp = h.maxHp;
     const nextMaxHp =
@@ -2210,6 +2315,8 @@ export class Game {
       elixir.hpBonus +
       swordHeart.hpBonus +
       this.saveStore.getWorldOrbHpBonus() +
+      orbOffer.hpBonus +
+      (titleStats?.hpBonus ?? 0) +
       this.activeMealBuff.hpBonus +
       this.episodeChoiceBuff.hpBonus;
     h.maxHp = nextMaxHp;
@@ -2220,6 +2327,12 @@ export class Game {
       h.hp = Math.min(h.maxHp, h.hp);
       h.delayedHp = Math.min(h.maxHp, h.delayedHp);
     }
+    const nextMaxStamina = 100 + orbOffer.maxStaminaBonus;
+    if (nextMaxStamina > h.maxStamina) {
+      h.stamina = Math.min(nextMaxStamina, h.stamina + (nextMaxStamina - h.maxStamina));
+    }
+    h.maxStamina = nextMaxStamina;
+    h.stamina = Math.min(h.maxStamina, h.stamina);
     const nextMaxGourds = 2 + loadout.gourdBonus + this.blessings.extraGourds + this.episodeChoiceBuff.extraGourd;
     if (nextMaxGourds > h.maxGourds) {
       h.gourds += nextMaxGourds - h.maxGourds;
@@ -2230,6 +2343,7 @@ export class Game {
 
   private enterTitleMode(): void {
     this.input.resetState();
+    this.hud.updateOverheadElements([]);
     this.setShopPreview(false);
     this.setMountMode('none', true);
     this.worldGuideArrow.visible = false;
@@ -2680,20 +2794,32 @@ export class Game {
       this.worldLavaBurnTimer = 0;
     }
 
-    let nextPrompt: { kind: 'waypoint' | 'chest' | 'herb'; id: string; label: string } | null = null;
+    let nextPrompt: { kind: 'waypoint' | 'chest' | 'herb' | 'offer_orb'; id: string; label: string } | null = null;
     let bestDist = 4.4;
     const isMobUi = this.hud.isMobileUi();
 
+    const availOrbs = this.saveStore.getAvailableOrbsToOffer();
     for (const wp of WORLD_WAYPOINTS) {
-      if (this.saveStore.isWorldWaypointLit(wp.id)) continue;
+      const lit = this.saveStore.isWorldWaypointLit(wp.id);
       const d = Math.hypot(h.pos.x - wp.x, h.pos.z - wp.z);
       if (d <= 4.2 && d < bestDist) {
-        bestDist = d;
-        nextPrompt = {
-          kind: 'waypoint',
-          id: wp.id,
-          label: isMobUi ? `点击互动 · 点亮 ${wp.name}` : `点亮传送锚点 · ${wp.name} (G)`,
-        };
+        if (!lit) {
+          bestDist = d;
+          nextPrompt = {
+            kind: 'waypoint',
+            id: wp.id,
+            label: isMobUi ? `点击互动 · 点亮 ${wp.name}` : `点亮传送锚点 · ${wp.name} (G)`,
+          };
+        } else if (availOrbs > 0) {
+          bestDist = d;
+          nextPrompt = {
+            kind: 'offer_orb',
+            id: wp.id,
+            label: isMobUi
+              ? `点击供奉 · 剑庭献灵珠 (${availOrbs}颗)`
+              : `向剑庭供奉灵珠 (${availOrbs}颗) (G)`,
+          };
+        }
       }
     }
 
@@ -2740,8 +2866,11 @@ export class Game {
       }
     }
 
+    this.updateWorldEscort(dt);
+
     const prog = this.saveStore.getWorldProgress();
-    this.hud.setWorldStatus(region.name, prog.waypoints, prog.chests, prog.bosses, prog.orbs);
+    const regExp = this.saveStore.getRegionExploration(region.id);
+    this.hud.setWorldStatus(region.name, prog.waypoints, prog.chests, prog.bosses, prog.orbs, regExp.pct);
 
     // Smart Auto-Nav Encounter System: Auto-Combat & Post-Battle Auto-Resume
     if (this.worldAutoCombatActive) {
@@ -3196,6 +3325,13 @@ export class Game {
     triggerHaptic('light');
     const matName = mat?.name ?? herb.name;
     this.spawnWorldCallout(`+${qty} ${matName}`, hPos, 'heal');
+    this.saveStore.incrementExtendedStat('herbsHarvested', 1);
+    this.saveStore.addDailyActivity(10);
+    const doneComms = this.saveStore.advanceDailyCommission('harvest', 1);
+    for (const dc of doneComms) {
+      this.hud.showWorldToast(`✦ 每日委托【${dc.title}】已完成！前往「仙途日志」领奖`, true, 3600);
+    }
+    this.checkAndAnnounceAchievements();
     this.activeWorldInteract = null;
     this.hud.setWorldInteractPrompt(null);
     this.hud.showWorldToast(`🌿 采摘【${herb.name}】获得 +${qty} ${matName}（可在「炼丹」合成丹药神兵）`, true, 3200);
@@ -3263,10 +3399,16 @@ export class Game {
     return e.id;
   }
 
-  private triggerWorldInteract(forced?: { kind: 'waypoint' | 'chest' | 'herb'; id: string }): boolean {
+  private triggerWorldInteract(forced?: { kind: 'waypoint' | 'chest' | 'herb' | 'offer_orb'; id: string }): boolean {
     if (this.mode !== 'world') return false;
     const target = forced ?? this.activeWorldInteract;
     if (!target) return false;
+
+    if (target.kind === 'offer_orb') {
+      const res = this.offerSpiritOrbInteractive();
+      this.hud.showWorldToast(res.reason, res.ok, 3400);
+      return res.ok;
+    }
 
     if (target.kind === 'herb') {
       return this.harvestWorldHerb(target.id);
@@ -4042,6 +4184,11 @@ export class Game {
     h.cdE = 0;
     h.cdR = 0;
     h.cdHeal = 0;
+    h.cdTalisman = 0;
+    h.shieldHp = 0;
+    h.shieldTimer = 0;
+    h.superArmorTimer = 0;
+    h.swordMarkBuffTimer = 0;
     h.magnetTargetId = null;
     h.magnetSlideRemain = 0;
     h.comboCount = 0;
@@ -4050,6 +4197,11 @@ export class Game {
     h.parryCount = 0;
     h.totalDamage = 0;
     h.stageJadeEarned = 0;
+    this.killStreakCount = 0;
+    this.killStreakTimer = 0;
+    this.firstKillInRunDone = false;
+    this.stageTookDamage = false;
+    this.taixuLastComboTrigger = 0;
     this.shadowAttackActive = false;
     this.q2AttackActive = false;
     this.q2DashTargetId = null;
@@ -4074,6 +4226,13 @@ export class Game {
       hz.telegraph.dispose();
     }
     this.hazards = [];
+    for (const zm of this.swordMarkZones) {
+      this.scene.remove(zm.mesh);
+      zm.mesh.geometry.dispose();
+      (zm.mesh.material as THREE.Material).dispose();
+    }
+    this.swordMarkZones.length = 0;
+    this.clearWorldEscort();
     this.vfx.clearAll();
   }
 
@@ -4495,8 +4654,12 @@ export class Game {
         this.elapsed,
         this.hero.pos,
         (kind, gearItem) => this.onCollectDrop(kind, gearItem),
-        (kind) => {
+        (kind, gearItem) => {
           if (kind !== 'gear') this.audio.playDropChime(kind);
+          else if (gearItem?.rarity === 'legendary') {
+            this.cameraRig.addShake(0.62);
+            this.audio.playGearDropChime('legendary');
+          }
         },
         this.camera.position,
       );
@@ -4513,6 +4676,7 @@ export class Game {
       this.updateSightlineOcclusion(rawDt, focusPos);
       const threat = this.updateTargetRingAndThreat(rawDt);
       this.hud.update(this.hero, this.getObjectiveLabel(), boss, this.peer, threat, this.buildTacticalState());
+      this.updateOverheadProjections();
     } else if (this.mode === 'world') {
       this.runElapsed += dt;
       this.updateHero(dt, rawDt);
@@ -4527,8 +4691,12 @@ export class Game {
         this.elapsed,
         this.hero.pos,
         (kind, gearItem) => this.onCollectDrop(kind, gearItem),
-        (kind) => {
+        (kind, gearItem) => {
           if (kind !== 'gear') this.audio.playDropChime(kind);
+          else if (gearItem?.rarity === 'legendary') {
+            this.cameraRig.addShake(0.62);
+            this.audio.playGearDropChime('legendary');
+          }
         },
         this.camera.position,
       );
@@ -4539,6 +4707,7 @@ export class Game {
       this.updateSightlineOcclusion(rawDt, boss?.pos ?? null);
       const threat = this.updateTargetRingAndThreat(rawDt);
       this.hud.update(this.hero, this.getObjectiveLabel(), boss, null, threat, this.buildTacticalState());
+      this.updateOverheadProjections();
     } else if (this.mode === 'camp') {
       this.updateHero(dt, rawDt);
       this.updateCampDummy(dt);
@@ -4553,6 +4722,7 @@ export class Game {
       this.updateSightlineOcclusion(rawDt, null);
       const threat = this.updateTargetRingAndThreat(rawDt);
       this.hud.update(this.hero, '云来剑庐 · 自由演武', null, null, threat, this.buildTacticalState());
+      this.updateOverheadProjections();
     } else {
       this.targetRingMesh.visible = false;
       this.updatePeerHero(dt * 0.5);
@@ -4702,6 +4872,46 @@ export class Game {
     h.cdE = Math.max(0, h.cdE - dt);
     h.cdR = Math.max(0, h.cdR - dt);
     h.cdHeal = Math.max(0, h.cdHeal - dt);
+    h.cdTalisman = Math.max(0, h.cdTalisman - dt);
+    h.superArmorTimer = Math.max(0, h.superArmorTimer - dt);
+    if (h.shieldTimer > 0) {
+      h.shieldTimer = Math.max(0, h.shieldTimer - dt);
+      if (h.shieldTimer <= 0) h.shieldHp = 0;
+    }
+    if (this.killStreakTimer > 0) {
+      this.killStreakTimer = Math.max(0, this.killStreakTimer - dt);
+      if (this.killStreakTimer <= 0) this.killStreakCount = 0;
+    }
+    if (this.heroChatBubble) {
+      this.heroChatBubble.timer -= dt;
+      if (this.heroChatBubble.timer <= 0) this.heroChatBubble = null;
+    }
+    if (this.peerChatBubble) {
+      this.peerChatBubble.timer -= dt;
+      if (this.peerChatBubble.timer <= 0) this.peerChatBubble = null;
+    }
+    // Tick 青云剑意 3-piece ground sword-mark zones
+    let inSwordMark = false;
+    for (let i = this.swordMarkZones.length - 1; i >= 0; i--) {
+      const z = this.swordMarkZones[i];
+      z.ttl -= dt;
+      z.mesh.rotation.z += dt * 1.4;
+      if (Math.hypot(h.pos.x - z.pos.x, h.pos.z - z.pos.z) <= z.radius) {
+        inSwordMark = true;
+      }
+      if (z.ttl <= 0) {
+        this.scene.remove(z.mesh);
+        z.mesh.geometry.dispose();
+        (z.mesh.material as THREE.Material).dispose();
+        this.swordMarkZones.splice(i, 1);
+      }
+    }
+    if (inSwordMark) {
+      h.swordMarkBuffTimer = 0.45;
+      h.spirit = Math.min(h.maxSpirit, h.spirit + 22 * dt);
+    } else if (h.swordMarkBuffTimer > 0) {
+      h.swordMarkBuffTimer = Math.max(0, h.swordMarkBuffTimer - dt);
+    }
     h.dodgeInvuln = Math.max(0, h.dodgeInvuln - dt);
     h.hurtInvuln = Math.max(0, h.hurtInvuln - dt);
     h.comboWindowTimer = Math.max(0, h.comboWindowTimer - dt);
@@ -4788,6 +4998,7 @@ export class Game {
 
     const cultivation = this.saveStore.getCultivationBonus();
     const elixir = this.saveStore.getElixirBonus();
+    const titleStats = this.saveStore.getEquippedTitle()?.stats;
     const campRegenMult = this.mode === 'camp' ? 3.5 : 1.0;
     const leylineSpiritBonus = this.heroInLeylineZone ? 18 : 0;
     h.spirit = Math.min(
@@ -4797,12 +5008,13 @@ export class Game {
           (6.5 *
             realm.spiritRegenMult *
             loadout.spiritRegenMult *
-            (1 + cultivation.spiritRegenPct + elixir.spiritRegenPct) *
+            (1 + cultivation.spiritRegenPct + elixir.spiritRegenPct + (titleStats?.spiritRegenPct ?? 0)) *
             campRegenMult +
             leylineSpiritBonus),
     );
     if (h.state !== 'block' && h.state !== 'dodge') {
-      h.stamina = Math.min(h.maxStamina, h.stamina + dt * 28);
+      const orbOffer = this.saveStore.getOrbOfferingBonuses();
+      h.stamina = Math.min(h.maxStamina, h.stamina + dt * (28 * (1 + orbOffer.swordFlightPct * 0.004)));
     }
 
     const anyThreat =
@@ -4831,6 +5043,16 @@ export class Game {
         this.audio.playHeal();
         this.spawnWorldCallout('同门援护!', this.peer.pos, 'heal');
         triggerHaptic('medium');
+      }
+    }
+
+    // v1.70 Summoner Talisman [T] (清心咒可于受击硬直中解控施放!)
+    if (h.cdTalisman <= 0 && this.input.hasBuffered('talisman')) {
+      const talId = this.saveStore.getEquippedTalisman();
+      const canCastTal = talId === 'cleanse' || h.state !== 'hit';
+      if (canCastTal && this.input.consumeAction('talisman')) {
+        this.startTalisman();
+        return;
       }
     }
 
@@ -4981,16 +5203,23 @@ export class Game {
     }
 
     if (h.state === 'idle' || h.state === 'run') {
-      if (this.mountDashTimer > 0) this.mountDashTimer = Math.max(0, this.mountDashTimer - dt);
-      const mountMult = this.mountMode === 'sword' ? 1.88 : this.mountMode === 'horse' ? 1.58 : 1.0;
+      const orbOffer = this.saveStore.getOrbOfferingBonuses();
+      if (this.mountDashTimer > 0) {
+        const dashDrain = this.mountMode === 'sword' ? dt / Math.max(1, orbOffer.swordFlightDurationMult) : dt;
+        this.mountDashTimer = Math.max(0, this.mountDashTimer - dashDrain);
+      }
+      const swordOrbSpeedBoost = this.mountMode === 'sword' ? 1 + orbOffer.swordFlightPct * 0.0022 : 1.0;
+      const mountMult = this.mountMode === 'sword' ? 1.88 * swordOrbSpeedBoost : this.mountMode === 'horse' ? 1.58 : 1.0;
       const dashMult = this.mountMode !== 'none' && this.mountDashTimer > 0 ? 1.45 : 1.0;
+      const markSpeedBonus = h.swordMarkBuffTimer > 0 ? 0.12 : 0;
+      const titleSpeedBonus = this.saveStore.getEquippedTitle()?.stats.speedPct ?? 0;
       const speed =
         7.4 *
         mountMult *
         dashMult *
         this.blessings.speedMult *
         loadout.speedMult *
-        (1 + this.activeMealBuff.speedBonus + this.episodeChoiceBuff.speedBonus);
+        (1 + this.activeMealBuff.speedBonus + this.episodeChoiceBuff.speedBonus + markSpeedBonus + titleSpeedBonus);
       const moving = Math.hypot(this.moveVec.x, this.moveVec.z) > 0.05;
       const prevYaw = h.yaw;
       if (moving) {
@@ -5142,6 +5371,7 @@ export class Game {
     const blood2Bonus = this.blessings.pathCounts.blood >= 2 ? 0.22 : 0;
     const missingHpRatio = clamp(1 - this.hero.hp / Math.max(1, this.hero.maxHp), 0, 1);
     const blood3Bonus = this.blessings.pathCounts.blood >= 3 ? missingHpRatio * 0.6 : 0;
+    const titleAtkBonus = this.saveStore.getEquippedTitle()?.stats.atkPct ?? 0;
     return (
       realm.dmgMult *
       loadout.dmgMult *
@@ -5151,6 +5381,7 @@ export class Game {
         cultivation.atkPct +
         elixir.atkPct +
         swordHeart.dmgBonus +
+        titleAtkBonus +
         this.activeMealBuff.dmgBonus +
         this.episodeChoiceBuff.dmgBonus +
         affixBonus +
@@ -5942,6 +6173,11 @@ export class Game {
       duration: 1.65,
     });
 
+    // 青云剑意 3件套：万剑诀留下青云剑痕（6s），踩入回真气 +12%移速
+    if (isLocalDamage && this.getLoadoutStats().setFlags.qingyunSwordMark) {
+      this.spawnSwordMarkZone(center);
+    }
+
     const markedEnemies = isLocalDamage
       ? this.enemies.filter((e) => e.aiState !== 'dead' && (e.swordMarkTimer ?? 0) > 0 && e.pos.distanceTo(center) <= 14)
       : [];
@@ -6088,6 +6324,19 @@ export class Game {
           if (e.aiState === 'dead') continue;
           if (Math.hypot(e.pos.x - pos.x, e.pos.z - pos.z) <= 6.8 + e.radius) {
             this.applyHeroAttackToEnemy(e, ultDmg, true, h.yaw, 55, true, 'skillR');
+          }
+        }
+        // 锁妖镇魔 3件套：天剑降世额外降下 3 道锁妖雷链追击周围强敌
+        if (this.getLoadoutStats().setFlags.suoyaoUltThunder) {
+          const targets = this.enemies
+            .filter((e) => e.aiState !== 'dead' && !e.isDummy)
+            .sort((a, b) => (b.kind === 'boss' ? 2 : b.kind === 'elite' ? 1 : 0) - (a.kind === 'boss' ? 2 : a.kind === 'elite' ? 1 : 0))
+            .slice(0, 3);
+          const chainDmg = Math.round(78 * this.getHeroDamageScale());
+          for (const t of targets) {
+            this.vfx.spawnShockRing(t.pos, new THREE.Color(1.75, 0.65, 2.55), 0.25, 3.4, 0.45);
+            this.spawnWorldCallout('锁妖雷链!', t.pos.clone().add(new THREE.Vector3(0, 0.7, 0)), 'parry');
+            this.applyHeroAttackToEnemy(t, chainDmg, true, h.yaw, 28, false, 'setSuoyao');
           }
         }
         if (this.mp.mode === 'solo' && this.peer && !this.peer.dead) {
@@ -6256,7 +6505,8 @@ export class Game {
     const interrupted = e.aiState === 'windup' && windupProg >= 0.45 && !isLightM1;
 
     const elixir = this.saveStore.getElixirBonus();
-    const rolledCrit = isCrit || (fromLocalHero && this.rng() < loadout.critRate + this.blessings.critRateBonus + elixir.critRate);
+    const titleCrit = this.saveStore.getEquippedTitle()?.stats.critRate ?? 0;
+    const rolledCrit = isCrit || (fromLocalHero && this.rng() < loadout.critRate + this.blessings.critRateBonus + elixir.critRate + titleCrit);
     const lotusCritBonus = this.blessings.pathCounts.lotus >= 3 ? 0.5 : 0;
     const critScale = rolledCrit ? loadout.critMult + this.blessings.critDmgBonus + lotusCritBonus + elixir.critDmg : 1.0;
 
@@ -6266,8 +6516,9 @@ export class Game {
       e.aiState === 'stagger' || skill === 'parryCounter'
         ? (affix === 'titan_armor' ? 2.1 : 1.0) * (this.blessings.pathCounts.thunder >= 3 ? 1.8 : 1.0)
         : 1.0;
+    const bossSetMult = e.kind === 'boss' || e.kind === 'elite' ? loadout.bossDmgMult : 1.0;
 
-    const dmg = Math.round(rawDmg * (interrupted ? 1.35 : 1.0) * critScale * flyingSurgeMult * staggerMult);
+    const dmg = Math.round(rawDmg * (interrupted ? 1.35 : 1.0) * critScale * flyingSurgeMult * staggerMult * bossSetMult);
     const scaledPoise =
       poiseGain * (interrupted ? 1.6 : 1.0) * (fromLocalHero ? loadout.poiseMult + elixir.poiseBonus / 100 : 1.0);
     if (fromLocalHero) {
@@ -6291,6 +6542,32 @@ export class Game {
       h.comboCount += 1;
       h.comboDecayTimer = 3.2;
       h.maxCombo = Math.max(h.maxCombo, h.comboCount);
+      if (h.comboCount >= 30) {
+        this.saveStore.recordMaxStat('maxCombo', h.comboCount);
+      }
+      // 赤焰玄冥 3件套：暴击附带离火真伤 + 6%最大气血护盾（上限25%）
+      if (rolledCrit && loadout.setFlags.chiyanCritBurnShield && skill !== 'setChiyan') {
+        const burnDmg = Math.max(8, Math.round(dmg * 0.18));
+        if (!e.isDummy) e.hp = Math.max(0, e.hp - burnDmg);
+        const addShield = Math.round(h.maxHp * 0.06);
+        h.shieldHp = Math.min(Math.round(h.maxHp * 0.25), h.shieldHp + addShield);
+        h.shieldTimer = Math.max(h.shieldTimer, 5.0);
+        this.spawnWorldCallout(`离火 +${burnDmg}`, e.pos.clone().add(new THREE.Vector3(0.4, 0.55, 0)), 'crit');
+      }
+      // 太虚星河 3件套：连招每达 12 击自动唤出 3 柄星河飞剑追击
+      if (
+        loadout.setFlags.taixuComboStarSwords &&
+        h.comboCount >= 12 &&
+        h.comboCount % 12 === 0 &&
+        h.comboCount !== this.taixuLastComboTrigger
+      ) {
+        this.taixuLastComboTrigger = h.comboCount;
+        const baseYaw = Math.atan2(e.pos.x - h.pos.x, e.pos.z - h.pos.z);
+        for (const offset of [-0.24, 0, 0.24]) {
+          this.spawnFlyingSwordProjectile(h.pos, baseYaw + offset, true, false);
+        }
+        this.spawnWorldCallout('太虚星河剑雨!', h.pos.clone().add(new THREE.Vector3(0, 1.4, 0)), 'parry');
+      }
       h.totalDamage += dmg;
       this.addCombatStyle(
         (heavy || rolledCrit ? 9 : 5) + (interrupted ? 10 : 0),
@@ -6458,6 +6735,24 @@ export class Game {
 
     if (this.mp.mode === 'offline' || this.mp.role === 'host') {
       this.saveStore.incrementStat('totalKills', 1);
+      // v1.70 Kill-Streak Announcer (7.5s window: 首血斩妖 / 双杀 / 三连斩 / 四方诛邪 / 一剑破军)
+      this.killStreakCount = this.killStreakTimer > 0 ? this.killStreakCount + 1 : 1;
+      this.killStreakTimer = KILL_STREAK_WINDOW_SEC;
+      const isFirstKill = !this.firstKillInRunDone;
+      this.firstKillInRunDone = true;
+      this.saveStore.recordMaxStat('maxKillStreak', this.killStreakCount);
+      const streakInfo = resolveKillStreakInfo(this.killStreakCount, isFirstKill);
+      if (streakInfo) {
+        this.hud.showKillStreakBanner(streakInfo);
+        this.audio.playKillStreakChime(streakInfo.streakCount);
+        this.spawnWorldCallout(streakInfo.title.replace(/\s+/g, ''), e.pos.clone().add(new THREE.Vector3(0, 1.25, 0)), 'parry');
+      }
+      const huntDone = this.saveStore.advanceDailyCommission('hunt', 1);
+      if (huntDone.length > 0 && this.mode === 'world') {
+        this.hud.showWorldToast(`✦ 每日委托【${huntDone[0].title}】已完成！前往「仙途日志」领奖`, true, 3600);
+      }
+      this.checkAndAnnounceAchievements();
+
       if (this.mode === 'world') {
         const reg = getWorldRegionAt(e.pos.x, e.pos.z);
         const yaodanQty = e.kind === 'boss' ? 2 : e.kind === 'elite' ? 2 : 1;
@@ -6485,6 +6780,12 @@ export class Game {
           const camp = WORLD_MOB_CAMPS.find((c) => c.id === e.worldCampId);
           const campAlive = this.enemies.some((x) => x.id !== e.id && x.worldCampId === e.worldCampId && x.aiState !== 'dead');
           if (camp && !campAlive) {
+            this.saveStore.recordWorldCampCleared(camp.id);
+            this.saveStore.addDailyActivity(15);
+            const campComms = this.saveStore.advanceDailyCommission('camp', 1, camp.id);
+            for (const dc of campComms) {
+              this.hud.showWorldToast(`✦ 每日委托【${dc.title}】已完成！前往「仙途日志」领奖`, true, 3600);
+            }
             this.saveStore.addJade(camp.jadeReward);
             this.saveStore.addMaterial('mat_yaodan', 2);
             if (camp.id === 'camp_grave' || camp.id === 'camp_lava') this.saveStore.addMaterial('mat_xuantie', 1);
@@ -6517,6 +6818,7 @@ export class Game {
           });
           this.vfx.spawnGearDrop(e.pos, item, this.rng);
           this.audio.playGearDropChime(item.rarity);
+          if (item.rarity === 'legendary') this.announceLegendaryGearDrop(item, e.name);
           if (!hasOtherHostile) {
             this.worldInCombat = false;
             this.worldCombatCooldown = 0;
@@ -6529,6 +6831,7 @@ export class Game {
           const wb = WORLD_BOSS_SPAWNS.find((b) => b.id === e.worldBossId);
           if (wb) {
             this.saveStore.recordWorldBossKill(wb.id);
+            this.saveStore.addDailyActivity(20);
             this.saveStore.addJade(wb.jadeReward);
             this.saveStore.addMaterial('mat_longlin', 1);
             this.spawnWorldCallout('+1 真龙逆鳞', e.pos.clone().add(new THREE.Vector3(0, 0.95, 0)), 'parry');
@@ -6544,10 +6847,19 @@ export class Game {
               });
               this.vfx.spawnGearDrop(e.pos, item, this.rng);
               if (k === 0) this.audio.playGearDropChime(item.rarity);
+              if (item.rarity === 'legendary') this.announceLegendaryGearDrop(item, wb.name);
             }
+            this.checkAndAnnounceAchievements();
             const prog = this.saveStore.getWorldProgress();
             const curReg = getWorldRegionAt(this.hero.pos.x, this.hero.pos.z);
-            this.hud.setWorldStatus(curReg.name, prog.waypoints, prog.chests, prog.bosses, prog.orbs);
+            this.hud.setWorldStatus(
+              curReg.name,
+              prog.waypoints,
+              prog.chests,
+              prog.bosses,
+              prog.orbs,
+              this.saveStore.getRegionExploration(curReg.id).pct,
+            );
             if (!hasOtherHostile) {
               this.worldInCombat = false;
               this.worldCombatCooldown = 0;
@@ -6599,11 +6911,13 @@ export class Game {
           const item = rollEquipmentDrop({
             tier,
             guaranteedMinRarity: this.activeDungeon ? 'rare' : undefined,
+            preferredChapter: stageDef.chapter,
             source: sourceLabel,
             rng: this.rng,
           });
           this.vfx.spawnGearDrop(e.pos, item, this.rng);
           this.audio.playGearDropChime(item.rarity);
+          if (item.rarity === 'legendary') this.announceLegendaryGearDrop(item, e.name);
         }
       } else if (e.kind === 'boss') {
         const isFirstClear =
@@ -6624,11 +6938,13 @@ export class Game {
             tier,
             guaranteedMinRarity: this.activeDungeon?.guaranteedMinRarity ?? (isFirstClear ? 'rare' : undefined),
             pityTriggered,
+            preferredChapter: stageDef.chapter,
             source: sourceLabel,
             rng: this.rng,
           });
           this.vfx.spawnGearDrop(e.pos, item, this.rng);
           if (k === 0) this.audio.playGearDropChime(item.rarity);
+          if (item.rarity === 'legendary') this.announceLegendaryGearDrop(item, e.name);
         }
       }
     }
@@ -7761,6 +8077,20 @@ export class Game {
           this.vfx.spawnParryBurst(sparkPos);
           this.spawnWorldCallout('完美弹反!', h.pos, 'parry');
           this.triggerParryThunderNova();
+          // 剑冢残锋 3件套：完美弹反触发剑气震爆 + 立即重置御剑术[Q]冷却
+          if (loadout.setFlags.canfengParryResetQ) {
+            h.cdQ = 0;
+            this.vfx.spawnShockRing(h.pos, new THREE.Color(2.4, 1.7, 0.55), 0.35, 5.4, 0.45);
+            this.spawnWorldCallout('残锋震反 · 重置Q!', h.pos.clone().add(new THREE.Vector3(0, 1.25, 0)), 'parry');
+            const blastDmg = Math.round(72 * this.getHeroDamageScale());
+            for (const other of this.enemies) {
+              if (other.aiState !== 'dead' && Math.hypot(other.pos.x - h.pos.x, other.pos.z - h.pos.z) <= 5.2 + other.radius) {
+                const y = Math.atan2(other.pos.x - h.pos.x, other.pos.z - h.pos.z);
+                this.damageEnemy(other, blastDmg, true, y, 32, false, true, 'parry');
+              }
+            }
+          }
+          this.checkAndAnnounceAchievements();
           this.mp.sendAction('parry', { x: sparkPos.x, z: sparkPos.z });
 
           if (attacker) {
@@ -7813,8 +8143,23 @@ export class Game {
     const elixir = this.saveStore.getElixirBonus();
     const totalDmgReduce = clamp(loadout.dmgReduce + elixir.dmgReduce, 0, 0.72);
     const finalDmg = Math.max(1, Math.round(dmg * (1 - totalDmgReduce)));
+    let remainingDmg = finalDmg;
+    if (h.shieldHp > 0 && !this.godMode) {
+      const absorbed = Math.min(h.shieldHp, remainingDmg);
+      h.shieldHp -= absorbed;
+      remainingDmg -= absorbed;
+      if (absorbed > 0) {
+        this.vfx.spawnShockRing(h.pos, new THREE.Color(2.4, 1.9, 0.55), 0.25, 2.2, 0.3);
+        this.spawnWorldCallout(`金盾抵挡 -${absorbed}`, h.pos.clone().add(new THREE.Vector3(0, 1.2, 0)), 'info');
+      }
+      if (remainingDmg <= 0) {
+        h.hurtInvuln = 0.26;
+        return false;
+      }
+    }
     if (!this.godMode) {
-      h.hp = Math.max(0, h.hp - finalDmg);
+      this.stageTookDamage = true;
+      h.hp = Math.max(0, h.hp - remainingDmg);
     }
     h.hurtInvuln = 0.48;
     h.comboCount = 0;
@@ -7823,7 +8168,7 @@ export class Game {
     this.audio.playHit(true);
     this.cameraRig.addShake(0.36);
     triggerHaptic('heavy');
-    this.spawnWorldCallout(`-${finalDmg}`, h.pos, 'crit');
+    this.spawnWorldCallout(`-${remainingDmg}`, h.pos, 'crit');
 
     if (h.hp <= 0) {
       h.state = 'dead';
@@ -7853,7 +8198,7 @@ export class Game {
           combatRank: evaluateCombatRank(this.combatStylePeak),
         });
       }
-    } else if (h.state !== 'skillR') {
+    } else if (h.state !== 'skillR' && h.superArmorTimer <= 0) {
       h.state = 'hit';
       h.stateTime = 0;
       h.stateDuration = 0.28;
@@ -8294,6 +8639,14 @@ export class Game {
       monoRatio,
     );
     const { firstClear } = this.saveStore.recordClear(stageDef.id, starResult.stars, this.runElapsed, this.hero.maxCombo);
+    this.saveStore.addDailyActivity(15);
+    if (!this.stageTookDamage) {
+      this.saveStore.incrementExtendedStat('flawlessClears', 1);
+    }
+    if (combatRank.rank === 'SSS') {
+      this.saveStore.incrementExtendedStat('sssCount', 1);
+    }
+    this.checkAndAnnounceAchievements();
     const baseBonus = 60 + stageDef.id * 16 + starResult.stars * 30 + (firstClear ? 90 : 0);
     const clearBonus = Math.round(baseBonus * rewardMult);
     this.hero.stageJadeEarned += clearBonus;
@@ -8494,6 +8847,12 @@ export class Game {
     } else if (kind === 'drink') {
       this.audio.playHeal();
       this.vfx.spawnHealVortex(origin);
+    } else if (kind === 'loot_announce') {
+      const pName = String(pkt.playerName || p.name || '同门');
+      const bName = String(pkt.bossName || '强敌');
+      const iName = String(pkt.itemName || '仙品神兵');
+      this.audio.playGearDropChime('legendary');
+      this.hud.showLegendaryLootBanner(`【全房喜报】${pName} 击杀【${bName}】，爆出仙品【${iName}】！`);
     }
   }
 
@@ -9669,7 +10028,486 @@ export class Game {
           rects,
         };
       },
+      getV170DebugState: () => {
+        const loadout = this.getLoadoutStats();
+        return {
+          sceneOpt: this.arena.getSceneOptimizationStats(),
+          equippedTalisman: this.saveStore.getEquippedTalisman(),
+          cdTalisman: Number(this.hero.cdTalisman.toFixed(2)),
+          shieldHp: this.hero.shieldHp,
+          superArmorTimer: Number(this.hero.superArmorTimer.toFixed(2)),
+          killStreakCount: this.killStreakCount,
+          activeSets: loadout.activeSets.map((s) => ({ id: s.def.id, count: s.count })),
+          orbOfferLevel: this.saveStore.getOrbOfferLevel(),
+          availableOrbsToOffer: this.saveStore.getAvailableOrbsToOffer(),
+          regionsExploration: this.saveStore.getAllRegionsExploration().map((r) => ({ id: r.regionId, pct: r.pct })),
+          dailyActivity: this.saveStore.getDailyState().activity,
+          todayCommissions: this.saveStore.getTodayCommissions().length,
+          achievementsTotal: ACHIEVEMENTS.length,
+          achievementsUnlocked: (this.saveStore.data.unlockedAchievements ?? []).length,
+          equippedTitle: this.saveStore.getEquippedTitle()?.name ?? null,
+          checkInCanClaim: this.saveStore.canCheckInToday(),
+          escortActive: Boolean(this.worldEscort),
+          rendererCalls: this.pipeline.getStats().calls,
+        };
+      },
+      triggerV170Action: (action: string, arg?: string) => {
+        if (action === 'openRetention') {
+          this.openRetentionOverlay((arg as RetentionTabId) || 'checkin');
+          return true;
+        }
+        if (action === 'closeRetention') {
+          this.retentionOverlay.close();
+          return true;
+        }
+        if (action === 'castTalisman') {
+          if (arg) this.selectTalisman(arg as TalismanId);
+          this.hero.cdTalisman = 0;
+          this.startTalisman();
+          return true;
+        }
+        if (action === 'sendQuickChat') {
+          this.sendQuickChat(arg || 'gather');
+          return true;
+        }
+        if (action === 'checkIn') {
+          return this.saveStore.performDailyCheckIn(this.rng);
+        }
+        if (action === 'enterWorld') {
+          this.enterOpenWorldMode();
+          return true;
+        }
+        if (action === 'testLegendaryDrop') {
+          const item = rollEquipmentDrop({ tier: 3, guaranteedMinRarity: 'legendary', source: '测试校验', rng: this.rng });
+          this.vfx.spawnGearDrop(this.hero.pos.clone().add(new THREE.Vector3(0, 0, -2.5)), item, this.rng);
+          this.announceLegendaryGearDrop(item, '镇狱妖王');
+          return item.name;
+        }
+        return false;
+      },
     };
+  }
+
+  // =========================================================================
+  // v1.70 Core Gameplay Methods (随身法宝 · 套装剑痕 · 快捷语 · 爆装公告 · 灵珠供奉 · 护送商队 · 成就)
+  // =========================================================================
+
+  private openRetentionOverlay(tab?: RetentionTabId): void {
+    this.audio.unlock();
+    this.retentionOverlay.open(this.saveStore, tab);
+  }
+
+  private selectTalisman(id: TalismanId): void {
+    this.saveStore.setEquippedTalisman(id);
+    this.hud.syncTalismanUi(id);
+    this.hud.syncCampaignProgress(this.saveStore, this.currentStageId);
+  }
+
+  private startTalisman(): void {
+    const h = this.hero;
+    if (h.state === 'dead' || h.cdTalisman > 0) return;
+    const id = this.saveStore.getEquippedTalisman();
+    const def = TALISMAN_MAP[id];
+    if (!def) return;
+
+    h.cdTalisman = def.cooldownSec * this.getCdMult();
+    this.audio.playTalisman(id);
+    triggerHaptic('heavy');
+    this.saveStore.incrementExtendedStat('talismanUses', 1);
+
+    if (id === 'blink') {
+      // 缩地成寸：沿移动或朝向瞬移 7.5m + 残影 + 避墙 + 0.28s 无敌帧
+      const prev = h.pos.clone();
+      let dx = this.moveVec.x;
+      let dz = this.moveVec.z;
+      const len = Math.hypot(dx, dz);
+      if (len > 0.1) {
+        dx /= len;
+        dz /= len;
+        h.yaw = Math.atan2(dx, dz);
+      } else {
+        dx = Math.sin(h.yaw);
+        dz = Math.cos(h.yaw);
+      }
+      this.vfx.spawnAfterimage(prev, h.yaw, new THREE.Color(0.35, 2.25, 2.35), h.rig.root);
+      this.vfx.spawnShockRing(prev, new THREE.Color(0.35, 2.25, 2.35), 0.3, 2.6, 0.35);
+      h.pos.x += dx * 7.5;
+      h.pos.z += dz * 7.5;
+      this.arena.constrainPosition(h.pos, h.radius, prev);
+      h.dodgeInvuln = Math.max(h.dodgeInvuln, 0.28);
+      h.rig.root.position.set(h.pos.x, this.mountMode !== 'none' ? h.rig.root.position.y : 0, h.pos.z);
+      h.rig.root.rotation.y = h.yaw;
+      this.vfx.spawnShockRing(h.pos, new THREE.Color(0.45, 2.4, 2.35), 0.25, 3.0, 0.4);
+      this.spawnWorldCallout('缩地成寸!', h.pos.clone().add(new THREE.Vector3(0, 1.35, 0)), 'info');
+    } else if (id === 'cleanse') {
+      // 清心咒：立即解控 + 2.6s 霸体 + 回血 18% + 回气 20
+      if (h.state === 'hit') {
+        h.state = 'idle';
+        h.stateTime = 0;
+      }
+      h.superArmorTimer = Math.max(h.superArmorTimer, 2.6);
+      h.hurtInvuln = Math.max(h.hurtInvuln, 0.45);
+      const healAmt = Math.max(20, Math.round(h.maxHp * 0.18));
+      h.hp = Math.min(h.maxHp, h.hp + healAmt);
+      h.spirit = Math.min(h.maxSpirit, h.spirit + 20);
+      this.vfx.spawnHealVortex(h.pos);
+      this.vfx.spawnShockRing(h.pos, new THREE.Color(0.45, 2.35, 1.45), 0.3, 3.8, 0.45);
+      this.spawnWorldCallout(`清心解控 +${healAmt}`, h.pos.clone().add(new THREE.Vector3(0, 1.35, 0)), 'heal');
+    } else if (id === 'thunder') {
+      // 天雷符：优先锁定最近精英/首领（无则锁最近妖魔），降下无视防御真伤天雷
+      const alive = this.enemies.filter((e) => e.aiState !== 'dead' && !e.isDummy);
+      const priorityTargets = alive.filter((e) => e.kind === 'boss' || e.kind === 'elite');
+      const pool = priorityTargets.length > 0 ? priorityTargets : alive;
+      let target: EnemyEntity | null = null;
+      let bestDist = 20;
+      for (const e of pool) {
+        const d = Math.hypot(e.pos.x - h.pos.x, e.pos.z - h.pos.z);
+        if (d < bestDist) {
+          bestDist = d;
+          target = e;
+        }
+      }
+      if (target) {
+        const isHigh = target.kind === 'boss' || target.kind === 'elite';
+        const trueDmg = Math.round(165 * this.getHeroDamageScale() * (isHigh ? 1.5 : 1.0));
+        const poise = isHigh ? 68 : 42;
+        this.vfx.spawnShockRing(target.pos, new THREE.Color(2.5, 2.05, 0.5), 0.35, 4.6, 0.5);
+        this.vfx.spawnGroundCrater(target.pos, 2.4, new THREE.Color(2.4, 1.9, 0.4), 3.0);
+        this.vfx.spawnHitSparks(
+          target.pos.clone().add(new THREE.Vector3(0, 1.4, 0)),
+          new THREE.Vector3(0, 1, 0),
+          new THREE.Color(2.5, 2.1, 0.55),
+          24,
+          this.rng,
+        );
+        this.cameraRig.addShake(0.48);
+        this.spawnWorldCallout(`天雷真伤 ${trueDmg}!`, target.pos.clone().add(new THREE.Vector3(0, 1.4, 0)), 'parry');
+        const strikeYaw = Math.atan2(target.pos.x - h.pos.x, target.pos.z - h.pos.z);
+        this.applyHeroAttackToEnemy(target, trueDmg, true, strikeYaw, poise, true, 'talismanThunder');
+      } else {
+        // Refund 65% CD if no enemies nearby
+        h.cdTalisman = 4.0;
+        this.vfx.spawnShockRing(h.pos, new THREE.Color(2.4, 1.95, 0.45), 0.25, 3.2, 0.4);
+        this.spawnWorldCallout('周围无妖魔，雷符蓄势', h.pos.clone().add(new THREE.Vector3(0, 1.25, 0)), 'info');
+      }
+    } else if (id === 'aegis') {
+      // 护体金光：生成 35% 最大生命护盾（6s）+ 震退周围 4.2m 敌人
+      const shield = Math.round(h.maxHp * 0.35);
+      h.shieldHp = Math.max(h.shieldHp, shield);
+      h.shieldTimer = 6.0;
+      this.vfx.spawnShockRing(h.pos, new THREE.Color(2.5, 1.95, 0.45), 0.35, 4.8, 0.5);
+      this.vfx.spawnBaguaArray({
+        pos: h.pos.clone(),
+        radius: 3.6,
+        color: new THREE.Color(2.4, 1.85, 0.42),
+        duration: 1.2,
+      });
+      this.spawnWorldCallout(`护体金光 +${shield}盾`, h.pos.clone().add(new THREE.Vector3(0, 1.35, 0)), 'parry');
+      for (const e of this.enemies) {
+        if (e.aiState === 'dead') continue;
+        const d = Math.hypot(e.pos.x - h.pos.x, e.pos.z - h.pos.z);
+        if (d <= 4.4 + e.radius) {
+          const pushYaw = Math.atan2(e.pos.x - h.pos.x, e.pos.z - h.pos.z);
+          e.vel.set(Math.sin(pushYaw) * 7.2, 0, Math.cos(pushYaw) * 7.2);
+          if (e.kind !== 'boss') {
+            e.telegraph?.dispose();
+            e.telegraph = null;
+            e.aiState = 'hit';
+            e.stateTime = 0;
+            e.stateDuration = 0.38;
+          }
+        }
+      }
+    }
+    this.checkAndAnnounceAchievements();
+  }
+
+  private spawnSwordMarkZone(center: THREE.Vector3): void {
+    const geo = new THREE.RingGeometry(1.85, 2.85, 28);
+    const mat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0.35, 2.3, 2.1),
+      transparent: true,
+      opacity: 0.62,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(center.x, 0.06, center.z);
+    this.scene.add(mesh);
+    this.swordMarkZones.push({
+      pos: new THREE.Vector3(center.x, 0, center.z),
+      mesh,
+      ttl: 6.0,
+      radius: 3.1,
+    });
+    this.spawnWorldCallout('青云剑痕 · 踏入回气!', center.clone().add(new THREE.Vector3(0, 0.6, 0)), 'info');
+  }
+
+  private sendQuickChat(presetId: string): void {
+    const preset = QUICK_CHAT_MAP[presetId];
+    if (!preset) return;
+    this.heroChatBubble = { text: `${preset.emoji} ${preset.text}`, timer: 3.5 };
+    this.audio.playQuickChatPop();
+    this.saveStore.incrementExtendedStat('quickChatsSent', 1);
+    if (this.mp.isOnline()) {
+      this.mp.sendQuickChat(preset.id, preset.emoji, preset.text, this.localHeroName);
+    }
+    this.checkAndAnnounceAchievements();
+  }
+
+  private announceLegendaryGearDrop(item: RolledGearItem, bossName: string): void {
+    const cleanBoss = bossName.replace(/【[^】]+】/g, '').trim() || '强敌';
+    const msg = `【天降仙兵】${this.localHeroName} 击杀【${cleanBoss}】，爆出仙品神兵【${item.name}】！`;
+    this.cameraRig.addShake(0.55);
+    this.hud.showLegendaryLootBanner(msg);
+    if (this.mp.isOnline()) {
+      this.mp.sendLootAnnounce(this.localHeroName, cleanBoss, item.name, item.rarity);
+    }
+  }
+
+  private offerSpiritOrbInteractive(): { ok: boolean; reason: string } {
+    const res = this.saveStore.offerOneSpiritOrb(this.rng);
+    if (res.ok) {
+      this.syncLiveHeroCapsFromLoadout();
+      this.vfx.spawnBaguaArray({
+        pos: this.hero.pos.clone(),
+        radius: 3.8,
+        color: new THREE.Color(0.5, 2.4, 2.35),
+        duration: 1.6,
+      });
+      this.vfx.spawnShockRing(this.hero.pos, new THREE.Color(2.4, 2.0, 0.55), 0.35, 5.2, 0.55);
+      this.audio.playGearDropChime(res.bonusItem ? 'legendary' : 'epic');
+      triggerHaptic('heavy');
+      this.spawnWorldCallout(`剑庭供奉 Lv.${res.newLevel}!`, this.hero.pos.clone().add(new THREE.Vector3(0, 1.5, 0)), 'parry');
+      this.checkAndAnnounceAchievements();
+      this.hud.syncCampaignProgress(this.saveStore, this.currentStageId);
+    }
+    return { ok: res.ok, reason: res.reason };
+  }
+
+  private trackDailyCommission(comm: DailyCommissionDef): void {
+    if (this.mode !== 'world') {
+      this.enterOpenWorldMode();
+    }
+    if (comm.kind === 'escort') {
+      this.startWorldEscort(comm);
+      return;
+    }
+    if (typeof comm.navX === 'number' && typeof comm.navZ === 'number') {
+      this.startWorldCustomNavigation(comm.navX, comm.navZ, comm.navLabel ?? comm.title);
+      this.hud.showWorldToast(`🧭 已追踪每日委托【${comm.title}】，自动寻路中！`, true, 3200);
+    }
+  }
+
+  private clearWorldEscort(): void {
+    if (!this.worldEscort) return;
+    this.scene.remove(this.worldEscort.mesh);
+    this.worldEscort.mesh.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+      if (m.material && !Array.isArray(m.material)) m.material.dispose();
+    });
+    this.worldEscort = null;
+  }
+
+  private startWorldEscort(comm: DailyCommissionDef): void {
+    this.clearWorldEscort();
+    const sx = comm.navX ?? 24;
+    const sz = comm.navZ ?? -20;
+    const ex = comm.escortEndX ?? 0;
+    const ez = comm.escortEndZ ?? 0;
+
+    // Build stylized Xianxia Supply Cart / Spirit Caravan 3D marker
+    const g = new THREE.Group();
+    const cartBody = new THREE.Mesh(
+      new THREE.BoxGeometry(1.5, 0.9, 2.1),
+      new THREE.MeshStandardMaterial({ color: '#7a4526', roughness: 0.72 }),
+    );
+    cartBody.position.y = 0.75;
+    cartBody.castShadow = true;
+    const canopy = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.85, 0.85, 2.0, 10, 1, false, 0, Math.PI),
+      new THREE.MeshStandardMaterial({ color: '#d8b468', emissive: new THREE.Color('#4a3208'), emissiveIntensity: 0.35, roughness: 0.6 }),
+    );
+    canopy.rotation.z = Math.PI / 2;
+    canopy.rotation.y = Math.PI / 2;
+    canopy.position.y = 1.25;
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(2.1, 2.35, 24),
+      new THREE.MeshBasicMaterial({
+        color: '#ffe278',
+        transparent: true,
+        opacity: 0.75,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.08;
+    g.add(cartBody, canopy, ring);
+    g.position.set(sx, 0, sz);
+    this.scene.add(g);
+
+    this.worldEscort = {
+      commId: comm.id,
+      title: comm.title,
+      pos: new THREE.Vector3(sx, 0, sz),
+      startPos: new THREE.Vector3(sx, 0, sz),
+      endPos: new THREE.Vector3(ex, 0, ez),
+      endLabel: comm.escortEndLabel ?? '蜀山云台',
+      mesh: g,
+      ambushStage: 0,
+    };
+    this.startWorldCustomNavigation(sx, sz, comm.navLabel ?? '蜀山商队');
+    this.hud.showWorldToast(`🚚 护送委托【${comm.title}】已开启！靠近商队随行护送至【${this.worldEscort.endLabel}】！`, true, 4200);
+  }
+
+  private updateWorldEscort(dt: number): void {
+    const es = this.worldEscort;
+    if (!es || this.mode !== 'world') return;
+    const distHero = Math.hypot(this.hero.pos.x - es.pos.x, this.hero.pos.z - es.pos.z);
+    const toEndX = es.endPos.x - es.pos.x;
+    const toEndZ = es.endPos.z - es.pos.z;
+    const distEnd = Math.hypot(toEndX, toEndZ);
+
+    if (distEnd <= 2.4) {
+      this.clearWorldEscort();
+      this.saveStore.incrementExtendedStat('escortsCompleted', 1);
+      this.saveStore.addDailyActivity(25);
+      this.saveStore.advanceDailyCommission('escort', 1);
+      this.audio.playAchievementFanfare();
+      this.vfx.spawnShockRing(this.hero.pos, new THREE.Color(2.4, 2.0, 0.55), 0.4, 5.2, 0.55);
+      this.hud.showWorldToast('✦ 商队安全抵达蜀山云台！每日护送委托已完成，前往「仙途日志」领奖！', true, 4500);
+      this.checkAndAnnounceAchievements();
+      this.hud.syncCampaignProgress(this.saveStore, this.currentStageId);
+      return;
+    }
+
+    // Caravan advances whenever hero stays within 10.5m escort aura
+    if (distHero <= 10.5) {
+      const spd = 4.2;
+      const nx = toEndX / Math.max(0.001, distEnd);
+      const nz = toEndZ / Math.max(0.001, distEnd);
+      es.pos.x += nx * spd * dt;
+      es.pos.z += nz * spd * dt;
+      es.mesh.position.copy(es.pos);
+      es.mesh.rotation.y = Math.atan2(nx, nz);
+
+      const totalSpan = Math.max(1, es.startPos.distanceTo(es.endPos));
+      const ratio = 1 - distEnd / totalSpan;
+      if (es.ambushStage === 0 && ratio >= 0.32) {
+        es.ambushStage = 1;
+        for (const ox of [-3.5, 3.5]) {
+          const mob = this.spawnEnemy('bladesman', es.pos.x + ox, es.pos.z + 2.2, undefined, {
+            name: '截道妖匪',
+            hpMult: 0.95,
+            dmgMult: 0.95,
+          });
+          mob.aggroHeroTimer = 10;
+        }
+        this.hud.showWorldToast('⚠ 截道妖匪现身伏击商队，速速护驾！', false, 3000);
+      } else if (es.ambushStage === 1 && ratio >= 0.68) {
+        es.ambushStage = 2;
+        const elite = this.spawnEnemy('elite', es.pos.x + 2.5, es.pos.z - 2.5, undefined, {
+          name: '黑风劫镖校尉',
+          hpMult: 1.05,
+          dmgMult: 1.0,
+          affix: 'swift',
+        });
+        elite.aggroHeroTimer = 10;
+        this.hud.showWorldToast('⚠ 黑风劫镖校尉拦截商路，击退即可抵达终点！', false, 3200);
+      }
+    }
+  }
+
+  private checkAndAnnounceAchievements(): void {
+    const newlyUnlocked = this.saveStore.syncAchievements();
+    if (newlyUnlocked.length > 0) {
+      const first = newlyUnlocked[0];
+      const suffix = newlyUnlocked.length > 1 ? ` 等 ${newlyUnlocked.length} 项成就（前往仙途日志领奖）` : ` · +◆${first.rewardJade}（前往仙途日志领奖）`;
+      this.hud.showAchievementToast(first.name, `${first.desc}${suffix}`);
+      this.audio.playAchievementFanfare();
+      this.hud.syncCampaignProgress(this.saveStore, this.currentStageId);
+    }
+  }
+
+  private updateOverheadProjections(): void {
+    const items: Array<{
+      kind: 'title' | 'chat' | 'peerChat' | 'caravan';
+      text: string;
+      x: number;
+      y: number;
+      colorHex?: string;
+      borderHex?: string;
+    }> = [];
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const project = (worldPos: THREE.Vector3): { x: number; y: number } | null => {
+      const p = worldPos.clone().project(this.camera);
+      if (p.z < -1 || p.z > 1) return null;
+      return {
+        x: (p.x * 0.5 + 0.5) * w,
+        y: (-p.y * 0.5 + 0.5) * h,
+      };
+    };
+
+    const heroYBase = this.hero.rig.root.position.y;
+    const eqTitle = this.saveStore.getEquippedTitle();
+    if (eqTitle && this.hero.state !== 'dead') {
+      const pt = project(new THREE.Vector3(this.hero.pos.x, heroYBase + 2.48, this.hero.pos.z));
+      if (pt) {
+        items.push({
+          kind: 'title',
+          text: `✦ ${eqTitle.name}`,
+          x: pt.x,
+          y: pt.y,
+          colorHex: eqTitle.colorHex,
+          borderHex: eqTitle.borderHex,
+        });
+      }
+    }
+
+    if (this.heroChatBubble) {
+      const pt = project(new THREE.Vector3(this.hero.pos.x, heroYBase + 2.95, this.hero.pos.z));
+      if (pt) {
+        items.push({
+          kind: 'chat',
+          text: this.heroChatBubble.text,
+          x: pt.x,
+          y: pt.y,
+        });
+      }
+    }
+
+    if (this.peer && this.peerChatBubble && !this.peer.dead) {
+      const pt = project(new THREE.Vector3(this.peer.pos.x, 2.9, this.peer.pos.z));
+      if (pt) {
+        items.push({
+          kind: 'peerChat',
+          text: `${this.peer.name}：${this.peerChatBubble.text}`,
+          x: pt.x,
+          y: pt.y,
+        });
+      }
+    }
+
+    if (this.worldEscort && this.mode === 'world') {
+      const pt = project(new THREE.Vector3(this.worldEscort.pos.x, 2.35, this.worldEscort.pos.z));
+      if (pt) {
+        const distLeft = Math.round(this.worldEscort.pos.distanceTo(this.worldEscort.endPos));
+        items.push({
+          kind: 'caravan',
+          text: `🚚 蜀山商队 · 距终点 ${distLeft}m`,
+          x: pt.x,
+          y: pt.y,
+        });
+      }
+    }
+
+    this.hud.updateOverheadElements(items);
   }
 
   private buildTacticalState(): HudTacticalState {

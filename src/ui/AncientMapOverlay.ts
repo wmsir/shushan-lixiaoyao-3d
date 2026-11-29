@@ -1,6 +1,7 @@
 import './ancient-map.css';
 import { clamp } from '../utils/math';
 import {
+  REGION_EXPLORATION_MILESTONES,
   WORLD_BOSS_SPAWNS,
   WORLD_BOUND,
   WORLD_CHESTS,
@@ -10,8 +11,11 @@ import {
   WORLD_SPAWN_POS,
   WORLD_SPIRIT_ORBS,
   WORLD_WAYPOINTS,
+  getOrbOfferingBonuses,
   getWorldRegionAt,
+  type RegionExplorationProgress,
   type WorldHerbNodeDef,
+  type WorldRegionId,
 } from '../game/OpenWorldData';
 
 export interface AncientMapHeroState {
@@ -58,12 +62,31 @@ export interface AncientMapSnapshot {
   activeTarget?: { x: number; z: number; label: string } | null;
   /** Seconds remaining until each WorldHerbNodeDef respawns (0 or absent = ready to harvest) */
   herbCooldowns?: Record<string, number>;
+  /** v1.70: 6-region exploration progress & milestone claim state */
+  regionExploration?: RegionExplorationProgress[];
+  claimedRegionMilestones?: Set<string>;
+  orbOfferLevel?: number;
+  availableOrbsToOffer?: number;
+  dailyCommissions?: Array<{
+    id: string;
+    title: string;
+    prog: number;
+    target: number;
+    done: boolean;
+    claimed: boolean;
+    navX?: number;
+    navZ?: number;
+    navLabel?: string;
+  }>;
 }
 
 export interface AncientMapCallbacks {
   onTeleport: (waypointId: string) => boolean;
   onNavigateTo: (x: number, z: number, label: string) => void;
   onInspectCharacter: (charId: string) => void;
+  onClaimRegionMilestone?: (regionId: WorldRegionId, threshold: 40 | 70 | 100) => { ok: boolean; reason: string };
+  onOfferOrb?: () => { ok: boolean; reason: string };
+  onOpenDailyLog?: () => void;
   onClose?: () => void;
 }
 
@@ -238,6 +261,9 @@ export class AncientMapOverlay {
   private readonly regionLabelEl: HTMLElement;
   private readonly coordPillEl: HTMLElement;
   private readonly heroQuickBtn: HTMLButtonElement;
+  private readonly exploreToggleBtn: HTMLButtonElement;
+  private readonly explorePanelEl: HTMLDivElement;
+  private explorePanelOpen = false;
   private readonly filterBarEl: HTMLDivElement;
   private readonly stageEl: HTMLDivElement;
   private readonly canvas: HTMLCanvasElement;
@@ -320,6 +346,53 @@ export class AncientMapOverlay {
           opacity: 0.45; filter: grayscale(0.75); box-shadow: none;
         }
         #ancient-map-overlay .amap-drawer-kind.kind-herb { background: #1e7c58; }
+        #ancient-map-overlay .amap-loc-actions { display: flex; gap: 6px; align-items: center; }
+        #ancient-map-overlay .amap-explore-panel {
+          display: none;
+          position: absolute;
+          inset: 10px;
+          z-index: 12;
+          overflow-y: auto;
+          padding: 14px 16px;
+          border-radius: 12px;
+          background: linear-gradient(165deg, rgba(246, 236, 210, 0.97), rgba(232, 214, 178, 0.98));
+          border: 1.5px solid rgba(118, 82, 42, 0.55);
+          box-shadow: 0 14px 36px rgba(34, 20, 8, 0.38);
+          color: #362212;
+        }
+        #ancient-map-overlay .amap-explore-panel.open { display: block; }
+        #ancient-map-overlay .amap-exp-section { margin-bottom: 14px; }
+        #ancient-map-overlay .amap-exp-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; }
+        #ancient-map-overlay .amap-exp-title { font-size: 14px; font-weight: 800; color: #5e2418; margin: 0; }
+        #ancient-map-overlay .amap-exp-toast { font-size: 12px; color: #1b6a48; font-weight: 700; min-height: 16px; margin-bottom: 8px; }
+        #ancient-map-overlay .amap-shrine-box {
+          display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;
+          padding: 10px 12px; border-radius: 10px;
+          background: rgba(34, 118, 108, 0.11); border: 1px solid rgba(34, 118, 108, 0.35);
+        }
+        #ancient-map-overlay .amap-reg-grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+        #ancient-map-overlay .amap-reg-card {
+          padding: 9px 10px; border-radius: 10px;
+          background: rgba(255, 250, 236, 0.78); border: 1px solid rgba(124, 88, 48, 0.32);
+        }
+        #ancient-map-overlay .amap-reg-top { display:flex; justify-content:space-between; font-size:12px; font-weight:800; color:#452714; }
+        #ancient-map-overlay .amap-reg-bar { height:6px; border-radius:999px; background:rgba(90,60,30,0.16); overflow:hidden; margin:5px 0; }
+        #ancient-map-overlay .amap-reg-bar > span { display:block; height:100%; background:linear-gradient(90deg,#1e8e78,#c48628); }
+        #ancient-map-overlay .amap-reg-sub { font-size:10.5px; color:#69492a; margin-bottom:6px; }
+        #ancient-map-overlay .amap-ms-row { display:flex; gap:5px; }
+        #ancient-map-overlay .amap-ms-btn {
+          flex:1; font-size:10.5px; font-weight:700; padding:4px 4px; border-radius:6px;
+          border:1px solid rgba(114,80,44,0.38); background:rgba(240,226,194,0.85); color:#5a3a1e; cursor:pointer;
+        }
+        #ancient-map-overlay .amap-ms-btn.ready {
+          background: linear-gradient(180deg, #b83426, #8f2218); border-color:#721910; color:#fff8e8;
+        }
+        #ancient-map-overlay .amap-ms-btn.claimed { opacity:0.5; cursor:default; }
+        #ancient-map-overlay .amap-comm-row { display:flex; flex-wrap:wrap; gap:6px; }
+        #ancient-map-overlay .amap-comm-chip {
+          padding:6px 10px; border-radius:8px; font-size:11.5px; font-weight:700; cursor:pointer;
+          background:rgba(255,248,230,0.85); border:1px solid rgba(140,94,38,0.42); color:#4c2b12;
+        }
       </style>
       <div class="amap-scroll">
         <div class="amap-roller amap-roller-start" aria-hidden="true">
@@ -350,18 +423,22 @@ export class AncientMapOverlay {
                 <strong class="amap-region-name" id="amap-region-label">蜀山云台 · 九州枢纽</strong>
                 <span class="amap-coord-pill" id="amap-coord-pill">0, 0</span>
               </div>
-              <button type="button" class="amap-hero-quick-btn" id="amap-btn-hero-inspect">主角属性</button>
+              <div class="amap-loc-actions">
+                <button type="button" class="amap-hero-quick-btn" id="amap-btn-explore">探索与供奉</button>
+                <button type="button" class="amap-hero-quick-btn" id="amap-btn-hero-inspect">主角属性</button>
+              </div>
             </div>
 
             <div class="amap-filters" id="amap-filters" role="tablist" aria-label="舆图筛选"></div>
 
-            <div class="amap-workspace">
+            <div class="amap-workspace" style="position:relative;">
               <div class="amap-stage" id="amap-stage">
                 <canvas class="amap-canvas" id="ancient-map-canvas"></canvas>
                 <div class="amap-pin-layer" id="amap-pin-layer"></div>
                 <div class="amap-stage-hint" id="amap-stage-hint">轻点标点查详情 · 点空地设踏青标点自动寻路</div>
               </div>
               <aside class="amap-drawer collapsed" id="amap-drawer" aria-live="polite"></aside>
+              <div class="amap-explore-panel" id="amap-explore-panel" aria-live="polite"></div>
             </div>
           </div>
         </div>
@@ -379,6 +456,8 @@ export class AncientMapOverlay {
     this.regionLabelEl = root.querySelector<HTMLElement>('#amap-region-label')!;
     this.coordPillEl = root.querySelector<HTMLElement>('#amap-coord-pill')!;
     this.heroQuickBtn = root.querySelector<HTMLButtonElement>('#amap-btn-hero-inspect')!;
+    this.exploreToggleBtn = root.querySelector<HTMLButtonElement>('#amap-btn-explore')!;
+    this.explorePanelEl = root.querySelector<HTMLDivElement>('#amap-explore-panel')!;
     this.filterBarEl = root.querySelector<HTMLDivElement>('#amap-filters')!;
     this.stageEl = root.querySelector<HTMLDivElement>('#amap-stage')!;
     this.canvas = root.querySelector<HTMLCanvasElement>('#ancient-map-canvas')!;
@@ -405,12 +484,15 @@ export class AncientMapOverlay {
   open(snapshot: AncientMapSnapshot): void {
     this.snapshot = snapshot;
     this.openState = true;
+    this.explorePanelOpen = false;
+    this.explorePanelEl.classList.remove('open');
     this.customPin = null;
     this.selectedPinId = this.isHorizontalLayout() ? 'pin_hero' : null;
     this.root.removeAttribute('aria-hidden');
     this.root.classList.add('visible');
 
     this.applyHeaderAndLocation(snapshot);
+    this.syncExploreToggleLabel(snapshot);
     this.rebuildResolvedPins(snapshot);
     this.syncLayoutAndRender(true);
     this.renderDrawer();
@@ -429,11 +511,173 @@ export class AncientMapOverlay {
     if (!this.openState) return;
 
     this.applyHeaderAndLocation(snapshot);
+    this.syncExploreToggleLabel(snapshot);
     this.rebuildResolvedPins(snapshot);
     this.syncPinDomAndPositions();
     this.drawFrame();
-    if (this.selectedPinId) {
+    if (this.explorePanelOpen) {
+      this.renderExplorePanel();
+    } else if (this.selectedPinId) {
       this.renderDrawer();
+    }
+  }
+
+  private syncExploreToggleLabel(snap: AncientMapSnapshot): void {
+    const hasOffer = (snap.availableOrbsToOffer ?? 0) > 0;
+    let hasClaim = false;
+    if (snap.regionExploration && snap.claimedRegionMilestones) {
+      for (const reg of snap.regionExploration) {
+        for (const ms of REGION_EXPLORATION_MILESTONES) {
+          if (reg.pct >= ms.threshold && !snap.claimedRegionMilestones.has(`${reg.regionId}_${ms.threshold}`)) {
+            hasClaim = true;
+          }
+        }
+      }
+    }
+    this.exploreToggleBtn.textContent = this.explorePanelOpen
+      ? '返回舆图'
+      : hasOffer || hasClaim
+        ? '探索与供奉 ✦'
+        : '探索与供奉';
+  }
+
+  private renderExplorePanel(toastText?: string): void {
+    const snap = this.snapshot;
+    if (!snap) return;
+    const offerLv = snap.orbOfferLevel ?? 0;
+    const availOrbs = snap.availableOrbsToOffer ?? 0;
+    const orbBonus = getOrbOfferingBonuses(offerLv);
+    const regions = snap.regionExploration ?? [];
+    const claimedSet = snap.claimedRegionMilestones ?? new Set<string>();
+    const comms = snap.dailyCommissions ?? [];
+
+    this.explorePanelEl.innerHTML = '';
+
+    const toastEl = document.createElement('div');
+    toastEl.className = 'amap-exp-toast';
+    toastEl.textContent = toastText ?? '';
+    this.explorePanelEl.appendChild(toastEl);
+
+    // 1. 剑庭灵珠供奉
+    const shrineSec = document.createElement('div');
+    shrineSec.className = 'amap-exp-section';
+    shrineSec.innerHTML = `
+      <div class="amap-exp-head">
+        <h3 class="amap-exp-title">剑庭灵珠供奉 · Lv.${orbBonus.level} / ${orbBonus.maxLevel}</h3>
+        <span style="font-size:11.5px;color:#1d6a5c;font-weight:700;">可献灵珠：${availOrbs} 颗（亦可在传送锚点旁按 G 供奉）</span>
+      </div>
+      <div class="amap-shrine-box">
+        <div style="font-size:12px;line-height:1.5;">
+          <div><strong>当前供奉加成：</strong>体势上限 +${orbBonus.maxStaminaBonus} · 御剑续航 +${orbBonus.swordFlightPct}% · 气血上限 +${orbBonus.hpBonus}</div>
+          <div style="color:#654829;font-size:11px;">${this.escapeHtml(orbBonus.nextLevelDesc)}</div>
+        </div>
+      </div>
+    `;
+    const offerBtn = document.createElement('button');
+    offerBtn.type = 'button';
+    offerBtn.className = `amap-ms-btn${availOrbs > 0 ? ' ready' : ''}`;
+    offerBtn.style.flex = '0 0 auto';
+    offerBtn.style.padding = '7px 14px';
+    offerBtn.style.fontSize = '12px';
+    offerBtn.textContent =
+      orbBonus.level >= orbBonus.maxLevel
+        ? '已圆满'
+        : availOrbs > 0
+          ? `供奉灵珠 (${availOrbs})`
+          : '御剑寻灵珠';
+    offerBtn.disabled = availOrbs <= 0 || orbBonus.level >= orbBonus.maxLevel;
+    offerBtn.addEventListener('click', () => {
+      const res = this.callbacks.onOfferOrb?.();
+      if (res) {
+        this.renderExplorePanel(res.reason);
+      }
+    });
+    shrineSec.querySelector('.amap-shrine-box')?.appendChild(offerBtn);
+    this.explorePanelEl.appendChild(shrineSec);
+
+    // 2. 六大仙域探索度 (40% / 70% / 100%)
+    const regSec = document.createElement('div');
+    regSec.className = 'amap-exp-section';
+    const avgPct = regions.length > 0 ? Math.round(regions.reduce((s, r) => s + r.pct, 0) / regions.length) : 0;
+    regSec.innerHTML = `
+      <div class="amap-exp-head">
+        <h3 class="amap-exp-title">九州六域探索度 · 总进度 ${avgPct}%</h3>
+        <span style="font-size:11px;color:#68492a;">锚点 / 宝箱 / 灵珠 / 怪营首清计入探索度，满 40/70/100% 领赏</span>
+      </div>
+    `;
+    const grid = document.createElement('div');
+    grid.className = 'amap-reg-grid';
+    for (const r of regions) {
+      const card = document.createElement('div');
+      card.className = 'amap-reg-card';
+      card.innerHTML = `
+        <div class="amap-reg-top">
+          <span>${this.escapeHtml(r.shortName)}</span>
+          <span style="color:#1b6d5a;">${r.pct}% (${r.done}/${r.total})</span>
+        </div>
+        <div class="amap-reg-bar"><span style="width:${r.pct}%"></span></div>
+        <div class="amap-reg-sub">锚点 ${r.waypointsDone}/${r.waypointsTotal} · 宝箱 ${r.chestsDone}/${r.chestsTotal} · 灵珠 ${r.orbsDone}/${r.orbsTotal} · 怪营 ${r.campsDone}/${r.campsTotal}</div>
+        <div class="amap-ms-row"></div>
+      `;
+      const msRow = card.querySelector('.amap-ms-row') as HTMLElement;
+      for (const ms of REGION_EXPLORATION_MILESTONES) {
+        const key = `${r.regionId}_${ms.threshold}`;
+        const claimed = claimedSet.has(key);
+        const ready = r.pct >= ms.threshold && !claimed;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `amap-ms-btn${ready ? ' ready' : ''}${claimed ? ' claimed' : ''}`;
+        btn.disabled = !ready;
+        btn.title = ms.desc;
+        btn.textContent = claimed ? `${ms.threshold}%✓` : ready ? `领${ms.threshold}%` : `${ms.threshold}%`;
+        if (ready) {
+          btn.addEventListener('click', () => {
+            const res = this.callbacks.onClaimRegionMilestone?.(r.regionId, ms.threshold);
+            if (res) {
+              this.renderExplorePanel(res.reason);
+            }
+          });
+        }
+        msRow.appendChild(btn);
+      }
+      grid.appendChild(card);
+    }
+    regSec.appendChild(grid);
+    this.explorePanelEl.appendChild(regSec);
+
+    // 3. 今日九州委托快捷追踪
+    if (comms.length > 0) {
+      const commSec = document.createElement('div');
+      commSec.className = 'amap-exp-section';
+      commSec.innerHTML = `
+        <div class="amap-exp-head">
+          <h3 class="amap-exp-title">今日九州委托（点击即刻寻路）</h3>
+          <button type="button" class="amap-ms-btn" style="flex:0 0 auto;padding:4px 10px;" id="amap-open-daily-log">打开仙途日志</button>
+        </div>
+        <div class="amap-comm-row"></div>
+      `;
+      commSec.querySelector('#amap-open-daily-log')?.addEventListener('click', () => {
+        this.close();
+        this.callbacks.onOpenDailyLog?.();
+      });
+      const row = commSec.querySelector('.amap-comm-row') as HTMLElement;
+      for (const c of comms) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'amap-comm-chip';
+        chip.textContent = `${c.claimed ? '✓ ' : c.done ? '✦ ' : '🧭 '}${c.title} (${c.prog}/${c.target})`;
+        chip.addEventListener('click', () => {
+          if (c.done) {
+            this.close();
+            this.callbacks.onOpenDailyLog?.();
+          } else if (typeof c.navX === 'number' && typeof c.navZ === 'number') {
+            this.close();
+            this.callbacks.onNavigateTo(c.navX, c.navZ, c.navLabel ?? c.title);
+          }
+        });
+        row.appendChild(chip);
+      }
+      this.explorePanelEl.appendChild(commSec);
     }
   }
 
@@ -503,6 +747,14 @@ export class AncientMapOverlay {
       e.stopPropagation();
       this.close();
       this.callbacks.onInspectCharacter('char_xiaoyao');
+    });
+
+    this.exploreToggleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.explorePanelOpen = !this.explorePanelOpen;
+      this.explorePanelEl.classList.toggle('open', this.explorePanelOpen);
+      this.exploreToggleBtn.textContent = this.explorePanelOpen ? '返回舆图' : '探索与供奉';
+      if (this.explorePanelOpen) this.renderExplorePanel();
     });
 
     // Tap empty parchment ground to place a custom navigation pin (踏青标点 · 自动寻路)

@@ -41,6 +41,39 @@ import {
   type AlchemyElixirDef,
   type ElixirBonusSummary,
 } from './AlchemyCraftData';
+import {
+  REGION_EXPLORATION_MILESTONES,
+  SPIRIT_ORB_OFFERING_MAX,
+  computeAllRegionsExploration,
+  computeRegionExploration,
+  getOrbOfferingBonuses,
+  type OrbOfferingBonuses,
+  type RegionExplorationProgress,
+  type WorldRegionId,
+} from './OpenWorldData';
+import {
+  ACTIVITY_CHESTS,
+  CHECKIN_REWARDS,
+  DAILY_ALL_CLEAR_BONUS,
+  DEFAULT_TALISMAN_ID,
+  TALISMAN_MAP,
+  createFreshDailyState,
+  generateDailyCommissions,
+  getLocalDateKey,
+  type CheckInState,
+  type DailyCommissionDef,
+  type DailyCommissionKind,
+  type DailyProgressState,
+  type TalismanId,
+} from './RetentionAndTalismanData';
+import {
+  ACHIEVEMENTS,
+  ACHIEVEMENT_MAP,
+  TITLE_MAP,
+  type AchievementDef,
+  type AchievementEvalContext,
+  type TitleDef,
+} from './AchievementsData';
 
 export const BIOME_LABELS: Record<WorldBiome, string> = {
   bamboo_canyon: '翠竹云溪',
@@ -162,6 +195,17 @@ export interface CampaignSaveStats {
   totalWorldBosses: number;
   totalDefendWins: number;
   totalStoryChoices: number;
+  maxKillStreak?: number;
+  maxCombo?: number;
+  sssCount?: number;
+  flawlessClears?: number;
+  legendaryObtained?: number;
+  totalCrafts?: number;
+  quickChatsSent?: number;
+  totalCommissionsCompleted?: number;
+  talismanUses?: number;
+  escortsCompleted?: number;
+  herbsHarvested?: number;
 }
 
 export interface CampaignSaveData {
@@ -182,7 +226,17 @@ export interface CampaignSaveData {
   worldWaypoints?: string[];
   worldChests?: string[];
   worldOrbs?: string[];
+  worldCampsCleared?: string[];
   worldBossKills?: Record<string, number>;
+  claimedRegionMilestones?: string[];
+  orbOfferLevel?: number;
+  equippedTalisman?: TalismanId;
+  checkIn?: CheckInState;
+  daily?: DailyProgressState;
+  unlockedAchievements?: string[];
+  claimedAchievements?: string[];
+  unlockedTitles?: string[];
+  equippedTitleId?: string | null;
   claimedChapterChests?: string[];
   towerStars?: Record<number, 1 | 2 | 3>;
   claimedTowerChests?: number[];
@@ -2390,6 +2444,17 @@ export class CampaignSaveStore {
             totalWorldBosses: Math.max(0, Math.floor(Number(rawStats?.totalWorldBosses) || 0)),
             totalDefendWins: Math.max(0, Math.floor(Number(rawStats?.totalDefendWins) || 0)),
             totalStoryChoices: Math.max(0, Math.floor(Number(rawStats?.totalStoryChoices) || 0)),
+            maxKillStreak: Math.max(0, Math.floor(Number(rawStats?.maxKillStreak) || 0)),
+            maxCombo: Math.max(0, Math.floor(Number(rawStats?.maxCombo) || 0)),
+            sssCount: Math.max(0, Math.floor(Number(rawStats?.sssCount) || 0)),
+            flawlessClears: Math.max(0, Math.floor(Number(rawStats?.flawlessClears) || 0)),
+            legendaryObtained: Math.max(0, Math.floor(Number(rawStats?.legendaryObtained) || 0)),
+            totalCrafts: Math.max(0, Math.floor(Number(rawStats?.totalCrafts) || 0)),
+            quickChatsSent: Math.max(0, Math.floor(Number(rawStats?.quickChatsSent) || 0)),
+            totalCommissionsCompleted: Math.max(0, Math.floor(Number(rawStats?.totalCommissionsCompleted) || 0)),
+            talismanUses: Math.max(0, Math.floor(Number(rawStats?.talismanUses) || 0)),
+            escortsCompleted: Math.max(0, Math.floor(Number(rawStats?.escortsCompleted) || 0)),
+            herbsHarvested: Math.max(0, Math.floor(Number(rawStats?.herbsHarvested) || 0)),
           };
           const dungeonClears: Record<string, number> = {};
           if (parsed.dungeonClears && typeof parsed.dungeonClears === 'object') {
@@ -2456,8 +2521,45 @@ export class CampaignSaveStore {
               if (n > 0) elixirCounts[k] = n;
             }
           }
+          const todayKey = getLocalDateKey();
+          const rawCheckIn = parsed.checkIn as Partial<CheckInState> | undefined;
+          const checkIn: CheckInState = {
+            totalDays: Math.max(0, Math.floor(Number(rawCheckIn?.totalDays) || 0)),
+            cycleDay: Math.max(0, Math.min(7, Math.floor(Number(rawCheckIn?.cycleDay) || 0))),
+            lastClaimDate: typeof rawCheckIn?.lastClaimDate === 'string' ? rawCheckIn.lastClaimDate : null,
+          };
+          const rawDaily = parsed.daily as Partial<DailyProgressState> | undefined;
+          const daily: DailyProgressState =
+            rawDaily && rawDaily.dateKey === todayKey
+              ? {
+                  dateKey: todayKey,
+                  activity: Math.max(0, Math.floor(Number(rawDaily.activity) || 0)),
+                  claimedActivityChests: Array.isArray(rawDaily.claimedActivityChests)
+                    ? rawDaily.claimedActivityChests.filter((n): n is number => typeof n === 'number')
+                    : [],
+                  commissionProgress:
+                    rawDaily.commissionProgress && typeof rawDaily.commissionProgress === 'object'
+                      ? { ...(rawDaily.commissionProgress as Record<string, number>) }
+                      : {},
+                  claimedCommissions: Array.isArray(rawDaily.claimedCommissions)
+                    ? rawDaily.claimedCommissions.filter((id): id is string => typeof id === 'string')
+                    : [],
+                  claimedAllClearBonus: Boolean(rawDaily.claimedAllClearBonus),
+                }
+              : createFreshDailyState(todayKey);
+          const rawTalisman = parsed.equippedTalisman;
+          const equippedTalisman: TalismanId =
+            typeof rawTalisman === 'string' && rawTalisman in TALISMAN_MAP
+              ? (rawTalisman as TalismanId)
+              : DEFAULT_TALISMAN_ID;
+          const unlockedTitles = Array.isArray(parsed.unlockedTitles)
+            ? parsed.unlockedTitles.filter((id): id is string => typeof id === 'string' && id in TITLE_MAP)
+            : [];
+          const rawTitleId = typeof parsed.equippedTitleId === 'string' ? parsed.equippedTitleId : null;
+          const equippedTitleId = rawTitleId && unlockedTitles.includes(rawTitleId) ? rawTitleId : null;
+
           return {
-            version: 7,
+            version: 8,
             cleared: parsed.cleared,
             lastPlayedStage: Math.max(1, Math.min(CAMPAIGN_STAGES.length, Number(parsed.lastPlayedStage || 1))),
             jade,
@@ -2482,10 +2584,28 @@ export class CampaignSaveStore {
             worldOrbs: Array.isArray(parsed.worldOrbs)
               ? parsed.worldOrbs.filter((id): id is string => typeof id === 'string')
               : [],
+            worldCampsCleared: Array.isArray(parsed.worldCampsCleared)
+              ? parsed.worldCampsCleared.filter((id): id is string => typeof id === 'string')
+              : [],
             worldBossKills:
               parsed.worldBossKills && typeof parsed.worldBossKills === 'object'
                 ? (parsed.worldBossKills as Record<string, number>)
                 : {},
+            claimedRegionMilestones: Array.isArray(parsed.claimedRegionMilestones)
+              ? parsed.claimedRegionMilestones.filter((id): id is string => typeof id === 'string')
+              : [],
+            orbOfferLevel: Math.max(0, Math.min(SPIRIT_ORB_OFFERING_MAX, Math.floor(Number(parsed.orbOfferLevel) || 0))),
+            equippedTalisman,
+            checkIn,
+            daily,
+            unlockedAchievements: Array.isArray(parsed.unlockedAchievements)
+              ? parsed.unlockedAchievements.filter((id): id is string => typeof id === 'string')
+              : [],
+            claimedAchievements: Array.isArray(parsed.claimedAchievements)
+              ? parsed.claimedAchievements.filter((id): id is string => typeof id === 'string')
+              : [],
+            unlockedTitles,
+            equippedTitleId,
             claimedChapterChests: Array.isArray(parsed.claimedChapterChests)
               ? parsed.claimedChapterChests.filter((id): id is string => typeof id === 'string')
               : [],
@@ -2508,7 +2628,7 @@ export class CampaignSaveStore {
       // ignore storage failure in private mode
     }
     return {
-      version: 7,
+      version: 8,
       cleared: {},
       lastPlayedStage: 1,
       jade: DEFAULT_STARTER_JADE,
@@ -2528,6 +2648,17 @@ export class CampaignSaveStore {
         totalWorldBosses: 0,
         totalDefendWins: 0,
         totalStoryChoices: 0,
+        maxKillStreak: 0,
+        maxCombo: 0,
+        sssCount: 0,
+        flawlessClears: 0,
+        legendaryObtained: 0,
+        totalCrafts: 0,
+        quickChatsSent: 0,
+        totalCommissionsCompleted: 0,
+        talismanUses: 0,
+        escortsCompleted: 0,
+        herbsHarvested: 0,
       },
       claimedBounties: [],
       cultivationLevel: 0,
@@ -2535,7 +2666,17 @@ export class CampaignSaveStore {
       worldWaypoints: [],
       worldChests: [],
       worldOrbs: [],
+      worldCampsCleared: [],
       worldBossKills: {},
+      claimedRegionMilestones: [],
+      orbOfferLevel: 0,
+      equippedTalisman: DEFAULT_TALISMAN_ID,
+      checkIn: { totalDays: 0, cycleDay: 0, lastClaimDate: null },
+      daily: createFreshDailyState(getLocalDateKey()),
+      unlockedAchievements: [],
+      claimedAchievements: [],
+      unlockedTitles: [],
+      equippedTitleId: null,
       claimedChapterChests: [],
       towerStars: {},
       claimedTowerChests: [],
@@ -2669,6 +2810,9 @@ export class CampaignSaveStore {
     replacedCategoryUpgrade?: boolean;
     overflowSalvagedJade?: number;
   } {
+    if (item.rarity === 'legendary') {
+      this.data.stats.legendaryObtained = (this.data.stats.legendaryObtained ?? 0) + 1;
+    }
     const isUpgrade = item.powerScore > this.getEquippedScore(item.category);
     let overflowSalvagedJade: number | undefined;
     if (this.data.inventory.length >= MAX_INVENTORY_SIZE) {
@@ -3231,6 +3375,8 @@ export class CampaignSaveStore {
     }
     const nextCount = cur + 1;
     this.data.elixirCounts[elixirId] = nextCount;
+    this.data.stats.totalCrafts = (this.data.stats.totalCrafts ?? 0) + 1;
+    this.addDailyActivity(10);
     this.persist();
 
     return {
@@ -3298,6 +3444,8 @@ export class CampaignSaveStore {
     forgedItem.powerScore = computeRolledGearScore(forgedItem);
 
     this.data.stats.totalForges += 1;
+    this.data.stats.totalCrafts = (this.data.stats.totalCrafts ?? 0) + 1;
+    this.addDailyActivity(10);
     const addRes = this.addRolledItem(forgedItem);
 
     return {
@@ -3306,5 +3454,530 @@ export class CampaignSaveStore {
       item: forgedItem,
       overflowSalvagedJade: addRes.overflowSalvagedJade,
     };
+  }
+
+  // =========================================================================
+  // v1.70: 随身法宝 / 区域探索度 / 灵珠供奉 / 签到 / 每日委托 / 活跃度 / 50成就与称号
+  // =========================================================================
+
+  getEquippedTalisman(): TalismanId {
+    const t = this.data.equippedTalisman;
+    return t && t in TALISMAN_MAP ? t : DEFAULT_TALISMAN_ID;
+  }
+
+  setEquippedTalisman(id: TalismanId): void {
+    if (!(id in TALISMAN_MAP)) return;
+    this.data.equippedTalisman = id;
+    this.persist();
+  }
+
+  recordMaxStat(key: 'maxKillStreak' | 'maxCombo', value: number): void {
+    const v = Math.max(0, Math.floor(value));
+    if (v > (this.data.stats[key] ?? 0)) {
+      this.data.stats[key] = v;
+      this.persist();
+    }
+  }
+
+  incrementExtendedStat(
+    key:
+      | 'sssCount'
+      | 'flawlessClears'
+      | 'legendaryObtained'
+      | 'totalCrafts'
+      | 'quickChatsSent'
+      | 'totalCommissionsCompleted'
+      | 'talismanUses'
+      | 'escortsCompleted'
+      | 'herbsHarvested',
+    delta = 1,
+  ): void {
+    this.data.stats[key] = (this.data.stats[key] ?? 0) + delta;
+    this.persist();
+  }
+
+  // --- 九州区域探索度 & 怪营首清 ---
+  getWorldCampsCleared(): string[] {
+    return this.data.worldCampsCleared ?? [];
+  }
+
+  recordWorldCampCleared(campId: string): boolean {
+    if (!this.data.worldCampsCleared) this.data.worldCampsCleared = [];
+    if (this.data.worldCampsCleared.includes(campId)) return false;
+    this.data.worldCampsCleared.push(campId);
+    this.persist();
+    return true;
+  }
+
+  getRegionExploration(regionId: WorldRegionId): RegionExplorationProgress {
+    return computeRegionExploration(regionId, {
+      litWaypoints: this.data.worldWaypoints ?? [],
+      openedChests: this.data.worldChests ?? [],
+      collectedOrbs: this.data.worldOrbs ?? [],
+      clearedCamps: this.data.worldCampsCleared ?? [],
+    });
+  }
+
+  getAllRegionsExploration(): RegionExplorationProgress[] {
+    return computeAllRegionsExploration({
+      litWaypoints: this.data.worldWaypoints ?? [],
+      openedChests: this.data.worldChests ?? [],
+      collectedOrbs: this.data.worldOrbs ?? [],
+      clearedCamps: this.data.worldCampsCleared ?? [],
+    });
+  }
+
+  isRegionMilestoneClaimed(regionId: WorldRegionId, threshold: 40 | 70 | 100): boolean {
+    return (this.data.claimedRegionMilestones ?? []).includes(`${regionId}_${threshold}`);
+  }
+
+  claimRegionMilestone(
+    regionId: WorldRegionId,
+    threshold: 40 | 70 | 100,
+    rng?: () => number,
+  ): { ok: boolean; reason: string; item?: RolledGearItem } {
+    const exp = this.getRegionExploration(regionId);
+    if (exp.pct < threshold) {
+      return { ok: false, reason: `${exp.shortName}探索度需达到 ${threshold}%（当前 ${exp.pct}%）` };
+    }
+    const key = `${regionId}_${threshold}`;
+    if (!this.data.claimedRegionMilestones) this.data.claimedRegionMilestones = [];
+    if (this.data.claimedRegionMilestones.includes(key)) {
+      return { ok: false, reason: '该探索度奖励已领取' };
+    }
+    const def = REGION_EXPLORATION_MILESTONES.find((m) => m.threshold === threshold);
+    if (!def) return { ok: false, reason: '档位不存在' };
+
+    this.data.claimedRegionMilestones.push(key);
+    this.data.jade += def.jade;
+    for (const [mId, qty] of Object.entries(def.materials)) {
+      if (qty && qty > 0) this.addMaterial(mId, qty);
+    }
+    let item: RolledGearItem | undefined;
+    if (def.gearRarity) {
+      item = rollEquipmentDrop({
+        tier: threshold === 100 ? 3 : 2,
+        guaranteedMinRarity: def.gearRarity,
+        source: `九州探索·${exp.shortName}${threshold}%`,
+        rng,
+      });
+      this.addRolledItem(item);
+    }
+    this.persist();
+    return {
+      ok: true,
+      reason: `领取【${exp.shortName} ${threshold}%】探索赏：+${def.jade}灵石${item ? ` · 【${item.name}】` : ''}`,
+      item,
+    };
+  }
+
+  // --- 灵珠供奉（剑庭供奉 Lv.0..8） ---
+  getOrbOfferLevel(): number {
+    return Math.max(0, Math.min(SPIRIT_ORB_OFFERING_MAX, Math.floor(Number(this.data.orbOfferLevel) || 0)));
+  }
+
+  getOrbOfferingBonuses(): OrbOfferingBonuses {
+    return getOrbOfferingBonuses(this.getOrbOfferLevel());
+  }
+
+  getAvailableOrbsToOffer(): number {
+    const collected = (this.data.worldOrbs ?? []).length;
+    return Math.max(0, Math.min(SPIRIT_ORB_OFFERING_MAX, collected) - this.getOrbOfferLevel());
+  }
+
+  offerOneSpiritOrb(rng?: () => number): {
+    ok: boolean;
+    reason: string;
+    newLevel?: number;
+    bonusItem?: RolledGearItem;
+  } {
+    const cur = this.getOrbOfferLevel();
+    if (cur >= SPIRIT_ORB_OFFERING_MAX) {
+      return { ok: false, reason: '剑庭灵珠供奉已达满级！' };
+    }
+    if (this.getAvailableOrbsToOffer() <= 0) {
+      return { ok: false, reason: '暂无可献灵珠，请御剑探索九州收集空中灵瞳！' };
+    }
+    const next = cur + 1;
+    this.data.orbOfferLevel = next;
+    this.data.jade += 80;
+    let bonusItem: RolledGearItem | undefined;
+    if (next === SPIRIT_ORB_OFFERING_MAX) {
+      bonusItem = rollEquipmentDrop({
+        tier: 3,
+        guaranteedMinRarity: 'legendary',
+        source: '剑庭供奉满级大礼',
+        rng,
+      });
+      this.addRolledItem(bonusItem);
+    }
+    this.persist();
+    return {
+      ok: true,
+      reason:
+        next === SPIRIT_ORB_OFFERING_MAX
+          ? `剑庭供奉圆满 Lv.${next}！体势上限+12 · 御剑续航+18% · +80灵石 · 获仙品【${bonusItem?.name}】`
+          : `灵珠供奉成功 Lv.${next}/${SPIRIT_ORB_OFFERING_MAX}！体势上限+12 · 御剑续航+18% · 气血+15 · +80灵石`,
+      newLevel: next,
+      bonusItem,
+    };
+  }
+
+  // --- 七日循环签到 ---
+  getCheckInState(): CheckInState {
+    if (!this.data.checkIn) {
+      this.data.checkIn = { totalDays: 0, cycleDay: 0, lastClaimDate: null };
+    }
+    return { ...this.data.checkIn };
+  }
+
+  canCheckInToday(): boolean {
+    const st = this.getCheckInState();
+    return st.lastClaimDate !== getLocalDateKey();
+  }
+
+  performDailyCheckIn(rng?: () => number): {
+    ok: boolean;
+    reason: string;
+    day?: number;
+    item?: RolledGearItem;
+  } {
+    const today = getLocalDateKey();
+    if (!this.data.checkIn) {
+      this.data.checkIn = { totalDays: 0, cycleDay: 0, lastClaimDate: null };
+    }
+    if (this.data.checkIn.lastClaimDate === today) {
+      return { ok: false, reason: '今日已签到，明日再来领取仙缘好礼！' };
+    }
+    const nextCycleDay = this.data.checkIn.cycleDay >= 7 ? 1 : this.data.checkIn.cycleDay + 1;
+    const reward = CHECKIN_REWARDS[nextCycleDay - 1] ?? CHECKIN_REWARDS[0];
+    this.data.checkIn.cycleDay = nextCycleDay;
+    this.data.checkIn.totalDays += 1;
+    this.data.checkIn.lastClaimDate = today;
+    this.data.jade += reward.jade;
+    if (reward.materials) {
+      for (const [mId, qty] of Object.entries(reward.materials)) {
+        if (qty && qty > 0) this.addMaterial(mId, qty);
+      }
+    }
+    let item: RolledGearItem | undefined;
+    if (reward.gearBoxRarity) {
+      item = rollEquipmentDrop({
+        tier: 3,
+        guaranteedMinRarity: reward.gearBoxRarity,
+        source: '七日签到·仙品宝匣',
+        rng,
+      });
+      this.addRolledItem(item);
+    }
+    this.addDailyActivity(20);
+    this.persist();
+    return {
+      ok: true,
+      reason: `第 ${nextCycleDay} 日签到成功！+${reward.jade}灵石${item ? ` · 仙品【${item.name}】` : ''} · 活跃度+20`,
+      day: nextCycleDay,
+      item,
+    };
+  }
+
+  // --- 每日委托 & 每日活跃度宝箱 ---
+  getDailyState(): DailyProgressState {
+    const today = getLocalDateKey();
+    if (!this.data.daily || this.data.daily.dateKey !== today) {
+      this.data.daily = createFreshDailyState(today);
+      this.persist();
+    }
+    return this.data.daily;
+  }
+
+  getTodayCommissions(): DailyCommissionDef[] {
+    return generateDailyCommissions(this.getDailyState().dateKey);
+  }
+
+  addDailyActivity(points: number): number {
+    const daily = this.getDailyState();
+    daily.activity = Math.min(200, daily.activity + Math.max(0, Math.floor(points)));
+    this.persist();
+    return daily.activity;
+  }
+
+  advanceDailyCommission(
+    kind: DailyCommissionKind,
+    delta = 1,
+    _targetId?: string,
+  ): DailyCommissionDef[] {
+    const daily = this.getDailyState();
+    const list = generateDailyCommissions(daily.dateKey);
+    const newlyCompleted: DailyCommissionDef[] = [];
+    let changed = false;
+    for (const c of list) {
+      if (c.kind !== kind) continue;
+      const prev = daily.commissionProgress[c.id] ?? 0;
+      if (prev >= c.target) continue;
+      const next = Math.min(c.target, prev + delta);
+      daily.commissionProgress[c.id] = next;
+      changed = true;
+      if (next >= c.target) {
+        newlyCompleted.push(c);
+      }
+    }
+    if (changed) this.persist();
+    return newlyCompleted;
+  }
+
+  claimDailyCommission(id: string): { ok: boolean; reason: string } {
+    const daily = this.getDailyState();
+    const def = generateDailyCommissions(daily.dateKey).find((c) => c.id === id);
+    if (!def) return { ok: false, reason: '该每日委托已过期' };
+    if (daily.claimedCommissions.includes(id)) return { ok: false, reason: '该委托奖励已领取' };
+    const prog = daily.commissionProgress[id] ?? 0;
+    if (prog < def.target) return { ok: false, reason: `委托尚未完成（${prog}/${def.target}）` };
+
+    daily.claimedCommissions.push(id);
+    this.data.jade += def.rewardJade;
+    if (def.materials) {
+      for (const [mId, qty] of Object.entries(def.materials)) {
+        if (qty && qty > 0) this.addMaterial(mId, qty);
+      }
+    }
+    daily.activity = Math.min(200, daily.activity + def.activityPoints);
+    this.data.stats.totalCommissionsCompleted = (this.data.stats.totalCommissionsCompleted ?? 0) + 1;
+    this.persist();
+    return {
+      ok: true,
+      reason: `领取委托【${def.title}】：+${def.rewardJade}灵石 · 活跃度+${def.activityPoints}`,
+    };
+  }
+
+  claimDailyAllClearBonus(rng?: () => number): { ok: boolean; reason: string; item?: RolledGearItem } {
+    const daily = this.getDailyState();
+    const list = generateDailyCommissions(daily.dateKey);
+    if (daily.claimedAllClearBonus) return { ok: false, reason: '今日委托总赏已领取' };
+    const allClaimed = list.every((c) => daily.claimedCommissions.includes(c.id));
+    if (!allClaimed) return { ok: false, reason: '需先完成并领取全部 4 项每日委托' };
+
+    daily.claimedAllClearBonus = true;
+    this.data.jade += DAILY_ALL_CLEAR_BONUS.jade;
+    for (const [mId, qty] of Object.entries(DAILY_ALL_CLEAR_BONUS.materials)) {
+      if (qty && qty > 0) this.addMaterial(mId, qty);
+    }
+    const item = rollEquipmentDrop({
+      tier: 3,
+      guaranteedMinRarity: DAILY_ALL_CLEAR_BONUS.gearBoxRarity,
+      source: '每日委托·全勤总赏',
+      rng,
+    });
+    this.addRolledItem(item);
+    this.persist();
+    return {
+      ok: true,
+      reason: `领取每日委托总赏！+${DAILY_ALL_CLEAR_BONUS.jade}灵石 · 【${item.name}】`,
+      item,
+    };
+  }
+
+  claimActivityChest(
+    threshold: 20 | 50 | 100,
+    rng?: () => number,
+  ): { ok: boolean; reason: string; item?: RolledGearItem } {
+    const daily = this.getDailyState();
+    if (daily.claimedActivityChests.includes(threshold)) return { ok: false, reason: '该活跃度宝箱已领取' };
+    if (daily.activity < threshold) return { ok: false, reason: `当日活跃度需达 ${threshold}（当前 ${daily.activity}）` };
+    const def = ACTIVITY_CHESTS.find((c) => c.threshold === threshold);
+    if (!def) return { ok: false, reason: '宝箱配置异常' };
+
+    daily.claimedActivityChests.push(threshold);
+    this.data.jade += def.jade;
+    if (def.materials) {
+      for (const [mId, qty] of Object.entries(def.materials)) {
+        if (qty && qty > 0) this.addMaterial(mId, qty);
+      }
+    }
+    let item: RolledGearItem | undefined;
+    if (def.gearBoxRarity) {
+      item = rollEquipmentDrop({
+        tier: 3,
+        guaranteedMinRarity: def.gearBoxRarity,
+        source: `每日活跃宝箱·${threshold}`,
+        rng,
+      });
+      this.addRolledItem(item);
+    }
+    this.persist();
+    return {
+      ok: true,
+      reason: `开启【${def.label}】！+${def.jade}灵石${item ? ` · 【${item.name}】` : ''}`,
+      item,
+    };
+  }
+
+  // --- 50 成就与头顶称号 ---
+  getAchievementEvalContext(): AchievementEvalContext {
+    const exps = this.getAllRegionsExploration();
+    const maxRegionExplorationPct = exps.reduce((m, e) => Math.max(m, e.pct), 0);
+    const fullExploredRegions = exps.filter((e) => e.pct >= 100).length;
+    const loadout = this.getLoadoutStats();
+    const maxActiveSetPieces = loadout.activeSets.reduce((m, s) => Math.max(m, s.count), 0);
+    const towerClearedFloors = Object.keys(this.data.towerStars ?? {})
+      .map((k) => Number(k))
+      .filter((n) => Number.isFinite(n));
+    const towerMaxFloorCleared = towerClearedFloors.length > 0 ? Math.max(...towerClearedFloors) : 0;
+    const ownedSkins = this.data.ownedItems.filter((id) => SHOP_ITEM_MAP[id]?.category === 'skin').length;
+    const clearedStageIds = Object.keys(this.data.cleared)
+      .map((k) => Number(k))
+      .filter((n) => Number.isFinite(n));
+    const maxStageCombo = Object.values(this.data.cleared).reduce((m, r) => Math.max(m, r.maxCombo || 0), 0);
+
+    return {
+      totalKills: this.data.stats.totalKills,
+      totalParries: this.data.stats.totalParries,
+      totalDungeons: this.data.stats.totalDungeons,
+      totalForges: this.data.stats.totalForges,
+      totalTowerClears: this.data.stats.totalTowerClears,
+      totalRoguelikeClears: this.data.stats.totalRoguelikeClears,
+      totalWorldBosses: this.data.stats.totalWorldBosses,
+      totalStoryChoices: this.data.stats.totalStoryChoices,
+      maxKillStreak: this.data.stats.maxKillStreak ?? 0,
+      maxCombo: Math.max(this.data.stats.maxCombo ?? 0, maxStageCombo),
+      sssCount: this.data.stats.sssCount ?? 0,
+      flawlessClears: this.data.stats.flawlessClears ?? 0,
+      clearedStageIds,
+      totalStars: this.getTotalStars(),
+      litWaypoints: (this.data.worldWaypoints ?? []).length,
+      openedChests: (this.data.worldChests ?? []).length,
+      collectedOrbs: (this.data.worldOrbs ?? []).length,
+      orbOfferLevel: this.getOrbOfferLevel(),
+      maxRegionExplorationPct,
+      fullExploredRegions,
+      legendaryObtained: Math.max(
+        this.data.stats.legendaryObtained ?? 0,
+        this.data.inventory.filter((g) => g.rarity === 'legendary').length,
+      ),
+      maxActiveSetPieces,
+      ownedSkins,
+      totalCrafts: this.data.stats.totalCrafts ?? 0,
+      towerMaxFloorCleared,
+      quickChatsSent: this.data.stats.quickChatsSent ?? 0,
+      totalCheckInDays: this.getCheckInState().totalDays,
+      totalCommissionsCompleted: this.data.stats.totalCommissionsCompleted ?? 0,
+      talismanUses: this.data.stats.talismanUses ?? 0,
+      escortsCompleted: this.data.stats.escortsCompleted ?? 0,
+      herbsHarvested: this.data.stats.herbsHarvested ?? 0,
+      worldCampsCleared: (this.data.worldCampsCleared ?? []).length,
+      cultivationLevel: this.data.cultivationLevel,
+    };
+  }
+
+  /** Evaluates all 50 achievements and unlocks any newly reached milestones + titles. */
+  syncAchievements(): AchievementDef[] {
+    if (!this.data.unlockedAchievements) this.data.unlockedAchievements = [];
+    if (!this.data.unlockedTitles) this.data.unlockedTitles = [];
+    const ctx = this.getAchievementEvalContext();
+    const newlyUnlocked: AchievementDef[] = [];
+    let dirty = false;
+
+    for (const ach of ACHIEVEMENTS) {
+      const val = ach.progress(ctx);
+      if (val >= ach.target && !this.data.unlockedAchievements.includes(ach.id)) {
+        this.data.unlockedAchievements.push(ach.id);
+        newlyUnlocked.push(ach);
+        dirty = true;
+        if (ach.rewardTitleId && !this.data.unlockedTitles.includes(ach.rewardTitleId)) {
+          this.data.unlockedTitles.push(ach.rewardTitleId);
+          // Auto-equip player's very first title for instant overhead reward joy!
+          if (!this.data.equippedTitleId) {
+            this.data.equippedTitleId = ach.rewardTitleId;
+          }
+        }
+      }
+    }
+    if (dirty) this.persist();
+    return newlyUnlocked;
+  }
+
+  isAchievementUnlocked(id: string): boolean {
+    return (this.data.unlockedAchievements ?? []).includes(id);
+  }
+
+  isAchievementClaimed(id: string): boolean {
+    return (this.data.claimedAchievements ?? []).includes(id);
+  }
+
+  claimAchievement(id: string): { ok: boolean; reason: string } {
+    this.syncAchievements();
+    const def = ACHIEVEMENT_MAP[id];
+    if (!def) return { ok: false, reason: '成就不存在' };
+    if (!this.isAchievementUnlocked(id)) return { ok: false, reason: '该成就尚未达成' };
+    if (!this.data.claimedAchievements) this.data.claimedAchievements = [];
+    if (this.data.claimedAchievements.includes(id)) return { ok: false, reason: '成就奖励已领取' };
+
+    this.data.claimedAchievements.push(id);
+    this.data.jade += def.rewardJade;
+    if (def.rewardTitleId && !(this.data.unlockedTitles ?? []).includes(def.rewardTitleId)) {
+      if (!this.data.unlockedTitles) this.data.unlockedTitles = [];
+      this.data.unlockedTitles.push(def.rewardTitleId);
+    }
+    this.persist();
+    const titleSuffix = def.rewardTitleId && TITLE_MAP[def.rewardTitleId] ? ` · 解锁称号【${TITLE_MAP[def.rewardTitleId].name}】` : '';
+    return { ok: true, reason: `领取成就【${def.name}】：+${def.rewardJade}灵石${titleSuffix}` };
+  }
+
+  getUnlockedTitles(): string[] {
+    return [...(this.data.unlockedTitles ?? [])];
+  }
+
+  getEquippedTitle(): TitleDef | null {
+    const id = this.data.equippedTitleId;
+    if (!id || !(this.data.unlockedTitles ?? []).includes(id)) return null;
+    return TITLE_MAP[id] ?? null;
+  }
+
+  setEquippedTitle(titleId: string | null): boolean {
+    if (titleId === null) {
+      this.data.equippedTitleId = null;
+      this.persist();
+      return true;
+    }
+    if (!(this.data.unlockedTitles ?? []).includes(titleId)) return false;
+    this.data.equippedTitleId = titleId;
+    this.persist();
+    return true;
+  }
+
+  /** Total number of pending claimable rewards across Check-in, Commissions, Activity Chests & Achievements */
+  getPendingRetentionCount(): number {
+    let n = 0;
+    if (this.canCheckInToday()) n += 1;
+    const daily = this.getDailyState();
+    const comms = generateDailyCommissions(daily.dateKey);
+    for (const c of comms) {
+      if ((daily.commissionProgress[c.id] ?? 0) >= c.target && !daily.claimedCommissions.includes(c.id)) {
+        n += 1;
+      }
+    }
+    if (!daily.claimedAllClearBonus && comms.every((c) => daily.claimedCommissions.includes(c.id))) {
+      n += 1;
+    }
+    for (const ch of ACTIVITY_CHESTS) {
+      if (daily.activity >= ch.threshold && !daily.claimedActivityChests.includes(ch.threshold)) {
+        n += 1;
+      }
+    }
+    for (const id of this.data.unlockedAchievements ?? []) {
+      if (!(this.data.claimedAchievements ?? []).includes(id)) n += 1;
+    }
+    return n;
+  }
+
+  getPendingWorldExplorationCount(): number {
+    let n = this.getAvailableOrbsToOffer() > 0 ? 1 : 0;
+    for (const reg of this.getAllRegionsExploration()) {
+      for (const m of REGION_EXPLORATION_MILESTONES) {
+        if (reg.pct >= m.threshold && !this.isRegionMilestoneClaimed(reg.regionId, m.threshold)) {
+          n += 1;
+        }
+      }
+    }
+    return n;
   }
 }

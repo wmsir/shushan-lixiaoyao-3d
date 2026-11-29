@@ -597,3 +597,160 @@ export const WORLD_SPIRIT_ORBS: WorldSpiritOrbDef[] = [
   { id: 'orb_crypt', name: '地窟冥烛灵瞳', regionName: '幽冥古地窟', x: 0, y: 3.0, z: -52, jade: 90 },
   { id: 'orb_ridge', name: '北溟寒崖灵瞳', regionName: '幽冥古地窟', x: 0, y: 3.2, z: -70, jade: 100 },
 ];
+
+// =========================================================================
+// 区域探索度（6 大区 40% / 70% / 100% 领奖）与灵珠供奉（剑庭供奉）
+// =========================================================================
+
+export interface RegionExplorationProgress {
+  regionId: WorldRegionId;
+  regionName: string;
+  shortName: string;
+  accentHex: string;
+  waypointsDone: number;
+  waypointsTotal: number;
+  chestsDone: number;
+  chestsTotal: number;
+  orbsDone: number;
+  orbsTotal: number;
+  campsDone: number;
+  campsTotal: number;
+  done: number;
+  total: number;
+  pct: number;
+}
+
+export interface RegionMilestoneReward {
+  threshold: 40 | 70 | 100;
+  label: string;
+  jade: number;
+  materials: Partial<Record<MaterialId, number>>;
+  gearRarity?: EquipRarity;
+  desc: string;
+}
+
+export const REGION_EXPLORATION_MILESTONES: RegionMilestoneReward[] = [
+  {
+    threshold: 40,
+    label: '初踏其境 (40%)',
+    jade: 120,
+    materials: { mat_lingzhi: 2, mat_yaodan: 2 },
+    desc: '灵石 +120 · 九叶灵芝×2 · 妖兽内丹×2',
+  },
+  {
+    threshold: 70,
+    label: '洞悉玄机 (70%)',
+    jade: 220,
+    materials: { mat_xuantie: 3, mat_xuelian: 2 },
+    gearRarity: 'epic',
+    desc: '灵石 +220 · 玄品神兵×1 · 炼丹奇材',
+  },
+  {
+    threshold: 100,
+    label: '一境圆满 (100%)',
+    jade: 380,
+    materials: { mat_longlin: 1, mat_yinhun: 2 },
+    gearRarity: 'legendary',
+    desc: '灵石 +380 · 必得仙品神兵×1 · 真龙逆鳞×1',
+  },
+];
+
+export function resolveItemRegionId(x: number, z: number, regionHint?: string): WorldRegionId {
+  if (regionHint) {
+    if (regionHint.includes('蜀山云台')) return 'center';
+    if (regionHint.includes('翠竹') || regionHint.includes('桃谷')) return 'peach';
+    if (regionHint.includes('黑风') || regionHint.includes('山寨')) return 'grave';
+    if (regionHint.includes('赤焰') || regionHint.includes('熔谷')) return 'lava';
+    if (regionHint.includes('凌霄') || regionHint.includes('天庭')) return 'star';
+    if (regionHint.includes('幽冥') || regionHint.includes('地窟')) return 'crypt';
+  }
+  return getWorldRegionAt(x, z).id;
+}
+
+export function computeRegionExploration(
+  regionId: WorldRegionId,
+  state: {
+    litWaypoints: ReadonlySet<string> | string[];
+    openedChests: ReadonlySet<string> | string[];
+    collectedOrbs: ReadonlySet<string> | string[];
+    clearedCamps: ReadonlySet<string> | string[];
+  },
+): RegionExplorationProgress {
+  const reg = WORLD_REGIONS.find((r) => r.id === regionId) ?? WORLD_REGIONS[0];
+  const wpSet = state.litWaypoints instanceof Set ? state.litWaypoints : new Set(state.litWaypoints);
+  const chSet = state.openedChests instanceof Set ? state.openedChests : new Set(state.openedChests);
+  const orbSet = state.collectedOrbs instanceof Set ? state.collectedOrbs : new Set(state.collectedOrbs);
+  const campSet = state.clearedCamps instanceof Set ? state.clearedCamps : new Set(state.clearedCamps);
+
+  const wps = WORLD_WAYPOINTS.filter((w) => resolveItemRegionId(w.x, w.z, w.regionName) === regionId);
+  const chs = WORLD_CHESTS.filter((c) => resolveItemRegionId(c.x, c.z) === regionId);
+  const orbs = WORLD_SPIRIT_ORBS.filter((o) => resolveItemRegionId(o.x, o.z, o.regionName) === regionId);
+  const camps = WORLD_MOB_CAMPS.filter((m) => resolveItemRegionId(m.x, m.z) === regionId);
+
+  const waypointsDone = wps.filter((w) => wpSet.has(w.id)).length;
+  const chestsDone = chs.filter((c) => chSet.has(c.id)).length;
+  const orbsDone = orbs.filter((o) => orbSet.has(o.id)).length;
+  const campsDone = camps.filter((m) => campSet.has(m.id)).length;
+
+  const total = wps.length + chs.length + orbs.length + camps.length;
+  const done = waypointsDone + chestsDone + orbsDone + campsDone;
+  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 100;
+
+  return {
+    regionId,
+    regionName: reg.name,
+    shortName: reg.shortName,
+    accentHex: reg.accentHex,
+    waypointsDone,
+    waypointsTotal: wps.length,
+    chestsDone,
+    chestsTotal: chs.length,
+    orbsDone,
+    orbsTotal: orbs.length,
+    campsDone,
+    campsTotal: camps.length,
+    done,
+    total,
+    pct,
+  };
+}
+
+export function computeAllRegionsExploration(state: {
+  litWaypoints: ReadonlySet<string> | string[];
+  openedChests: ReadonlySet<string> | string[];
+  collectedOrbs: ReadonlySet<string> | string[];
+  clearedCamps: ReadonlySet<string> | string[];
+}): RegionExplorationProgress[] {
+  return WORLD_REGIONS.map((r) => computeRegionExploration(r.id, state));
+}
+
+export const SPIRIT_ORB_OFFERING_MAX = WORLD_SPIRIT_ORBS.length; // 8 levels
+
+export interface OrbOfferingBonuses {
+  level: number;
+  maxLevel: number;
+  maxStaminaBonus: number;
+  swordFlightDurationMult: number;
+  swordFlightPct: number;
+  hpBonus: number;
+  nextLevelDesc: string;
+}
+
+export function getOrbOfferingBonuses(level: number): OrbOfferingBonuses {
+  const lv = Math.max(0, Math.min(SPIRIT_ORB_OFFERING_MAX, Math.floor(level)));
+  const maxStaminaBonus = lv * 12;
+  const swordFlightPct = lv * 18;
+  const hpBonus = lv * 15;
+  return {
+    level: lv,
+    maxLevel: SPIRIT_ORB_OFFERING_MAX,
+    maxStaminaBonus,
+    swordFlightDurationMult: Number((1 + swordFlightPct / 100).toFixed(2)),
+    swordFlightPct,
+    hpBonus,
+    nextLevelDesc:
+      lv >= SPIRIT_ORB_OFFERING_MAX
+        ? '剑庭供奉已圆满！体势与御剑时长达至巅峰'
+        : `下级奖励：体势上限 +12 · 御剑续航 +18% · 气血 +15 · 灵石 +80`,
+  };
+}

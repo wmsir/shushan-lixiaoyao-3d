@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
+  batchStaticMeshesInGroup,
+  disposeGroupContents,
+  type BatchStaticStats,
+} from './GeometryBatcher';
+import {
   type CapsuleObstacle,
   type CircleObstacle,
   clamp,
@@ -425,6 +430,20 @@ export class ShushanArena {
   private backdropAnchorZ = 0;
 
   private bossIntensity = 0;
+  private readonly carvedTex: THREE.CanvasTexture;
+  private readonly lacquerTex: THREE.CanvasTexture;
+  private campWoodTex?: THREE.CanvasTexture;
+  private readonly sharedTextures = new Set<THREE.Texture>();
+  private readonly sharedMaterials = new Set<THREE.Material>();
+
+  private corridorBuilt = false;
+  private pillarsBuilt = false;
+  private islandsBuilt = false;
+  private openWorldBuilt = false;
+  private readonly builtBiomes = new Set<WorldBiome>();
+  private openWorldBatchStats: BatchStaticStats | null = null;
+  private peakBatchSavedCalls = 0;
+
   private floorMat!: THREE.MeshStandardMaterial;
   private cliffMat!: THREE.MeshStandardMaterial;
   private trimMat!: THREE.MeshStandardMaterial;
@@ -451,6 +470,11 @@ export class ShushanArena {
     const stoneMaps = createCourtyardStoneMaps();
     const carvedTex = createCarvedStoneTexture();
     const lacquerTex = createLacquerWoodTexture();
+    this.carvedTex = carvedTex;
+    this.lacquerTex = lacquerTex;
+    for (const tex of [stoneMaps.map, stoneMaps.bumpMap, stoneMaps.roughnessMap, carvedTex, lacquerTex]) {
+      this.sharedTextures.add(tex);
+    }
 
     this.floorMat = new THREE.MeshStandardMaterial({
       map: stoneMaps.map,
@@ -484,6 +508,9 @@ export class ShushanArena {
       metalness: 0.08,
     });
     this.trimMat = trimMat;
+    for (const mat of [this.floorMat, this.cliffMat, this.trimMat]) {
+      this.sharedMaterials.add(mat);
+    }
     this.zone0FullCurb = new THREE.Mesh(new THREE.TorusGeometry(19.1, 0.36, 10, 48), trimMat);
     this.zone0FullCurb.rotation.x = Math.PI / 2;
     this.zone0FullCurb.position.y = 0.08;
@@ -646,25 +673,35 @@ export class ShushanArena {
     this.buildMoonbeamShafts();
     this.buildSkyAuroraAndLanterns();
 
-    // 12. 3-Zone Connected Expedition Corridor Map (hidden in 'arena' mode)
+    // 12. Lazy-constructed 3-Zone Corridor, Biome Decorations & Special/Open-World Containers
+    // Startup builds ONLY the active lobby arena + default bamboo biome; other layouts & biomes
+    // are created on demand when entered and disposed when left to minimize draw calls & GPU RAM.
     this.corridorGroup.visible = false;
     this.group.add(this.corridorGroup);
-    this.buildCorridorWorld(carvedTex, lacquerTex, trimMat);
 
-    // 13. Reusable 6-Biome Decoration Groups & Zone 1 Healing Spring Shrine
     this.group.add(this.biomePropsGroup);
-    this.buildBiomeProps(carvedTex, lacquerTex);
-    this.buildHealingShrine(carvedTex);
+    this.biomePropsGroup.add(
+      this.bambooArenaGroup,
+      this.peachShrineGroup,
+      this.swordGraveyardGroup,
+      this.lavaAbyssGroup,
+      this.celestialSanctumGroup,
+      this.astralVoidGroup,
+      this.campPropsGroup,
+    );
+    this.peachShrineGroup.add(this.peachCorridorSubGroup);
+    this.swordGraveyardGroup.add(this.swordCorridorSubGroup);
+    this.lavaAbyssGroup.add(this.lavaCorridorSubGroup);
+    this.celestialSanctumGroup.add(this.celestialCorridorSubGroup);
+    this.astralVoidGroup.add(this.astralCorridorSubGroup);
 
-    // 14. Pillars, Islands & Seamless 156x156 Open World (九州仙域 · 含北溟幽冥古地窟)
     this.pillarsLayoutGroup.visible = false;
     this.islandsLayoutGroup.visible = false;
     this.openWorldGroup.visible = false;
     this.group.add(this.pillarsLayoutGroup, this.islandsLayoutGroup, this.openWorldGroup);
-    this.buildSpecialStageLayouts(carvedTex);
     this.buildMonolithAndLeylineProps(carvedTex);
-    this.buildOpenWorld(carvedTex, lacquerTex);
 
+    this.ensureBiomeBuilt(this.currentBiome);
     this.applyBiomeVisuals();
     this.syncLayoutObstacles();
 
@@ -681,8 +718,10 @@ export class ShushanArena {
       this.cliffMesh,
       ...this.mistPlanes,
       ...this.moonbeams,
-      ...this.waterMeshes,
     );
+    for (const mat of [this.baguaMat, this.bossSealMat, this.grassMat, this.mistMat, this.petalMat, this.fireflyMat, this.mountainMat]) {
+      this.sharedMaterials.add(mat);
+    }
   }
 
   private buildShushanArchway(
@@ -1755,6 +1794,14 @@ export class ShushanArena {
         }
       }
 
+      const peakSkip = new Set<THREE.Object3D>([wf, plume, cRing]);
+      const pStats = batchStaticMeshesInGroup(peak, {
+        cellSize: 0,
+        skipObjects: peakSkip,
+        namePrefix: `peak-${i}`,
+      });
+      this.peakBatchSavedCalls += pStats.savedDrawCalls;
+
       this.group.add(peak);
       this.floatingPeaks.push(peak);
     }
@@ -2114,6 +2161,9 @@ export class ShushanArena {
       isFinalBossZone: true,
     });
     this.corridorGroup.add(this.zone2Group);
+    for (const wm of this.waterMeshes) {
+      wm.userData.noOcclusionFade = true;
+    }
   }
 
   private buildCanyonScenery(carvedTex: THREE.CanvasTexture): void {
@@ -3291,27 +3341,204 @@ export class ShushanArena {
     target.add(grassMesh);
   }
 
-  private buildBiomeProps(
-    carvedTex: THREE.CanvasTexture,
-    lacquerTex: THREE.CanvasTexture,
-  ): void {
-    const campWoodTex = createCampWoodTexture();
+  private getCampWoodTexture(): THREE.CanvasTexture {
+    if (!this.campWoodTex) {
+      this.campWoodTex = createCampWoodTexture();
+      this.sharedTextures.add(this.campWoodTex);
+    }
+    return this.campWoodTex;
+  }
 
-    this.biomePropsGroup.add(
-      this.bambooArenaGroup,
-      this.peachShrineGroup,
-      this.swordGraveyardGroup,
-      this.lavaAbyssGroup,
-      this.celestialSanctumGroup,
-      this.astralVoidGroup,
-      this.campPropsGroup,
-    );
-    this.peachShrineGroup.add(this.peachCorridorSubGroup);
-    this.swordGraveyardGroup.add(this.swordCorridorSubGroup);
-    this.lavaAbyssGroup.add(this.lavaCorridorSubGroup);
-    this.celestialSanctumGroup.add(this.celestialCorridorSubGroup);
-    this.astralVoidGroup.add(this.astralCorridorSubGroup);
+  private createPeachTreeModel(
+    x: number,
+    y: number,
+    z: number,
+    sc: number,
+    withRiverRock: boolean,
+    registerOccludable: boolean,
+    mats?: {
+      bark: THREE.MeshStandardMaterial;
+      blossom: THREE.MeshStandardMaterial;
+      blossomLight: THREE.MeshStandardMaterial;
+      rock: THREE.MeshStandardMaterial;
+    },
+    geos?: {
+      trunk: THREE.BufferGeometry;
+      branch: THREE.BufferGeometry;
+      canopy: THREE.BufferGeometry;
+      bank: THREE.BufferGeometry;
+    },
+  ): THREE.Group {
+    const campWoodTex = this.getCampWoodTexture();
+    const peachBarkMat =
+      mats?.bark ??
+      new THREE.MeshStandardMaterial({
+        map: campWoodTex,
+        color: '#4c322c',
+        roughness: 0.9,
+        transparent: true,
+        opacity: 1,
+      });
+    const peachBlossomMat =
+      mats?.blossom ??
+      new THREE.MeshStandardMaterial({
+        color: '#ff96bc',
+        emissive: new THREE.Color('#5a1d34'),
+        emissiveIntensity: 0.38,
+        roughness: 0.72,
+        transparent: true,
+        opacity: 1,
+      });
+    const peachBlossomLightMat =
+      mats?.blossomLight ??
+      new THREE.MeshStandardMaterial({
+        color: '#ffc6dc',
+        emissive: new THREE.Color('#6a2740'),
+        emissiveIntensity: 0.42,
+        roughness: 0.68,
+        transparent: true,
+        opacity: 1,
+      });
+    const bRockMat =
+      mats?.rock ??
+      new THREE.MeshStandardMaterial({
+        map: this.carvedTex,
+        color: '#3b4e52',
+        roughness: 0.9,
+        flatShading: true,
+      });
+    const pTrunkGeo = geos?.trunk ?? new THREE.CylinderGeometry(0.24, 0.42, 3.2, 7);
+    const pBranchGeo = geos?.branch ?? new THREE.CylinderGeometry(0.12, 0.22, 2.2, 6);
+    const pCanopyGeo = geos?.canopy ?? new THREE.DodecahedronGeometry(1.15, 1);
+    const pBankGeo = geos?.bank ?? new THREE.DodecahedronGeometry(1.6, 1);
 
+    const tree = new THREE.Group();
+    tree.position.set(x, y, z);
+    tree.scale.setScalar(sc);
+    tree.rotation.y = (x * 0.7 + z * 0.3) % (Math.PI * 2);
+
+    const tBarkMat = registerOccludable ? peachBarkMat.clone() : peachBarkMat;
+    const tBlossomMat = registerOccludable ? peachBlossomMat.clone() : peachBlossomMat;
+    const tBlossomLightMat = registerOccludable ? peachBlossomLightMat.clone() : peachBlossomLightMat;
+
+    if (withRiverRock) {
+      const rock = new THREE.Mesh(pBankGeo, bRockMat);
+      rock.scale.set(1.5, 1.35, 1.4);
+      rock.position.y = -0.85;
+      rock.receiveShadow = true;
+      tree.add(rock);
+    }
+
+    const trunk = new THREE.Mesh(pTrunkGeo, tBarkMat);
+    trunk.position.y = 1.5;
+    trunk.rotation.z = 0.14;
+    trunk.castShadow = true;
+    tree.add(trunk);
+
+    const branch1 = new THREE.Mesh(pBranchGeo, tBarkMat);
+    branch1.position.set(-0.55, 3.2, 0.2);
+    branch1.rotation.z = 0.55;
+    const branch2 = new THREE.Mesh(pBranchGeo, tBarkMat);
+    branch2.position.set(0.55, 3.1, -0.2);
+    branch2.rotation.z = -0.52;
+    tree.add(branch1, branch2);
+
+    const clusters: Array<[number, number, number, number, boolean]> = [
+      [-1.05, 4.1, 0.3, 1.35, false],
+      [0.95, 3.95, -0.25, 1.25, true],
+      [0.0, 4.75, 0.1, 1.48, false],
+      [-0.35, 3.55, -0.75, 1.05, true],
+      [0.45, 4.35, 0.75, 1.12, true],
+    ];
+    for (const [cx, cy, cz, cs, isLight] of clusters) {
+      const puff = new THREE.Mesh(pCanopyGeo, isLight ? tBlossomLightMat : tBlossomMat);
+      puff.scale.set(cs * 1.15, cs * 0.72, cs * 1.05);
+      puff.position.set(cx, cy, cz);
+      puff.castShadow = true;
+      tree.add(puff);
+    }
+
+    if (registerOccludable) {
+      this.occludables.push({
+        position: new THREE.Vector3(x, y + 3.2, z),
+        radius: 2.4 * sc,
+        materials: [tBarkMat, tBlossomMat, tBlossomLightMat],
+        currentOpacity: 1,
+      });
+    }
+    return tree;
+  }
+
+  private ensureBiomeBuilt(biome: WorldBiome): void {
+    if (this.builtBiomes.has(biome)) return;
+    this.builtBiomes.add(biome);
+    if (biome === 'bamboo_canyon') {
+      this.buildBambooArenaBiome(this.carvedTex);
+    } else if (biome === 'peach_shrine') {
+      this.buildPeachShrineBiome(this.carvedTex);
+    } else if (biome === 'sword_graveyard') {
+      this.buildSwordGraveyardBiome(this.carvedTex);
+    } else if (biome === 'lava_abyss') {
+      this.buildLavaAbyssBiome(this.carvedTex);
+    } else if (biome === 'celestial_sanctum') {
+      this.buildCelestialSanctumBiome(this.carvedTex);
+    } else if (biome === 'astral_void') {
+      this.buildAstralVoidBiome(this.carvedTex);
+    } else if (biome === 'haven_camp') {
+      this.buildHavenCampBiome(this.carvedTex, this.lacquerTex);
+    }
+  }
+
+  private disposeBiome(biome: WorldBiome): void {
+    if (!this.builtBiomes.has(biome)) return;
+    this.builtBiomes.delete(biome);
+    if (biome === 'bamboo_canyon') {
+      disposeGroupContents(this.bambooArenaGroup, this.sharedMaterials, this.sharedTextures);
+    } else if (biome === 'peach_shrine') {
+      disposeGroupContents(this.peachCorridorSubGroup, this.sharedMaterials, this.sharedTextures);
+      this.peachShrineGroup.remove(this.peachCorridorSubGroup);
+      disposeGroupContents(this.peachShrineGroup, this.sharedMaterials, this.sharedTextures);
+      this.peachShrineGroup.add(this.peachCorridorSubGroup);
+    } else if (biome === 'sword_graveyard') {
+      this.graveyardCrystals.length = 0;
+      disposeGroupContents(this.swordCorridorSubGroup, this.sharedMaterials, this.sharedTextures);
+      this.swordGraveyardGroup.remove(this.swordCorridorSubGroup);
+      disposeGroupContents(this.swordGraveyardGroup, this.sharedMaterials, this.sharedTextures);
+      this.swordGraveyardGroup.add(this.swordCorridorSubGroup);
+    } else if (biome === 'lava_abyss') {
+      this.magmaVentPlumes.length = 0;
+      disposeGroupContents(this.lavaCorridorSubGroup, this.sharedMaterials, this.sharedTextures);
+      this.lavaAbyssGroup.remove(this.lavaCorridorSubGroup);
+      disposeGroupContents(this.lavaAbyssGroup, this.sharedMaterials, this.sharedTextures);
+      this.lavaAbyssGroup.add(this.lavaCorridorSubGroup);
+    } else if (biome === 'celestial_sanctum') {
+      this.cloudPillars.length = 0;
+      disposeGroupContents(this.celestialCorridorSubGroup, this.sharedMaterials, this.sharedTextures);
+      this.celestialSanctumGroup.remove(this.celestialCorridorSubGroup);
+      disposeGroupContents(this.celestialSanctumGroup, this.sharedMaterials, this.sharedTextures);
+      this.celestialSanctumGroup.add(this.celestialCorridorSubGroup);
+    } else if (biome === 'astral_void') {
+      this.astralObelisks.length = 0;
+      disposeGroupContents(this.astralCorridorSubGroup, this.sharedMaterials, this.sharedTextures);
+      this.astralVoidGroup.remove(this.astralCorridorSubGroup);
+      disposeGroupContents(this.astralVoidGroup, this.sharedMaterials, this.sharedTextures);
+      this.astralVoidGroup.add(this.astralCorridorSubGroup);
+    } else if (biome === 'haven_camp') {
+      this.campFlames.length = 0;
+      this.campObstacles.length = 0;
+      this.campFireLight = undefined;
+      this.campLanternLight = undefined;
+      disposeGroupContents(this.campPropsGroup, this.sharedMaterials, this.sharedTextures);
+    }
+  }
+
+  private disposeUnusedBiomes(keepBiome: WorldBiome | null): void {
+    for (const b of Array.from(this.builtBiomes)) {
+      if (b !== keepBiome) this.disposeBiome(b);
+    }
+  }
+
+  private buildBambooArenaBiome(carvedTex: THREE.CanvasTexture): void {
     // --- 1. Bamboo Canyon Arena Rim Clusters (8 outer clusters outside curb r >= 19.8m) ---
     // 精细竹丛：每丛 4 根分节竹竿（竹节环 + 侧枝）+ 7 簇下垂竹叶（每簇 7 片披针形叶），
     // 同材质部件合并为单个几何体，8 丛共享，每丛只有 4 个绘制调用（旧版 7 个且只有 3 个圆锥“叶子”）。
@@ -3349,8 +3576,12 @@ export class ShushanArena {
       clump.add(mound, stalks, nodes, leaves);
       this.bambooArenaGroup.add(clump);
     }
+  }
 
+  private buildPeachShrineBiome(carvedTex: THREE.CanvasTexture): void {
     // --- 2. Peach Shrine (10 Blooming 3D Pink Peach Blossom Trees, |x| >= 13.2m) ---
+    const campWoodTex = this.getCampWoodTexture();
+    const bRockMat = new THREE.MeshStandardMaterial({ map: carvedTex, color: '#3b4e52', roughness: 0.9, flatShading: true });
     const peachBarkMat = new THREE.MeshStandardMaterial({
       map: campWoodTex,
       color: '#4c322c',
@@ -3379,63 +3610,10 @@ export class ShushanArena {
     const pCanopyGeo = new THREE.DodecahedronGeometry(1.15, 1);
     const pBankGeo = new THREE.DodecahedronGeometry(1.6, 1);
 
-    const buildPeachTree = (x: number, y: number, z: number, sc: number, withRiverRock: boolean, registerOccludable: boolean): THREE.Group => {
-      const tree = new THREE.Group();
-      tree.position.set(x, y, z);
-      tree.scale.setScalar(sc);
-      tree.rotation.y = (x * 0.7 + z * 0.3) % (Math.PI * 2);
-
-      const tBarkMat = registerOccludable ? peachBarkMat.clone() : peachBarkMat;
-      const tBlossomMat = registerOccludable ? peachBlossomMat.clone() : peachBlossomMat;
-      const tBlossomLightMat = registerOccludable ? peachBlossomLightMat.clone() : peachBlossomLightMat;
-
-      if (withRiverRock) {
-        const rock = new THREE.Mesh(pBankGeo, bRockMat);
-        rock.scale.set(1.5, 1.35, 1.4);
-        rock.position.y = -0.85;
-        rock.receiveShadow = true;
-        tree.add(rock);
-      }
-
-      const trunk = new THREE.Mesh(pTrunkGeo, tBarkMat);
-      trunk.position.y = 1.5;
-      trunk.rotation.z = 0.14;
-      trunk.castShadow = true;
-      tree.add(trunk);
-
-      const branch1 = new THREE.Mesh(pBranchGeo, tBarkMat);
-      branch1.position.set(-0.55, 3.2, 0.2);
-      branch1.rotation.z = 0.55;
-      const branch2 = new THREE.Mesh(pBranchGeo, tBarkMat);
-      branch2.position.set(0.55, 3.1, -0.2);
-      branch2.rotation.z = -0.52;
-      tree.add(branch1, branch2);
-
-      const clusters: Array<[number, number, number, number, boolean]> = [
-        [-1.05, 4.1, 0.3, 1.35, false],
-        [0.95, 3.95, -0.25, 1.25, true],
-        [0.0, 4.75, 0.1, 1.48, false],
-        [-0.35, 3.55, -0.75, 1.05, true],
-        [0.45, 4.35, 0.75, 1.12, true],
-      ];
-      for (const [cx, cy, cz, cs, isLight] of clusters) {
-        const puff = new THREE.Mesh(pCanopyGeo, isLight ? tBlossomLightMat : tBlossomMat);
-        puff.scale.set(cs * 1.15, cs * 0.72, cs * 1.05);
-        puff.position.set(cx, cy, cz);
-        puff.castShadow = true;
-        tree.add(puff);
-      }
-
-      if (registerOccludable) {
-        this.occludables.push({
-          position: new THREE.Vector3(x, y + 3.2, z),
-          radius: 2.4 * sc,
-          materials: [tBarkMat, tBlossomMat, tBlossomLightMat],
-          currentOpacity: 1,
-        });
-      }
-      return tree;
-    };
+    const sharedMats = { bark: peachBarkMat, blossom: peachBlossomMat, blossomLight: peachBlossomLightMat, rock: bRockMat };
+    const sharedGeos = { trunk: pTrunkGeo, branch: pBranchGeo, canopy: pCanopyGeo, bank: pBankGeo };
+    const buildPeachTree = (x: number, y: number, z: number, sc: number, withRiverRock: boolean, registerOccludable: boolean): THREE.Group =>
+      this.createPeachTreeModel(x, y, z, sc, withRiverRock, registerOccludable, sharedMats, sharedGeos);
 
     const peachZone0Spots: Array<[number, number, number]> = [
       [-13.8, -13.2, 1.15],
@@ -3457,8 +3635,11 @@ export class ShushanArena {
     for (const [px, py, pz, sc, hasRock] of peachCorridorSpots) {
       this.peachCorridorSubGroup.add(buildPeachTree(px, py, pz, sc, hasRock, false));
     }
+  }
 
+  private buildSwordGraveyardBiome(carvedTex: THREE.CanvasTexture): void {
     // --- 3. Sword Graveyard (12 Colossal Giant Greatswords & Mossy Demon Tombstones, |x| >= 12.4m) ---
+    const pBankGeo = new THREE.DodecahedronGeometry(1.6, 1);
     const rustedBladeMat = new THREE.MeshStandardMaterial({
       color: '#5a6070',
       roughness: 0.56,
@@ -3558,7 +3739,9 @@ export class ShushanArena {
     swordCorridorSpots.forEach(([sx, sy, sz, sc, tilt, hasRock], idx) => {
       this.swordCorridorSubGroup.add(buildGraveyardMonument(sx, sy, sz, sc, tilt, hasRock, (idx + 6) * 1.1));
     });
+  }
 
+  private buildLavaAbyssBiome(carvedTex: THREE.CanvasTexture): void {
     // --- 4. Lava Abyss (12 Glowing Volcanic Magma Vents along Canyon Rims) ---
     const basaltVentMat = new THREE.MeshStandardMaterial({
       map: carvedTex,
@@ -3619,8 +3802,11 @@ export class ShushanArena {
     lavaCorridorSpots.forEach(([lx, ly, lz, sc], idx) => {
       this.lavaCorridorSubGroup.add(buildMagmaVent(lx, ly, lz, sc, (idx + 6) * 0.9));
     });
+  }
 
+  private buildCelestialSanctumBiome(carvedTex: THREE.CanvasTexture): void {
     // --- 5. Celestial Sanctum (12 Golden-Jade Floating Immortal Cloud Pillars) ---
+    const crystalGeo = new THREE.OctahedronGeometry(0.22, 0);
     const whiteJadeMat = new THREE.MeshStandardMaterial({
       map: carvedTex,
       color: '#dceef6',
@@ -3706,8 +3892,20 @@ export class ShushanArena {
     celCorridorSpots.forEach(([cx, cy, cz, sc], idx) => {
       this.celestialCorridorSubGroup.add(buildCloudPillar(cx, cy, cz, sc, (idx + 6) * 1.05));
     });
+  }
 
+  private buildAstralVoidBiome(carvedTex: THREE.CanvasTexture): void {
     // --- 5b. Astral Void (太虚星海: 12 Obsidian-Cyan Star-Obelisks) ---
+    const sanctumGoldMat = new THREE.MeshStandardMaterial({
+      color: '#ebc76e',
+      emissive: new THREE.Color('#5a3c0c'),
+      emissiveIntensity: 0.42,
+      roughness: 0.3,
+      metalness: 0.78,
+    });
+    const astralCrystalMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0.55, 1.65, 1.95),
+    });
     const astralStoneMat = new THREE.MeshStandardMaterial({
       map: carvedTex,
       color: '#253162',
@@ -3779,8 +3977,18 @@ export class ShushanArena {
     astralCorridorSpots.forEach(([ax, ay, az, sc], idx) => {
       this.astralCorridorSubGroup.add(buildAstralObelisk(ax, ay, az, sc, (idx + 6) * 1.1));
     });
+  }
 
+  private buildHavenCampBiome(carvedTex: THREE.CanvasTexture, lacquerTex: THREE.CanvasTexture): void {
     // --- 6. Haven Camp (云来剑庐) Cozy Walkable Sanctuary in Zone 0 ---
+    const campWoodTex = this.getCampWoodTexture();
+    const sanctumGoldMat = new THREE.MeshStandardMaterial({
+      color: '#ebc76e',
+      emissive: new THREE.Color('#5a3c0c'),
+      emissiveIntensity: 0.42,
+      roughness: 0.3,
+      metalness: 0.78,
+    });
     const woodMat = new THREE.MeshStandardMaterial({ map: campWoodTex, color: '#8f6246', roughness: 0.78 });
     const darkWoodMat = new THREE.MeshStandardMaterial({ map: lacquerTex, color: '#4c2620', roughness: 0.62 });
     const teaStoneMat = new THREE.MeshStandardMaterial({ map: carvedTex, color: '#9ab0bc', roughness: 0.72 });
@@ -3944,7 +4152,7 @@ export class ShushanArena {
     this.campObstacles.push({ x: -5.2, z: 1.2, r: 0.84 });
 
     // 6d. Warm Corner Peach Blossom Tree & Hanging Lantern at (-8.8, 0, -7.2)
-    const campTree = buildPeachTree(-8.8, -0.05, -7.2, 1.15, false, true);
+    const campTree = this.createPeachTreeModel(-8.8, -0.05, -7.2, 1.15, false, true);
     const lanternHang = new THREE.Mesh(
       new THREE.SphereGeometry(0.24, 10, 8),
       new THREE.MeshBasicMaterial({ color: new THREE.Color(1.85, 1.05, 0.42) }),
@@ -4072,7 +4280,7 @@ export class ShushanArena {
     this.corridorGroup.add(shrine);
   }
 
-  private buildSpecialStageLayouts(carvedTex: THREE.CanvasTexture): void {
+  private buildPillarsLayout(carvedTex: THREE.CanvasTexture): void {
     const stoneMat = new THREE.MeshStandardMaterial({
       map: carvedTex,
       color: '#6e8296',
@@ -4124,7 +4332,17 @@ export class ShushanArena {
         currentOpacity: 1,
       });
     }
+  }
 
+  private buildIslandsLayout(carvedTex: THREE.CanvasTexture): void {
+    const stoneMat = new THREE.MeshStandardMaterial({
+      map: carvedTex,
+      color: '#6e8296',
+      roughness: 0.72,
+      metalness: 0.14,
+      transparent: true,
+      opacity: 1,
+    });
     // 2) Islands layout: twin resonant Spirit Crystals (剑意灵晶) that trigger sword-intent burst on contact
     const crystalSpots: Array<[number, number]> = [
       [-9.2, -2.4],
@@ -6136,6 +6354,159 @@ export class ShushanArena {
         available: true,
       });
     });
+
+    // 9. Regional static geometry batching: merge static open-world props per (material, 28m cell)
+    // while leaving interactive/animated waypoints, chests, orbs, herbs, flames, banners, clouds untouched!
+    const dynamicSkip = new Set<THREE.Object3D>();
+    for (const wp of this.waypointVisuals.values()) {
+      if (wp.orb.parent) dynamicSkip.add(wp.orb.parent);
+      dynamicSkip.add(wp.orb);
+      dynamicSkip.add(wp.beam);
+    }
+    for (const ch of this.chestVisuals.values()) {
+      if (ch.lid.parent) dynamicSkip.add(ch.lid.parent);
+      dynamicSkip.add(ch.lid);
+      dynamicSkip.add(ch.glow);
+    }
+    for (const orb of this.spiritOrbVisuals.values()) dynamicSkip.add(orb.group);
+    for (const herb of this.worldHerbVisuals.values()) dynamicSkip.add(herb.group);
+    for (const cl of this.owCelestialClouds) dynamicSkip.add(cl.mesh);
+    for (const h of this.owCelestialHalos) dynamicSkip.add(h);
+    for (const fl of this.owFortressFlames) dynamicSkip.add(fl.mesh);
+    for (const bn of this.owFortressBanners) dynamicSkip.add(bn.mesh);
+    for (const wm of this.owValleyWaterMeshes) dynamicSkip.add(wm);
+    if (this.cryptRuneRing) dynamicSkip.add(this.cryptRuneRing);
+    if (this.cryptInnerSigil) dynamicSkip.add(this.cryptInnerSigil);
+    for (const fl of this.cryptFlames) dynamicSkip.add(fl);
+
+    this.openWorldBatchStats = batchStaticMeshesInGroup(this.openWorldGroup, {
+      cellSize: 28,
+      skipObjects: dynamicSkip,
+      namePrefix: 'ow-batch',
+    });
+  }
+
+  private ensureCorridorBuilt(): void {
+    if (this.corridorBuilt) return;
+    this.corridorBuilt = true;
+    this.buildCorridorWorld(this.carvedTex, this.lacquerTex, this.trimMat);
+    this.buildHealingShrine(this.carvedTex);
+    this.setHealingShrineUsed(this.healingShrineUsed);
+  }
+
+  private disposeCorridor(): void {
+    if (!this.corridorBuilt) return;
+    this.corridorBuilt = false;
+    this.waterMeshes.length = 0;
+    this.canyonCliffs.length = 0;
+    this.barriers.length = 0;
+    this.zone1Obstacles.length = 0;
+    this.zone2Obstacles.length = 0;
+    this.bridgeDeckMat = undefined;
+    this.streamBedMat = undefined;
+    this.slabMat = undefined;
+    this.bankMat = undefined;
+    this.lowCurbMat = undefined;
+    this.canyonCliffMat = undefined;
+    this.cliffCrestMat = undefined;
+    this.riverMat = undefined;
+    this.shallowWaterMat = undefined;
+    this.waterfallMat = undefined;
+    this.plungeFoamMat = undefined;
+    this.bambooMat = undefined;
+    this.bambooLeafMat = undefined;
+    disposeGroupContents(this.bridge0Group, this.sharedMaterials, this.sharedTextures);
+    disposeGroupContents(this.zone1Group, this.sharedMaterials, this.sharedTextures);
+    disposeGroupContents(this.bridge1Group, this.sharedMaterials, this.sharedTextures);
+    disposeGroupContents(this.zone2Group, this.sharedMaterials, this.sharedTextures);
+    disposeGroupContents(this.bambooGrovesGroup, this.sharedMaterials, this.sharedTextures);
+    disposeGroupContents(this.shrineGroup, this.sharedMaterials, this.sharedTextures);
+    this.corridorGroup.remove(
+      this.bridge0Group,
+      this.zone1Group,
+      this.bridge1Group,
+      this.zone2Group,
+      this.bambooGrovesGroup,
+      this.shrineGroup,
+    );
+    disposeGroupContents(this.corridorGroup, this.sharedMaterials, this.sharedTextures);
+  }
+
+  private ensurePillarsBuilt(): void {
+    if (this.pillarsBuilt) return;
+    this.pillarsBuilt = true;
+    this.buildPillarsLayout(this.carvedTex);
+  }
+
+  private disposePillars(): void {
+    if (!this.pillarsBuilt) return;
+    this.pillarsBuilt = false;
+    this.pillarsObstacles.length = 0;
+    disposeGroupContents(this.pillarsLayoutGroup, this.sharedMaterials, this.sharedTextures);
+  }
+
+  private ensureIslandsBuilt(): void {
+    if (this.islandsBuilt) return;
+    this.islandsBuilt = true;
+    this.buildIslandsLayout(this.carvedTex);
+  }
+
+  private disposeIslands(): void {
+    if (!this.islandsBuilt) return;
+    this.islandsBuilt = false;
+    this.islandCrystals.length = 0;
+    disposeGroupContents(this.islandsLayoutGroup, this.sharedMaterials, this.sharedTextures);
+  }
+
+  private ensureOpenWorldBuilt(): void {
+    if (this.openWorldBuilt) return;
+    this.openWorldBuilt = true;
+    this.buildOpenWorld(this.carvedTex, this.lacquerTex);
+  }
+
+  private disposeOpenWorld(): void {
+    if (!this.openWorldBuilt) return;
+    this.openWorldBuilt = false;
+    this.openWorldObstacles.length = 0;
+    this.waypointVisuals.clear();
+    this.chestVisuals.clear();
+    this.spiritOrbVisuals.clear();
+    this.worldHerbMeshes.clear();
+    this.worldHerbVisuals.clear();
+    this.owCelestialClouds.length = 0;
+    this.owCelestialHalos.length = 0;
+    this.owFortressFlames.length = 0;
+    this.owFortressLights.length = 0;
+    this.owFortressBanners.length = 0;
+    this.owValleyWaterMeshes.length = 0;
+    this.cryptFlames.length = 0;
+    this.cryptRuneRing = undefined;
+    this.cryptInnerSigil = undefined;
+    disposeGroupContents(this.openWorldGroup, this.sharedMaterials, this.sharedTextures);
+  }
+
+  getSceneOptimizationStats(): {
+    layout: ArenaLayout;
+    biome: WorldBiome;
+    corridorBuilt: boolean;
+    pillarsBuilt: boolean;
+    islandsBuilt: boolean;
+    openWorldBuilt: boolean;
+    builtBiomes: WorldBiome[];
+    peakBatchSavedCalls: number;
+    openWorldBatchStats: BatchStaticStats | null;
+  } {
+    return {
+      layout: this.layout,
+      biome: this.currentBiome,
+      corridorBuilt: this.corridorBuilt,
+      pillarsBuilt: this.pillarsBuilt,
+      islandsBuilt: this.islandsBuilt,
+      openWorldBuilt: this.openWorldBuilt,
+      builtBiomes: Array.from(this.builtBiomes),
+      peakBatchSavedCalls: this.peakBatchSavedCalls,
+      openWorldBatchStats: this.openWorldBatchStats,
+    };
   }
 
   getBiome(): WorldBiome {
@@ -6240,9 +6611,15 @@ export class ShushanArena {
   private applyBiomeVisuals(): void {
     const b = this.currentBiome;
 
-    // 1. Toggle biome decoration groups via .visible (ZERO runtime disposal churn!)
+    // 1. Lazy-build only the active biome and dispose unused biomes to keep GPU memory & draw calls lean
     const isCorridor = this.layout === 'corridor';
     const isOpen = this.layout === 'openworld';
+    if (isOpen) {
+      this.disposeUnusedBiomes(null);
+    } else {
+      this.ensureBiomeBuilt(b);
+      this.disposeUnusedBiomes(b);
+    }
     this.bambooArenaGroup.visible = !isOpen && b === 'bamboo_canyon';
     this.bambooGrovesGroup.visible = !isOpen && b === 'bamboo_canyon';
     this.peachShrineGroup.visible = !isOpen && b === 'peach_shrine';
@@ -6495,6 +6872,33 @@ export class ShushanArena {
     this.layout = layout;
     this.maxZone = layout === 'corridor' ? maxZone : 0;
     this.unlockedZone = 0;
+
+    // Lazy-construct the requested layout and release inactive heavy layouts
+    if (layout === 'openworld') {
+      this.disposeCorridor();
+      this.disposePillars();
+      this.disposeIslands();
+      this.ensureOpenWorldBuilt();
+    } else if (layout === 'corridor') {
+      this.disposeOpenWorld();
+      this.disposePillars();
+      this.disposeIslands();
+      this.ensureCorridorBuilt();
+    } else if (layout === 'pillars') {
+      this.disposeOpenWorld();
+      this.disposeIslands();
+      this.ensurePillarsBuilt();
+    } else if (layout === 'islands') {
+      this.disposeOpenWorld();
+      this.disposePillars();
+      this.ensureIslandsBuilt();
+    } else {
+      // 'arena' (lobby / boss arena / camp): release open world and special layouts
+      this.disposeOpenWorld();
+      this.disposePillars();
+      this.disposeIslands();
+    }
+
     this.playableRadius =
       layout === 'openworld'
         ? WORLD_BOUND
@@ -7019,11 +7423,15 @@ export class ShushanArena {
     this.bossSealMat.uniforms.uIntensity.value = nextBoss;
     this.grassMat.uniforms.uTime.value = elapsed;
 
-    if (this.layout === 'corridor') {
-      this.chevronMat0.uniforms.uTime.value = elapsed;
-      this.chevronMat0.uniforms.uUnlocked.value = this.unlockedZone >= 1 ? 1.0 : 0.18;
-      this.chevronMat1.uniforms.uTime.value = elapsed;
-      this.chevronMat1.uniforms.uUnlocked.value = this.unlockedZone >= 2 ? 1.0 : 0.18;
+    if (this.layout === 'corridor' && this.corridorBuilt) {
+      if (this.chevronMat0) {
+        this.chevronMat0.uniforms.uTime.value = elapsed;
+        this.chevronMat0.uniforms.uUnlocked.value = this.unlockedZone >= 1 ? 1.0 : 0.18;
+      }
+      if (this.chevronMat1) {
+        this.chevronMat1.uniforms.uTime.value = elapsed;
+        this.chevronMat1.uniforms.uUnlocked.value = this.unlockedZone >= 2 ? 1.0 : 0.18;
+      }
       if (this.riverMat) this.riverMat.uniforms.uTime.value = elapsed;
       if (this.shallowWaterMat) this.shallowWaterMat.uniforms.uTime.value = elapsed;
       if (this.waterfallMat) this.waterfallMat.uniforms.uTime.value = elapsed;

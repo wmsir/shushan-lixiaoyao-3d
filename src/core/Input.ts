@@ -9,7 +9,7 @@
 
 import { isPureMobileDevice, triggerHaptic } from './NativeBridge';
 
-export type BufferedAction = 'attack' | 'dodge' | 'skillQ' | 'skillE' | 'skillR' | 'heal';
+export type BufferedAction = 'attack' | 'dodge' | 'skillQ' | 'skillE' | 'skillR' | 'heal' | 'talisman';
 
 const OPP: Record<string, string> = {
   KeyW: 'KeyS',
@@ -172,6 +172,7 @@ export class GameInput {
     else if (code === 'KeyE') this.bufferAction('skillE');
     else if (code === 'KeyR') this.bufferAction('skillR');
     else if (code === 'KeyF') this.bufferAction('heal');
+    else if (code === 'KeyT') this.bufferAction('talisman');
   }
 
   private bindKeyboardAndMouse(): void {
@@ -418,12 +419,14 @@ export class GameInput {
     bindTap('btn-skill-e', 'skillE');
     bindTap('btn-skill-r', 'skillR');
     bindTap('btn-heal', 'heal');
+    bindTap('btn-talisman', 'talisman');
 
     // Also allow clicking HUD skill slots directly
     bindTap('slot-q', 'skillQ');
     bindTap('slot-e', 'skillE');
     bindTap('slot-r', 'skillR');
     bindTap('slot-f', 'heal');
+    bindTap('slot-t', 'talisman');
 
     // Keep touch timestamps synced when tapping the golden combo ultimate button
     const comboUltBtn = document.getElementById('btn-combo-ult');
