@@ -29,7 +29,7 @@ export const DEFAULT_VISUAL_SETTINGS: VisualSettingsState = {
 
 const QUALITY_MAX_DPR: Record<QualityPreset, number> = {
   ultra: 2.0,
-  balanced: 1.45,
+  balanced: 1.75,
   smooth: 1.0,
 };
 
@@ -43,18 +43,18 @@ const ATMOSPHERE_PRESETS: Record<
   AtmosphereThemeId,
   { tint: [number, number, number]; exposure: number; contrast: number; vignette: number }
 > = {
-  moonlit: { tint: [1.01, 1.01, 1.02], exposure: 1.03, contrast: 1.075, vignette: 0.10 },
-  ink_frost: { tint: [0.95, 1.02, 1.09], exposure: 1.04, contrast: 1.08, vignette: 0.12 },
-  golden_dawn: { tint: [1.08, 1.02, 0.92], exposure: 1.06, contrast: 1.065, vignette: 0.09 },
-  astral_violet: { tint: [1.04, 0.97, 1.11], exposure: 1.02, contrast: 1.075, vignette: 0.13 },
+  moonlit: { tint: [1.01, 1.005, 1.015], exposure: 1.02, contrast: 1.095, vignette: 0.13 },
+  ink_frost: { tint: [0.95, 1.02, 1.09], exposure: 1.03, contrast: 1.10, vignette: 0.14 },
+  golden_dawn: { tint: [1.07, 1.02, 0.93], exposure: 1.04, contrast: 1.085, vignette: 0.11 },
+  astral_violet: { tint: [1.04, 0.97, 1.10], exposure: 1.01, contrast: 1.095, vignette: 0.15 },
 };
 
 const FilmicGradeShader = {
   uniforms: {
     tDiffuse: { value: null },
-    uContrast: { value: 1.075 },
-    uVignette: { value: 0.10 },
-    uTintColor: { value: new THREE.Vector3(1.01, 1.01, 1.02) },
+    uContrast: { value: 1.095 },
+    uVignette: { value: 0.13 },
+    uTintColor: { value: new THREE.Vector3(1.01, 1.005, 1.015) },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -74,23 +74,27 @@ const FilmicGradeShader = {
       vec4 tex = texture2D(tDiffuse, vUv);
       vec3 col = tex.rgb;
       if ( any( isnan( col ) ) || any( isinf( col ) ) || !( col.r + col.g + col.b < 1e6 ) ) {
-        col = vec3(0.0);
+        vec3 n1 = texture2D(tDiffuse, clamp(vUv + vec2(0.002, 0.0), vec2(0.0), vec2(1.0))).rgb;
+        vec3 n2 = texture2D(tDiffuse, clamp(vUv - vec2(0.002, 0.0), vec2(0.0), vec2(1.0))).rgb;
+        col = (any(isnan(n1)) || any(isinf(n1))) ? ((any(isnan(n2)) || any(isinf(n2))) ? vec3(0.0) : n2) : n1;
       }
       col = clamp(col, vec3(0.0), vec3(12.0));
       float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      // Honor-of-Kings painterly daylight split-toning: luminous cool-jade shadow lift + sunlit golden highlights (ZERO black crush!)
-      vec3 shadowTint = vec3(0.96, 1.03, 1.08);
-      vec3 highTint = vec3(1.06, 1.02, 0.95);
-      col *= mix(shadowTint, highTint, smoothstep(0.14, 0.76, lum));
-      col += vec3(0.012, 0.022, 0.028) * (1.0 - smoothstep(0.0, 0.24, lum));
-      // Crisp HoK painter vibrance lift (+12% saturation on midtones so foliage, lacquer, jade & hero armor pop!)
+      // Flagship Xianxia ink-jade split-toning: rich deep ink-jade shadow anchor + warm porcelain-gold highlights (NO pastel fog wash!)
+      vec3 shadowTint = vec3(0.92, 0.975, 1.025);
+      vec3 highTint = vec3(1.045, 1.015, 0.965);
+      col *= mix(shadowTint, highTint, smoothstep(0.10, 0.78, lum));
+      float shadowToe = mix(0.84, 1.0, smoothstep(0.0, 0.22, lum));
+      col *= shadowToe;
+      // Tasteful painter vibrance (+10% midtone richness for lacquer, jade, gold & silk brocade without neon clipping)
       float l2 = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(l2), col, 1.12);
+      float midMask = smoothstep(0.04, 0.24, l2) * (1.0 - smoothstep(0.76, 1.05, l2) * 0.45);
+      col = mix(vec3(l2), col, 1.0 + 0.10 * midMask);
       col *= uTintColor;
       col = (col - 0.5) * uContrast + 0.5;
       col = max(col, vec3(0.0));
       float d = length(vUv - vec2(0.5));
-      float vig = smoothstep(0.98, 0.38, d);
+      float vig = smoothstep(0.96, 0.36, d);
       col *= mix(1.0 - uVignette, 1.0, vig);
       gl_FragColor = vec4(col, tex.a);
     }
@@ -140,14 +144,26 @@ export class RenderPipeline {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.02;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     const w = Math.max(1, canvas.clientWidth || window.innerWidth);
     const h = Math.max(1, canvas.clientHeight || window.innerHeight);
 
-    this.composer = new EffectComposer(this.renderer);
+    // WebGL2 hardware 4x MSAA render target for EffectComposer so hair strands, eyelashes, crowns & silhouettes
+    // stay razor-smooth instead of falling back to 0-sample jagged post-processing!
+    const isWebGL2 = this.renderer.capabilities.isWebGL2;
+    const supportsHalfFloatRT =
+      isWebGL2 &&
+      (this.renderer.extensions.has('EXT_color_buffer_float') ||
+        this.renderer.extensions.has('EXT_color_buffer_half_float'));
+    const msaaSamples = isWebGL2 ? Math.min(4, this.renderer.capabilities.maxSamples || 0) : 0;
+    const composerTarget = new THREE.WebGLRenderTarget(w, h, {
+      type: supportsHalfFloatRT ? THREE.HalfFloatType : THREE.UnsignedByteType,
+      samples: msaaSamples,
+    });
+    this.composer = new EffectComposer(this.renderer, composerTarget);
     this.renderPass = new RenderPass(scene, camera);
     this.composer.addPass(this.renderPass);
 
@@ -192,10 +208,10 @@ export class RenderPipeline {
         varying vec3 vPos;
         void main() {
           vec3 d = normalize(vPos);
-          // Radiant Honor-of-Kings sunlit azure sky + warm sunlit cloud horizon + vibrant jade-stone ground bounce
-          vec3 zenith = vec3(0.32, 0.62, 0.94);
-          vec3 horizon = vec3(0.86, 0.93, 0.89);
-          vec3 ground = vec3(0.36, 0.54, 0.48);
+          // Flagship Shushan studio + mountain IBL dome: rich azure-ink zenith, misty jade horizon & deep slate-jade bounce
+          vec3 zenith = vec3(0.18, 0.42, 0.78);
+          vec3 horizon = vec3(0.76, 0.88, 0.86);
+          vec3 ground = vec3(0.18, 0.30, 0.30);
           vec3 col = d.y >= 0.0
             ? mix(horizon, zenith, smoothstep(0.0, 0.68, d.y))
             : mix(horizon, ground, smoothstep(0.0, -0.45, d.y));
@@ -206,31 +222,44 @@ export class RenderPipeline {
     const skyMesh = new THREE.Mesh(skyGeo, skyMat);
     envScene.add(skyMesh);
 
-    const panelGeo = new THREE.PlaneGeometry(12, 7);
-    const moonMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.4, 2.9, 2.15), side: THREE.DoubleSide });
-    const moonPanel = new THREE.Mesh(panelGeo, moonMat);
-    moonPanel.position.set(12, 14, 12);
-    moonPanel.lookAt(0, 0, 0);
+    // 4-panel studio softbox + specular strip rig so metallic gold/iron armor, jade buckles, silk sheen & glossy eyes truly gleam!
+    const overheadGeo = new THREE.PlaneGeometry(14, 9);
+    const overheadMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(4.8, 4.15, 3.25), side: THREE.DoubleSide });
+    const overheadPanel = new THREE.Mesh(overheadGeo, overheadMat);
+    overheadPanel.position.set(6, 15, 10);
+    overheadPanel.lookAt(0, 0, 0);
 
-    const warmMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 2.55, 3.2), side: THREE.DoubleSide });
-    const warmPanel = new THREE.Mesh(panelGeo, warmMat);
-    warmPanel.position.set(-12, 10, -12);
-    warmPanel.lookAt(0, 0, 0);
+    const specStripGeo = new THREE.PlaneGeometry(2.6, 14);
+    const specStripMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(7.2, 6.7, 5.8), side: THREE.DoubleSide });
+    const specStripPanel = new THREE.Mesh(specStripGeo, specStripMat);
+    specStripPanel.position.set(14, 9, 11);
+    specStripPanel.lookAt(0, 0, 0);
 
-    const jadeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.95, 1.85, 1.65), side: THREE.DoubleSide });
-    const jadePanel = new THREE.Mesh(panelGeo, jadeMat);
-    jadePanel.position.set(0, -7, 10);
-    jadePanel.lookAt(0, 0, 0);
+    const rimBoxGeo = new THREE.PlaneGeometry(12, 8);
+    const rimBoxMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.1, 3.5, 4.6), side: THREE.DoubleSide });
+    const rimBoxPanel = new THREE.Mesh(rimBoxGeo, rimBoxMat);
+    rimBoxPanel.position.set(-13, 9, -11);
+    rimBoxPanel.lookAt(0, 0, 0);
 
-    envScene.add(moonPanel, warmPanel, jadePanel);
-    this.envRenderTarget = pmrem.fromScene(envScene, 0.04);
+    const bounceGeo = new THREE.PlaneGeometry(12, 7);
+    const bounceMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.45, 1.35, 1.2), side: THREE.DoubleSide });
+    const bouncePanel = new THREE.Mesh(bounceGeo, bounceMat);
+    bouncePanel.position.set(-6, -5, 12);
+    bouncePanel.lookAt(0, 0, 0);
+
+    envScene.add(overheadPanel, specStripPanel, rimBoxPanel, bouncePanel);
+    this.envRenderTarget = pmrem.fromScene(envScene, 0.035);
 
     skyGeo.dispose();
     skyMat.dispose();
-    panelGeo.dispose();
-    moonMat.dispose();
-    warmMat.dispose();
-    jadeMat.dispose();
+    overheadGeo.dispose();
+    overheadMat.dispose();
+    specStripGeo.dispose();
+    specStripMat.dispose();
+    rimBoxGeo.dispose();
+    rimBoxMat.dispose();
+    bounceGeo.dispose();
+    bounceMat.dispose();
     pmrem.dispose();
 
     return this.envRenderTarget.texture;
@@ -405,7 +434,7 @@ export class RenderPipeline {
     const hardCap = isMobile ? (this.userMaxDpr !== null && this.userMaxDpr >= 1.9 ? 2.0 : 1.75) : 2.0;
     const effectiveMaxDpr =
       this.userMaxDpr !== null ? Math.min(this.userMaxDpr, hardCap) : hardCap;
-    const pixelBudget = isMobile ? 1_150_000 : 2_600_000;
+    const pixelBudget = isMobile ? 1_300_000 : 3_400_000;
     const budgetDpr = Math.sqrt(pixelBudget / (width * height));
     const baseDpr = Math.min(window.devicePixelRatio || 1, effectiveMaxDpr, budgetDpr);
     const dpr = Math.max(0.75, Math.min(hardCap, baseDpr * this.adaptiveDprScale));

@@ -254,11 +254,11 @@ function makeCraftClothMat(opts: {
 }): THREE.MeshPhysicalMaterial {
   return new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(opts.color),
-    map: opts.map ?? opts.pbr?.map,
-    bumpMap: opts.pbr?.bumpMap,
+    map: opts.map ?? opts.pbr?.map ?? null,
+    bumpMap: opts.pbr?.bumpMap ?? null,
     bumpScale: opts.pbr ? 0.014 : 0.008,
-    roughnessMap: opts.pbr?.roughnessMap,
-    normalMap: opts.normalMap,
+    roughnessMap: opts.pbr?.roughnessMap ?? null,
+    normalMap: opts.normalMap ?? null,
     normalScale: new THREE.Vector2(opts.normalScale ?? 0.52, opts.normalScale ?? 0.52),
     roughness: opts.roughness ?? 0.58,
     metalness: opts.metalness ?? 0.05,

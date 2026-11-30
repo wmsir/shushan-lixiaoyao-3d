@@ -1571,26 +1571,33 @@ export function createSeamlessFaceAuxTexture(sourceTex: THREE.Texture, baseFillC
   return outTex;
 }
 
-export function applyHumanSkinSss(
-  mat: THREE.MeshPhysicalMaterial,
+export function applyHumanSkinSss<T extends THREE.MeshStandardMaterial>(
+  mat: T,
   tintHex = '#e06848',
-  strength = 0.26,
-): THREE.MeshPhysicalMaterial {
+  strength = 0.24,
+): T {
   const sssColor = new THREE.Color(tintHex);
-  mat.customProgramCacheKey = () => 'anime-human-sss-v2';
-  mat.onBeforeCompile = (shader) => {
+  const prevCompile = mat.onBeforeCompile;
+  const prevKey = mat.customProgramCacheKey;
+  mat.customProgramCacheKey = () => `${prevKey ? prevKey.call(mat) : ''}|anime-human-sss-v3`;
+  mat.onBeforeCompile = (shader, renderer) => {
+    if (prevCompile) prevCompile.call(mat, shader, renderer);
     shader.uniforms.uSssColor = { value: sssColor };
     shader.uniforms.uSssStrength = { value: strength };
+    const physPars = THREE.ShaderChunk.lights_physical_pars_fragment.replace(
+      'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
+      `float rawNL = dot( geometryNormal, directLight.direction );
+       float dotNL = saturate( rawNL );
+       float sssBand = smoothstep( -0.38, 0.30, rawNL ) * ( 1.0 - smoothstep( 0.06, 0.70, rawNL ) );
+       float sssLuma = dot( material.diffuseColor, vec3( 0.299, 0.587, 0.114 ) );
+       float sssWarm = smoothstep( 0.18, 0.42, sssLuma ) * smoothstep( -0.02, 0.08, material.diffuseColor.r - material.diffuseColor.b );
+       reflectedLight.directDiffuse += directLight.color * material.diffuseColor * uSssColor * ( sssBand * sssWarm * uSssStrength * RECIPROCAL_PI );`,
+    );
     shader.fragmentShader =
       `uniform vec3 uSssColor;\nuniform float uSssStrength;\n` +
-      shader.fragmentShader.replace(
-        'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
-        `float rawNL = dot( geometryNormal, directLight.direction );
-         float dotNL = saturate( rawNL );
-         float sssBand = smoothstep( -0.42, 0.34, rawNL ) * ( 1.0 - smoothstep( 0.08, 0.72, rawNL ) );
-         reflectedLight.directDiffuse += directLight.color * material.diffuseColor * uSssColor * ( sssBand * uSssStrength );`,
-      );
+      shader.fragmentShader.replace('#include <lights_physical_pars_fragment>', physPars);
   };
+  mat.needsUpdate = true;
   return mat;
 }
 
@@ -1613,8 +1620,11 @@ export function applySilhouetteRim<T extends THREE.MeshStandardMaterial>(
     uRimPower: { value: power },
   };
   if (outHandles) outHandles.push(handle);
-  mat.customProgramCacheKey = () => 'silhouette-rim-v1';
-  mat.onBeforeCompile = (shader) => {
+  const prevCompile = mat.onBeforeCompile;
+  const prevKey = mat.customProgramCacheKey;
+  mat.customProgramCacheKey = () => `${prevKey ? prevKey.call(mat) : ''}|silhouette-rim-v2`;
+  mat.onBeforeCompile = (shader, renderer) => {
+    if (prevCompile) prevCompile.call(mat, shader, renderer);
     shader.uniforms.uRimColor = handle.uRimColor;
     shader.uniforms.uRimStrength = handle.uRimStrength;
     shader.uniforms.uRimPower = handle.uRimPower;
@@ -1629,6 +1639,7 @@ export function applySilhouetteRim<T extends THREE.MeshStandardMaterial>(
          totalEmissiveRadiance += uRimColor * ( _rimTerm * uRimStrength );`,
       );
   };
+  mat.needsUpdate = true;
   return mat;
 }
 

@@ -772,7 +772,6 @@ export class CharacterRig {
   private glbBackAccessories: Record<string, THREE.Group> = {};
   private glbBossEyeGlowMat?: THREE.MeshBasicMaterial;
   private activeBossVariant: BossArchetype | null = null;
-  private heroCrownMount?: THREE.Group;
   private lastSkinVisual?: HeroSkinVisual;
   private lastPoseArgs?: { pose: PoseName; t: number; elapsed: number; moveSpeed: number };
   private currentOpacity = 1;
@@ -1767,19 +1766,14 @@ export class CharacterRig {
       glb.backSocket.add(backBridge);
       this.glbBackBridges[key] = backBridge;
 
-      // ONLY legacy Li Xiaoyao GLB mounts Xiaoyao's per-skin crowns, back ornaments & diagonal scabbard!
-      // Bespoke Hunyuan3D-2 GLBs already have their own sculpted hair, crowns, armor, horns & robes.
+      // Bespoke Hunyuan3D-2.1 2K PBR GLBs (including lixiaoyao.glb!) already carry sculpted hair topknots,
+      // pauldrons, belts & robes — NEVER mount legacy low-poly procedural crowns or 4-sided cone back spikes!
       if (key === 'xiaoyao') {
-        if (this.heroCrownMount) {
-          this.heroCrownMount.position.set(0, 0, 0);
-          this.heroCrownMount.scale.setScalar(1.06);
-          glb.headSocket.add(this.heroCrownMount);
-          if (this.heroCrownVariants.skin_xiaoyao) {
-            this.heroCrownVariants.skin_xiaoyao.visible = false;
-          }
+        for (const crownGrp of Object.values(this.heroCrownVariants)) {
+          if (crownGrp) crownGrp.visible = false;
         }
         for (const ornGrp of Object.values(this.heroSkinOrnaments)) {
-          if (ornGrp) backBridge.add(ornGrp);
+          if (ornGrp) ornGrp.visible = false;
         }
         this.buildGlbSignatureAccessories(glb, backBridge);
         this.weaponBackMount.position.set(0.02, 0.36, -0.112);
@@ -1868,14 +1862,17 @@ export class CharacterRig {
         }
       }
 
-      // Forward Li Xiaoyao skin visual & crown toggles when Xiaoyao GLB is active
+      // Forward Li Xiaoyao 2K PBR skin visual while keeping legacy procedural crowns & low-poly cones hidden
       if (activeKey === 'xiaoyao' && this.lastSkinVisual) {
         activeGlb.setBodyBuild('hero_male');
         activeGlb.setAspectScale(1.0, 1.0, 1.0);
         activeGlb.applySkinTheme(this.lastSkinVisual, this.activeHeroSkinId);
-        for (const [id, crownGrp] of Object.entries(this.heroCrownVariants)) {
-          if (crownGrp) crownGrp.visible = id === this.activeHeroSkinId && id !== 'skin_xiaoyao';
-        }
+      }
+      for (const crownGrp of Object.values(this.heroCrownVariants)) {
+        if (crownGrp) crownGrp.visible = false;
+      }
+      for (const ornGrp of Object.values(this.heroSkinOrnaments)) {
+        if (ornGrp) ornGrp.visible = false;
       }
 
       this.attachHeroWeaponToActiveMount();
@@ -3092,7 +3089,6 @@ export class CharacterRig {
       crownMount.scale.setScalar(headScale);
       this.head.add(crownMount);
       if (archetype === 'xiaoyao') {
-        this.heroCrownMount = crownMount;
         this.buildHeroCrownVariants(crownMount, palette.bronze);
       } else {
         const allyClasp = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.034, 0.038, 14), palette.bronze);
@@ -4466,14 +4462,18 @@ export class CharacterRig {
     if (this.heroBrowMat) {
       this.heroBrowMat.color.set(hp.brow);
     }
-    const glbReady = this.heroGlbRig?.isReady() ?? false;
+    const glbReady = Boolean(this.getActiveReadyGlb() || this.heroGlbRig?.isReady());
     for (const [id, crownGrp] of Object.entries(this.heroCrownVariants)) {
       if (crownGrp) {
-        crownGrp.visible = id === resolvedSkinId && !(glbReady && id === 'skin_xiaoyao');
+        // Never clip legacy procedural crowns through bespoke Hunyuan3D-2.1 sculpted hair topknots!
+        crownGrp.visible = !glbReady && id === resolvedSkinId;
       }
     }
     for (const [id, ornGrp] of Object.entries(this.heroSkinOrnaments)) {
-      if (ornGrp) ornGrp.visible = id === resolvedSkinId;
+      if (ornGrp) {
+        // Never glue legacy 4-sided low-poly cone spikes onto bespoke Hunyuan3D-2.1 2K PBR armor!
+        ornGrp.visible = !glbReady && id === resolvedSkinId;
+      }
     }
     return resolvedSkinId;
   }

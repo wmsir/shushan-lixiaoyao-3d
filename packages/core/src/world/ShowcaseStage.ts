@@ -118,7 +118,7 @@ export class ShowcaseStage {
   private readonly swordArrayGroup = new THREE.Group();
   private readonly spiritSwords: RearFanSpiritSword[] = [];
   private readonly swordBladeMat: THREE.MeshStandardMaterial;
-  private readonly swordAuraMat: THREE.MeshBasicMaterial;
+  private readonly swordAuraMat: THREE.ShaderMaterial;
   private readonly energyRingMat: THREE.ShaderMaterial;
   private readonly energyRingMesh: THREE.Mesh;
   private readonly energyRingHaloMesh: THREE.Mesh;
@@ -126,6 +126,11 @@ export class ShowcaseStage {
   private readonly motePoints: THREE.Points;
   private readonly moteData: Float32Array;
   private readonly moteMat: THREE.ShaderMaterial;
+
+  // Orbit-synced Portrait Beauty Lighting Trio (subtle eye catchlight + warm chin bounce + hair rim)
+  private readonly portraitCatchlight: THREE.PointLight;
+  private readonly portraitChinFill: THREE.PointLight;
+  private readonly portraitHairRim: THREE.PointLight;
 
   private readonly accentColor = new THREE.Color('#5ef0d6');
   private readonly rimColor = new THREE.Color('#f2c872');
@@ -346,6 +351,44 @@ export class ShowcaseStage {
     runeDisc.renderOrder = 3;
     this.pedestalSpinGroup.add(runeDisc);
 
+    // Soft Radial Contact Ambient-Occlusion Shadow Disc right under hero feet (y = 0.025)
+    // Grounds boots/hems with physical weight on the luminous jade dais without interfering with Bagua runes!
+    const contactAoMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv * 2.0 - 1.0;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          float r = length(vUv);
+          if (r > 1.0) discard;
+          // Broad soft torso/hem AO + subtle dual-stance foot contact lobes
+          float bodyAo = exp(-r * r * 3.8) * 0.34;
+          float footL = exp(-dot(vUv - vec2(-0.22, -0.04), vUv - vec2(-0.22, -0.04)) * 18.0) * 0.24;
+          float footR = exp(-dot(vUv - vec2(0.22, 0.06), vUv - vec2(0.22, 0.06)) * 18.0) * 0.24;
+          float edgeFade = smoothstep(1.0, 0.65, r);
+          float alpha = clamp((bodyAo + footL + footR) * edgeFade, 0.0, 0.54);
+          gl_FragColor = vec4(0.035, 0.075, 0.105, alpha);
+        }
+      `,
+    });
+    const contactAoGeo = new THREE.PlaneGeometry(1.36, 1.36);
+    const contactAoDisc = new THREE.Mesh(contactAoGeo, contactAoMat);
+    contactAoDisc.rotation.x = -Math.PI / 2;
+    contactAoDisc.position.y = 0.025;
+    contactAoDisc.renderOrder = 2;
+    this.group.add(contactAoDisc);
+    this.disposables.push(contactAoMat, contactAoGeo);
+
     // 16 Gracefully Curved Translucent Jade-Gold Lotus Petals ringing the pedestal smoothly (zero sharp spikes!)
     const petalShape = new THREE.Shape();
     petalShape.moveTo(0, 0);
@@ -547,66 +590,172 @@ export class ShowcaseStage {
       });
     }
 
-    // ─── 3. 6 Miniature Spirit Swords in Graceful REAR FAN ARC BEHIND Hero + Pedestal-Level Energy Rings ───
-    // Swords stay strictly within [orbitYaw + π - 1.15, orbitYaw + π + 1.15] so NO sword ever crosses
-    // between the camera and Li Xiaoyao's face/chest at any 360° orbit angle!
+    // ─── 3. 6 Sculpted Xianxia Flying Spirit Swords Flanking Left & Right Like Graceful Imperial Wings ───
+    // Kept strictly in a WIDE rear flanking wing arc (|offset| >= 0.54, radius 2.58..2.92) so NO sword ever
+    // pokes out behind the hero's ears/head or crosses between camera & face at any 360° orbit angle!
     this.swordBladeMat = new THREE.MeshStandardMaterial({
-      color: '#e6fcff',
+      color: '#edf7ff',
       emissive: this.accentColor.clone(),
-      emissiveIntensity: 0.62,
-      roughness: 0.24,
-      metalness: 0.74,
+      emissiveIntensity: 0.22,
+      roughness: 0.18,
+      metalness: 0.90,
+      envMapIntensity: 1.45,
     });
-    this.swordAuraMat = new THREE.MeshBasicMaterial({
-      color: this.accentColor.clone(),
+    const swordHiltMat = new THREE.MeshStandardMaterial({
+      color: '#202d3c',
+      roughness: 0.56,
+      metalness: 0.24,
+      emissive: new THREE.Color('#0a1520'),
+      emissiveIntensity: 0.12,
+    });
+    this.swordAuraMat = new THREE.ShaderMaterial({
       transparent: true,
-      opacity: 0.16,
-      blending: THREE.AdditiveBlending,
       depthWrite: false,
+      blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
+      uniforms: {
+        uTime: { value: 0 },
+        uAccent: { value: this.accentColor.clone() },
+        uRim: { value: this.rimColor.clone() },
+        uOpacity: { value: 0.24 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uAccent;
+        uniform vec3 uRim;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        void main() {
+          vec2 cuv = clamp(vUv, vec2(0.0), vec2(1.0));
+          float dx = abs(cuv.x - 0.5) * 2.0;
+          float widthEnv = smoothstep(0.0, 0.14, cuv.y) * smoothstep(1.0, 0.30, cuv.y);
+          float radial = pow(max(1e-4, 1.0 - dx / max(0.18, widthEnv)), 2.2);
+          float vFade = smoothstep(0.0, 0.16, cuv.y) * smoothstep(1.0, 0.72, cuv.y);
+          float shimmer = 0.78 + 0.22 * sin(cuv.y * 14.0 - uTime * 3.8);
+          vec3 col = mix(uAccent, uRim, smoothstep(0.15, 0.85, cuv.y) * 0.45);
+          float alpha = radial * vFade * shimmer * uOpacity;
+          if (alpha < 0.008) discard;
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
     });
-    const swordBladeGeo = new THREE.ConeGeometry(0.036, 0.72, 4);
-    swordBladeGeo.scale(1.0, 1.0, 0.34);
-    const swordGuardGeo = new THREE.BoxGeometry(0.19, 0.032, 0.048);
-    const swordHiltGeo = new THREE.CylinderGeometry(0.015, 0.019, 0.16, 6);
-    const swordPommelGeo = new THREE.OctahedronGeometry(0.026, 0);
-    const swordAuraGeo = new THREE.PlaneGeometry(0.12, 0.78);
+
+    // Sculpted beveled double-edged Xianxia Jian blade (diamond-bevel taper with sharp fuller ridge!)
+    const swordBladeGeo = (() => {
+      const slices: Array<{ y: number; w: number; t: number }> = [
+        { y: -0.22, w: 0.040, t: 0.015 },
+        { y: 0.10, w: 0.036, t: 0.014 },
+        { y: 0.36, w: 0.028, t: 0.011 },
+        { y: 0.52, w: 0.018, t: 0.008 },
+      ];
+      const positions: number[] = [];
+      const pushTri = (a: number[], b: number[], c: number[]) => {
+        positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+      };
+      const ring = (s: { y: number; w: number; t: number }) => [
+        [-s.w, s.y, 0],
+        [0, s.y, s.t],
+        [s.w, s.y, 0],
+        [0, s.y, -s.t],
+      ];
+      for (let i = 0; i < slices.length - 1; i++) {
+        const r0 = ring(slices[i]);
+        const r1 = ring(slices[i + 1]);
+        for (let e = 0; e < 4; e++) {
+          const ne = (e + 1) % 4;
+          pushTri(r0[e], r0[ne], r1[ne]);
+          pushTri(r0[e], r1[ne], r1[e]);
+        }
+      }
+      const topR = ring(slices[slices.length - 1]);
+      const tip = [0, 0.66, 0];
+      for (let e = 0; e < 4; e++) {
+        pushTri(topR[e], topR[(e + 1) % 4], tip);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.computeVertexNormals();
+      return geo;
+    })();
+
+    const swordFullerGeo = new THREE.BoxGeometry(0.009, 0.48, 0.022);
+
+    // Ornate curved golden cloud-wing crossguard (云纹剑格)
+    const guardShape = new THREE.Shape();
+    guardShape.moveTo(-0.115, 0.026);
+    guardShape.quadraticCurveTo(-0.072, -0.014, 0, -0.022);
+    guardShape.quadraticCurveTo(0.072, -0.014, 0.115, 0.026);
+    guardShape.quadraticCurveTo(0.068, 0.020, 0, 0.036);
+    guardShape.quadraticCurveTo(-0.068, 0.020, -0.115, 0.026);
+    const swordGuardGeo = new THREE.ExtrudeGeometry(guardShape, {
+      depth: 0.024,
+      bevelEnabled: true,
+      bevelThickness: 0.006,
+      bevelSize: 0.005,
+      bevelSegments: 2,
+    });
+    swordGuardGeo.translate(0, 0, -0.012);
+
+    const guardGemGeo = new THREE.OctahedronGeometry(0.019, 0);
+    const swordHiltGeo = new THREE.CylinderGeometry(0.013, 0.016, 0.17, 10);
+    const swordCollarGeo = new THREE.CylinderGeometry(0.021, 0.018, 0.026, 10);
+    const swordPommelGeo = new THREE.OctahedronGeometry(0.024, 0);
+    const swordAuraGeo = new THREE.PlaneGeometry(0.16, 0.96);
     this.disposables.push(
       this.swordBladeMat,
+      swordHiltMat,
       this.swordAuraMat,
       swordBladeGeo,
+      swordFullerGeo,
       swordGuardGeo,
+      guardGemGeo,
       swordHiltGeo,
+      swordCollarGeo,
       swordPommelGeo,
       swordAuraGeo,
     );
 
+    // Wide framing imperial wing crescent (|offset| >= 0.56, radius 2.58..2.92 — ZERO clutter behind hero's head!)
     const fanConfigs: Array<{ offset: number; radius: number; y: number; roll: number }> = [
-      { offset: -0.98, radius: 1.92, y: 1.08, roll: 0.46 },
-      { offset: -0.60, radius: 1.82, y: 1.56, roll: 0.28 },
-      { offset: -0.22, radius: 1.76, y: 1.98, roll: 0.11 },
-      { offset: 0.22, radius: 1.76, y: 1.98, roll: -0.11 },
-      { offset: 0.60, radius: 1.82, y: 1.56, roll: -0.28 },
-      { offset: 0.98, radius: 1.92, y: 1.08, roll: -0.46 },
+      { offset: -1.16, radius: 2.92, y: 1.12, roll: 0.56 },
+      { offset: -0.84, radius: 2.72, y: 1.62, roll: 0.36 },
+      { offset: -0.56, radius: 2.58, y: 2.08, roll: 0.18 },
+      { offset: 0.56, radius: 2.58, y: 2.08, roll: -0.18 },
+      { offset: 0.84, radius: 2.72, y: 1.62, roll: -0.36 },
+      { offset: 1.16, radius: 2.92, y: 1.12, roll: -0.56 },
     ];
 
     for (let i = 0; i < fanConfigs.length; i++) {
       const cfg = fanConfigs[i];
       const pivot = new THREE.Group();
-      pivot.scale.setScalar(0.68);
+      pivot.scale.setScalar(0.76);
 
       const blade = new THREE.Mesh(swordBladeGeo, this.swordBladeMat);
-      blade.position.y = 0.15;
+      const fuller = new THREE.Mesh(swordFullerGeo, brushedGoldMat);
+      fuller.position.y = 0.04;
       const guard = new THREE.Mesh(swordGuardGeo, brushedGoldMat);
-      guard.position.y = -0.21;
-      const hilt = new THREE.Mesh(swordHiltGeo, brushedGoldMat);
-      hilt.position.y = -0.31;
+      guard.position.y = -0.22;
+      const gem = new THREE.Mesh(guardGemGeo, this.underCrystalMat);
+      gem.position.set(0, -0.215, 0);
+      gem.scale.set(0.9, 1.2, 0.8);
+      const hilt = new THREE.Mesh(swordHiltGeo, swordHiltMat);
+      hilt.position.y = -0.33;
+      const collar = new THREE.Mesh(swordCollarGeo, brushedGoldMat);
+      collar.position.y = -0.415;
       const pommel = new THREE.Mesh(swordPommelGeo, this.underCrystalMat);
-      pommel.position.y = -0.41;
+      pommel.position.y = -0.455;
       const aura = new THREE.Mesh(swordAuraGeo, this.swordAuraMat);
-      aura.position.y = 0.12;
+      aura.position.y = 0.20;
+      aura.renderOrder = 3;
 
-      pivot.add(blade, guard, hilt, pommel, aura);
+      pivot.add(blade, fuller, guard, gem, hilt, collar, pommel, aura);
       this.swordArrayGroup.add(pivot);
 
       this.spiritSwords.push({
@@ -645,11 +794,12 @@ export class ShowcaseStage {
         uniform float uFlourish;
         varying vec2 vUv;
         void main() {
-          float dash = 0.55 + 0.45 * sin(vUv.x * 62.8318 - uTime * 2.6);
-          float pulse = 0.68 + 0.32 * sin(vUv.x * 18.8495 + uTime * 1.6);
-          float edge = sin(vUv.y * 3.14159265);
-          vec3 col = mix(uAccent, uRim, 0.5 + 0.5 * sin(vUv.x * 12.566 + uTime));
-          float alpha = pow(edge, 1.5) * (0.11 + 0.13 * dash * pulse) * (0.85 + uFlourish * 0.45);
+          vec2 cuv = clamp(vUv, vec2(0.0), vec2(1.0));
+          float dash = 0.55 + 0.45 * sin(cuv.x * 62.8318 - uTime * 2.6);
+          float pulse = 0.68 + 0.32 * sin(cuv.x * 18.8495 + uTime * 1.6);
+          float edge = max(0.0, sin(cuv.y * 3.14159265));
+          vec3 col = mix(uAccent, uRim, 0.5 + 0.5 * sin(cuv.x * 12.566 + uTime));
+          float alpha = pow(max(1e-4, edge), 1.5) * (0.11 + 0.13 * dash * pulse) * (0.85 + uFlourish * 0.45);
           gl_FragColor = vec4(col, min(alpha, 0.24));
         }
       `,
@@ -833,6 +983,18 @@ export class ShowcaseStage {
       this.group.add(m);
     }
     this.disposables.push(this.cloudAbyssMat, abyssGeo, haloPeakMat, haloPeakGeo);
+
+    // ─── 6. Orbit-Synced Flattering Portrait Beauty Lighting Trio (Active ONLY on Lobby / 360° Showcase) ───
+    // Kept restrained (low intensity + quadratic decay) to sculpt delicate nose/cheek contours,
+    // ignite sparkling eye/lip catchlights on HD_Face roughnessMap, and carve hair rim without washing fair skin!
+    this.portraitCatchlight = new THREE.PointLight('#fff6ec', 0.42, 3.6, 2.0);
+    this.portraitCatchlight.position.set(0.60, 1.98, 1.35);
+    this.portraitChinFill = new THREE.PointLight('#ffdcc4', 0.36, 3.0, 2.0);
+    this.portraitChinFill.position.set(-0.48, 1.08, 1.24);
+    this.portraitHairRim = new THREE.PointLight('#d8f4ff', 0.56, 3.8, 2.0);
+    this.portraitHairRim.position.set(-0.24, 2.08, -1.32);
+    this.group.add(this.portraitCatchlight, this.portraitChinFill, this.portraitHairRim);
+    this.disposables.push(this.portraitCatchlight, this.portraitChinFill, this.portraitHairRim);
   }
 
   setTheme(accentHex: string, rimHex?: string): void {
@@ -842,6 +1004,7 @@ export class ShowcaseStage {
     } else {
       this.rimColor.set('#f2c872').lerp(this.accentColor, 0.22);
     }
+    this.portraitHairRim.color.set('#e8f6ff').lerp(this.accentColor, 0.26);
 
     (this.runeDiscMat.uniforms.uAccent.value as THREE.Color).copy(this.accentColor);
     (this.runeDiscMat.uniforms.uRim.value as THREE.Color).copy(this.rimColor);
@@ -849,7 +1012,8 @@ export class ShowcaseStage {
     this.lotusOuterMat.emissive.copy(this.rimColor);
     this.underCrystalMat.emissive.copy(this.accentColor);
     this.swordBladeMat.emissive.copy(this.accentColor);
-    this.swordAuraMat.color.copy(this.accentColor);
+    (this.swordAuraMat.uniforms.uAccent.value as THREE.Color).copy(this.accentColor);
+    (this.swordAuraMat.uniforms.uRim.value as THREE.Color).copy(this.rimColor);
     (this.energyRingMat.uniforms.uAccent.value as THREE.Color).copy(this.accentColor);
     (this.energyRingMat.uniforms.uRim.value as THREE.Color).copy(this.rimColor);
     (this.moteMat.uniforms.uAccent.value as THREE.Color).copy(this.accentColor);
@@ -905,23 +1069,32 @@ export class ShowcaseStage {
 
     // 3. 6 Spirit Swords held strictly in a graceful REAR FAN ARC BEHIND the hero relative to orbitYaw
     // Camera lies toward (+sin(orbitYaw), +cos(orbitYaw)); rear center is orbitYaw + PI.
+    const catchAng = orbitYaw + 0.42;
+    this.portraitCatchlight.position.set(Math.sin(catchAng) * 1.48, 1.98, Math.cos(catchAng) * 1.48);
+    const chinAng = orbitYaw - 0.38;
+    this.portraitChinFill.position.set(Math.sin(chinAng) * 1.32, 1.08, Math.cos(chinAng) * 1.32);
+    const rimAng = orbitYaw + Math.PI + 0.18;
+    this.portraitHairRim.position.set(Math.sin(rimAng) * 1.35, 2.08, Math.cos(rimAng) * 1.35);
+
     const rearCenter = orbitYaw + Math.PI;
-    const fanSpreadBoost = 1.0 + this.flourishMix * 0.12;
+    const fanSpreadBoost = 1.0 + this.flourishMix * 0.08;
     for (let i = 0; i < this.spiritSwords.length; i++) {
       const sw = this.spiritSwords[i];
-      const sway = Math.sin(elapsed * 1.15 + sw.bobPhase) * 0.055;
-      const clampedOffset = Math.max(-1.12, Math.min(1.12, sw.fanOffset * fanSpreadBoost + sway));
+      const sway = Math.sin(elapsed * 1.05 + sw.bobPhase) * 0.035;
+      const rawOffset = sw.fanOffset * fanSpreadBoost + sway;
+      const sign = sw.fanOffset < 0 ? -1 : 1;
+      const clampedOffset = sign * Math.max(0.52, Math.min(1.28, Math.abs(rawOffset)));
       const theta = rearCenter + clampedOffset;
-      const rad = sw.baseRadius + Math.sin(elapsed * 1.3 + sw.bobPhase) * 0.07 + this.flourishMix * 0.14;
-      const y = sw.baseY + Math.sin(elapsed * 1.7 + sw.bobPhase) * 0.10 + this.flourishMix * 0.10;
+      const rad = sw.baseRadius + Math.sin(elapsed * 1.25 + sw.bobPhase) * 0.07 + this.flourishMix * 0.16;
+      const y = sw.baseY + Math.sin(elapsed * 1.6 + sw.bobPhase) * 0.09 + this.flourishMix * 0.10;
 
       sw.pivot.position.set(Math.sin(theta) * rad, y, Math.cos(theta) * rad);
-      // Face swords cleanly toward the camera plane with symmetric imperial fan roll
+      // Face swords cleanly toward the camera plane with symmetric imperial wing fan roll
       sw.pivot.rotation.order = 'YXZ';
       sw.pivot.rotation.set(
-        0.10 + Math.sin(elapsed * 1.4 + sw.bobPhase) * 0.05,
+        0.08 + Math.sin(elapsed * 1.3 + sw.bobPhase) * 0.04,
         orbitYaw,
-        sw.fanRoll * (1.0 + this.flourishMix * 0.16),
+        sw.fanRoll * (1.0 + this.flourishMix * 0.14),
       );
     }
 
@@ -929,8 +1102,9 @@ export class ShowcaseStage {
     this.energyRingMat.uniforms.uFlourish.value = this.flourishMix;
     this.energyRingMesh.rotation.z = elapsed * (0.28 + this.flourishMix * 0.55);
     this.energyRingHaloMesh.rotation.z = -elapsed * (0.22 + this.flourishMix * 0.45);
-    this.swordBladeMat.emissiveIntensity = 0.58 + this.flourishMix * 0.38;
-    this.swordAuraMat.opacity = 0.14 + this.flourishMix * 0.06;
+    this.swordBladeMat.emissiveIntensity = 0.22 + this.flourishMix * 0.26;
+    this.swordAuraMat.uniforms.uTime.value = elapsed;
+    this.swordAuraMat.uniforms.uOpacity.value = 0.20 + this.flourishMix * 0.12;
 
     // 4. Rising Golden-Jade Spiritual Petals / Firefly Motes
     this.moteMat.uniforms.uTime.value = elapsed;

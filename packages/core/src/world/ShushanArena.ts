@@ -1308,34 +1308,87 @@ export class ShushanArena {
     const pineFoliageTex = createPaintedFoliageTexture('pine');
     this.sharedTextures.add(pineFoliageTex);
     const barkMat = new THREE.MeshStandardMaterial({
-      color: '#84583e',
-      emissive: new THREE.Color('#24140a'),
-      emissiveIntensity: 0.16,
-      roughness: 0.88,
+      color: '#5a3d2d',
+      emissive: new THREE.Color('#140b06'),
+      emissiveIntensity: 0.06,
+      roughness: 0.92,
+      metalness: 0.02,
     });
-    const needleMat = new THREE.MeshStandardMaterial({
+    // Deep ink-jade Xianxia Shushan pine palette (harmonizes with 3D Archway, Dragon Pillar & Seven-Tier Pagoda!)
+    const needleTopMat = new THREE.MeshStandardMaterial({
       map: pineFoliageTex,
-      color: '#6ec47e',
-      emissive: new THREE.Color('#1c4c2c'),
-      emissiveIntensity: 0.28,
-      roughness: 0.78,
+      color: '#386654',
+      emissive: new THREE.Color('#0c1f19'),
+      emissiveIntensity: 0.06,
+      roughness: 0.84,
+      metalness: 0.02,
+    });
+    const needleDeepMat = new THREE.MeshStandardMaterial({
+      map: pineFoliageTex,
+      color: '#25473c',
+      emissive: new THREE.Color('#071411'),
+      emissiveIntensity: 0.04,
+      roughness: 0.88,
       metalness: 0.02,
     });
     const rockMat = new THREE.MeshStandardMaterial({
       map: carvedTex,
-      color: '#9cb2be',
-      emissive: new THREE.Color('#1a2c34'),
-      emissiveIntensity: 0.14,
-      roughness: 0.86,
+      color: '#738793',
+      emissive: new THREE.Color('#101c22'),
+      emissiveIntensity: 0.05,
+      roughness: 0.88,
       metalness: 0.04,
-      flatShading: true,
     });
 
-    // Shared pine & rock geometries
-    const trunk1Geo = new THREE.CylinderGeometry(0.26, 0.42, 2.2, 7);
-    const trunk2Geo = new THREE.CylinderGeometry(0.18, 0.27, 2.1, 7);
-    const padGeo = new THREE.DodecahedronGeometry(1.0, 1);
-    const rockGeo = new THREE.DodecahedronGeometry(1.0, 1);
+    // Shared gnarled pine trunk/bough & organically sculpted multi-lobed needle cluster / stratified karst boulder geometries
+    const trunk1Geo = new THREE.CylinderGeometry(0.24, 0.40, 2.25, 10);
+    const trunk2Geo = new THREE.CylinderGeometry(0.16, 0.25, 2.15, 10);
+    const boughGeo = new THREE.CylinderGeometry(0.06, 0.13, 1.55, 8);
+
+    const buildSculptedPineBoughGeo = () => {
+      const geo = new THREE.IcosahedronGeometry(1.0, 2);
+      const pos = geo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) {
+        let x = pos.getX(i);
+        let y = pos.getY(i);
+        let z = pos.getZ(i);
+        const ang = Math.atan2(z, x);
+        // Multi-lobed undulating pine needle silhouette (stepped flat underside + organic tufted crown — zero pancakes!)
+        const lobe =
+          1.0 +
+          0.16 * Math.sin(ang * 5.0 + y * 2.4) +
+          0.10 * Math.cos(ang * 8.0 - x * 3.1) +
+          0.07 * Math.sin((x + z) * 4.5);
+        x *= lobe;
+        z *= lobe;
+        y = y < 0 ? y * 0.54 - 0.04 * Math.abs(Math.sin(ang * 3.0)) : y * 0.86 + 0.10 * Math.max(0, Math.cos(ang * 4.0));
+        pos.setXYZ(i, x, y, z);
+      }
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    const buildSculptedKarstRockGeo = () => {
+      const geo = new THREE.IcosahedronGeometry(1.0, 2);
+      const pos = geo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        const strata =
+          1.0 +
+          0.14 * Math.sin(y * 5.5 + x * 2.2) +
+          0.10 * Math.cos(z * 4.2 - x * 3.6) +
+          0.06 * Math.sin((x - z) * 6.0);
+        const flatBase = y < -0.45 ? 0.72 : 1.0;
+        pos.setXYZ(i, x * strata, y * strata * flatBase, z * strata);
+      }
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    const padGeo = buildSculptedPineBoughGeo();
+    const rockGeo = buildSculptedKarstRockGeo();
 
     const pineSpots: Array<[number, number, number, number]> = [
       [-15.4, -12.6, 1.25, 0.4],
@@ -1355,32 +1408,55 @@ export class ShushanArena {
       const pBark = barkMat.clone();
       pBark.transparent = true;
       pBark.opacity = 1;
-      const pNeedle = needleMat.clone();
-      pNeedle.transparent = true;
-      pNeedle.opacity = 1;
+      const pNeedleTop = needleTopMat.clone();
+      pNeedleTop.transparent = true;
+      pNeedleTop.opacity = 1;
+      const pNeedleDeep = needleDeepMat.clone();
+      pNeedleDeep.transparent = true;
+      pNeedleDeep.opacity = 1;
 
       const seg1 = new THREE.Mesh(trunk1Geo, pBark);
-      seg1.position.set(0, 1.0, 0);
+      seg1.position.set(0, 1.02, 0);
       seg1.rotation.z = 0.16;
       seg1.castShadow = true;
       pine.add(seg1);
 
       const seg2 = new THREE.Mesh(trunk2Geo, pBark);
-      seg2.position.set(-0.32, 2.8, 0.12);
-      seg2.rotation.z = -0.22;
+      seg2.position.set(-0.32, 2.82, 0.10);
+      seg2.rotation.z = -0.20;
       seg2.castShadow = true;
       pine.add(seg2);
 
-      const pads: Array<[number, number, number, number, number]> = [
-        [-0.85, 3.85, 0.2, 2.1, 0.62],
-        [0.65, 3.25, -0.35, 1.7, 0.55],
-        [-0.1, 4.65, 0.1, 1.65, 0.55],
-        [-1.35, 2.85, 0.5, 1.3, 0.45],
+      // Reaching gnarled limbs carrying layered cloud-boughs
+      const bough1 = new THREE.Mesh(boughGeo, pBark);
+      bough1.position.set(-0.78, 3.35, 0.18);
+      bough1.rotation.set(0.12, 0.18, 0.96);
+      bough1.castShadow = true;
+      pine.add(bough1);
+
+      const bough2 = new THREE.Mesh(boughGeo, pBark);
+      bough2.position.set(0.45, 3.05, -0.25);
+      bough2.rotation.set(-0.18, -0.24, -0.88);
+      bough2.castShadow = true;
+      pine.add(bough2);
+
+      // Layered Gongbi ink-jade welcoming pine tufts (shaded lower tier + rich upper bough clusters)
+      const pads: Array<[number, number, number, number, number, number, boolean]> = [
+        [-0.95, 3.72, 0.24, 1.65, 0.56, 0.12, true],
+        [-0.45, 4.02, 0.12, 1.38, 0.52, -0.08, false],
+        [0.72, 3.22, -0.34, 1.48, 0.52, -0.14, true],
+        [0.42, 3.55, -0.18, 1.18, 0.48, 0.08, false],
+        [-0.12, 4.62, 0.06, 1.44, 0.58, 0.05, false],
+        [-0.38, 4.42, -0.22, 1.15, 0.46, 0.16, true],
+        [-1.42, 2.86, 0.48, 1.18, 0.44, 0.14, true],
+        [-1.12, 3.12, 0.34, 0.96, 0.42, -0.10, false],
       ];
-      for (const [px, py, pz, pr, ph] of pads) {
-        const pad = new THREE.Mesh(padGeo, pNeedle);
-        pad.scale.set(pr, ph, pr * 0.85);
+      for (let pIdx = 0; pIdx < pads.length; pIdx++) {
+        const [px, py, pz, pr, ph, tilt, isDeep] = pads[pIdx];
+        const pad = new THREE.Mesh(padGeo, isDeep ? pNeedleDeep : pNeedleTop);
+        pad.scale.set(pr, ph, pr * 0.86);
         pad.position.set(px, py, pz);
+        pad.rotation.set(tilt * 0.4, pIdx * 1.15, tilt);
         pad.castShadow = true;
         pad.receiveShadow = true;
         pine.add(pad);
@@ -1389,7 +1465,7 @@ export class ShushanArena {
       this.occludables.push({
         position: new THREE.Vector3(tx, 3.0, tz),
         radius: 2.3 * sc,
-        materials: [pBark, pNeedle],
+        materials: [pBark, pNeedleTop, pNeedleDeep],
         currentOpacity: 1,
       });
     }
@@ -1404,12 +1480,23 @@ export class ShushanArena {
     ];
     for (const [rx, rz, sc] of rockSpots) {
       const rock = new THREE.Mesh(rockGeo, rockMat);
-      rock.scale.set(sc * 1.28, sc * 0.68, sc * 1.02);
-      rock.position.set(rx, sc * 0.3, rz);
-      rock.rotation.set(this.rng() * 0.35, this.rng() * 6.28, this.rng() * 0.25);
+      rock.scale.set(sc * 1.24, sc * 0.72, sc * 0.98);
+      rock.position.set(rx, sc * 0.28, rz);
+      rock.rotation.set(this.rng() * 0.28, this.rng() * 6.28, this.rng() * 0.22);
       rock.castShadow = true;
       rock.receiveShadow = true;
       this.group.add(rock);
+
+      // Subtle companion cliff boulder nestled at base for grounded natural rock silhouette
+      const subRock = new THREE.Mesh(rockGeo, rockMat);
+      const subAng = this.rng() * Math.PI * 2;
+      subRock.scale.set(sc * 0.62, sc * 0.42, sc * 0.56);
+      subRock.position.set(rx + Math.cos(subAng) * sc * 0.82, sc * 0.16, rz + Math.sin(subAng) * sc * 0.72);
+      subRock.rotation.set(0.15, subAng, -0.12);
+      subRock.castShadow = true;
+      subRock.receiveShadow = true;
+      this.group.add(subRock);
+
       this.zone0Obstacles.push({ x: rx, z: rz, r: sc * 1.05 });
     }
   }
@@ -1568,10 +1655,11 @@ export class ShushanArena {
         varying float vH;
         varying float vTint;
         void main() {
+          float h = clamp(vH, 0.0, 1.0);
           vec3 rootCol = vec3(0.18, 0.44, 0.28);
           vec3 tipCol = mix(vec3(0.44, 0.76, 0.42), vec3(0.62, 0.84, 0.44), vTint);
-          vec3 col = mix(rootCol, tipCol, smoothstep(0.0, 1.0, vH));
-          col += vec3(0.14, 0.18, 0.08) * pow(vH, 2.2);
+          vec3 col = mix(rootCol, tipCol, smoothstep(0.0, 1.0, h));
+          col += vec3(0.14, 0.18, 0.08) * pow(max(1e-4, h), 2.2);
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -1821,14 +1909,15 @@ export class ShushanArena {
         uniform float uTime;
         varying vec2 vUv;
         void main() {
-          float edge = sin(vUv.x * 3.14159265);
-          float vert = smoothstep(0.0, 0.26, vUv.y) * smoothstep(1.0, 0.04, vUv.y);
-          float streak1 = 0.55 + 0.45 * sin(vUv.x * 26.0 + sin(vUv.y * 8.0 + uTime * 3.6) * 0.8);
-          float streak2 = 0.55 + 0.45 * cos(vUv.x * 42.0 - vUv.y * 12.0 - uTime * 4.8);
+          vec2 cuv = clamp(vUv, vec2(0.0), vec2(1.0));
+          float edge = max(0.0, sin(cuv.x * 3.14159265));
+          float vert = smoothstep(0.0, 0.26, cuv.y) * smoothstep(1.0, 0.04, cuv.y);
+          float streak1 = 0.55 + 0.45 * sin(cuv.x * 26.0 + sin(cuv.y * 8.0 + uTime * 3.6) * 0.8);
+          float streak2 = 0.55 + 0.45 * cos(cuv.x * 42.0 - cuv.y * 12.0 - uTime * 4.8);
           float flowFoam = smoothstep(0.25, 0.92, streak1 * 0.6 + streak2 * 0.4);
-          float topSpill = smoothstep(0.75, 0.98, vUv.y) * 0.42;
-          float alpha = pow(edge, 1.65) * vert * (0.24 + flowFoam * 0.28 + topSpill);
-          vec3 col = mix(vec3(0.36, 0.78, 0.90), vec3(0.88, 0.97, 1.0), flowFoam * 0.65 + vUv.y * 0.25);
+          float topSpill = smoothstep(0.75, 0.98, cuv.y) * 0.42;
+          float alpha = pow(max(1e-4, edge), 1.65) * vert * (0.24 + flowFoam * 0.28 + topSpill);
+          vec3 col = mix(vec3(0.36, 0.78, 0.90), vec3(0.88, 0.97, 1.0), flowFoam * 0.65 + cuv.y * 0.25);
           gl_FragColor = vec4(col, alpha);
         }
       `,
@@ -2132,11 +2221,12 @@ export class ShushanArena {
         uniform float uTime;
         varying vec2 vUv;
         void main() {
-          float horiz = sin(vUv.x * 3.14159265);
-          float vert = smoothstep(0.0, 0.28, vUv.y) * smoothstep(1.0, 0.18, vUv.y);
-          float shimmer = 0.8 + 0.2 * sin(uTime * 1.1 + vUv.x * 6.0);
-          float alpha = pow(horiz, 2.2) * vert * shimmer * 0.13;
-          vec3 col = mix(vec3(0.45, 0.82, 1.0), vec3(0.95, 0.86, 0.62), vUv.y * 0.35);
+          vec2 cuv = clamp(vUv, vec2(0.0), vec2(1.0));
+          float horiz = max(0.0, sin(cuv.x * 3.14159265));
+          float vert = smoothstep(0.0, 0.28, cuv.y) * smoothstep(1.0, 0.18, cuv.y);
+          float shimmer = 0.8 + 0.2 * sin(uTime * 1.1 + cuv.x * 6.0);
+          float alpha = pow(max(1e-4, horiz), 2.2) * vert * shimmer * 0.13;
+          vec3 col = mix(vec3(0.45, 0.82, 1.0), vec3(0.95, 0.86, 0.62), cuv.y * 0.35);
           gl_FragColor = vec4(col, alpha);
         }
       `,
@@ -2187,13 +2277,14 @@ export class ShushanArena {
         uniform float uTime;
         varying vec2 vUv;
         void main() {
-          float endFade = sin(vUv.x * 3.14159265);
-          float vertFade = sin(vUv.y * 3.14159265);
-          float wave1 = 0.5 + 0.5 * sin(vUv.x * 16.0 - uTime * 0.55 + vUv.y * 3.5);
-          float wave2 = 0.5 + 0.5 * cos(vUv.x * 9.0 + uTime * 0.35 - vUv.y * 2.2);
-          float curtain = pow(wave1 * 0.65 + wave2 * 0.35, 1.8);
+          vec2 cuv = clamp(vUv, vec2(0.0), vec2(1.0));
+          float endFade = max(0.0, sin(cuv.x * 3.14159265));
+          float vertFade = max(0.0, sin(cuv.y * 3.14159265));
+          float wave1 = 0.5 + 0.5 * sin(cuv.x * 16.0 - uTime * 0.55 + cuv.y * 3.5);
+          float wave2 = 0.5 + 0.5 * cos(cuv.x * 9.0 + uTime * 0.35 - cuv.y * 2.2);
+          float curtain = pow(max(1e-4, wave1 * 0.65 + wave2 * 0.35), 1.8);
           vec3 col = mix(vec3(0.28, 0.86, 0.80), vec3(0.98, 0.80, 0.46), 0.35 + 0.55 * wave2);
-          float alpha = pow(endFade, 1.6) * pow(vertFade, 1.7) * curtain * 0.24;
+          float alpha = pow(max(1e-4, endFade), 1.6) * pow(max(1e-4, vertFade), 1.7) * curtain * 0.24;
           if (alpha < 0.008) discard;
           gl_FragColor = vec4(col, alpha);
         }
@@ -2681,13 +2772,14 @@ export class ShushanArena {
           );
         }
         void main() {
-          float edge = sin(vUv.x * 3.14159265);
-          float streak1 = noise(vec2(vUv.x * 10.0, vUv.y * 6.0 + uTime * 2.2));
-          float streak2 = noise(vec2(vUv.x * 18.0 + 3.1, vUv.y * 11.0 + uTime * 3.4));
+          vec2 cuv = clamp(vUv, vec2(0.0), vec2(1.0));
+          float edge = max(0.0, sin(cuv.x * 3.14159265));
+          float streak1 = noise(vec2(cuv.x * 10.0, cuv.y * 6.0 + uTime * 2.2));
+          float streak2 = noise(vec2(cuv.x * 18.0 + 3.1, cuv.y * 11.0 + uTime * 3.4));
           float silk = 0.45 + 0.55 * (streak1 * 0.6 + streak2 * 0.4);
-          float splash = smoothstep(0.24, 0.0, vUv.y) * 0.75;
-          float topFade = smoothstep(1.0, 0.86, vUv.y);
-          float alpha = pow(edge, 1.45) * (silk * 0.46 + splash) * topFade;
+          float splash = smoothstep(0.24, 0.0, cuv.y) * 0.75;
+          float topFade = smoothstep(1.0, 0.86, cuv.y);
+          float alpha = pow(max(1e-4, edge), 1.45) * (silk * 0.46 + splash) * topFade;
           if (alpha < 0.02) discard;
           vec3 cLow = vec3(0.40, 0.84, 0.90);
           vec3 cHigh = vec3(0.88, 0.98, 1.0);

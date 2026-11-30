@@ -1,9 +1,12 @@
 {
   "name": "@shushan/core",
-  "version": "1.74.0",
+  "version": "1.75.0",
   "private": true,
   "type": "module",
   "exports": {
     "./*": "./src/*"
+  },
+  "dependencies": {
+    "@pixiv/three-vrm": "^3.6.0"
   }
 }

@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { HeroSkinVisual } from '../game/EquipmentData';
 import { clamp, damp, easeOutQuart, lerp, smoothstep, solveTwoBoneIK } from '../utils/math';
-import { applySilhouetteRim, type SilhouetteRimHandle } from './HumanSculpt';
+import { applyHumanSkinSss, applySilhouetteRim, type SilhouetteRimHandle } from './HumanSculpt';
+import { VroidBlinkExpressionDriver } from './VrmHeroRig';
 import type { PoseName } from './CharacterRig';
 import shanwenUrl from '../assets/shanwen-armor.jpg';
 import ironArmorUrl from '../assets/iron-armor.jpg';
@@ -38,6 +39,80 @@ export interface HeroGlbRigOptions {
   poseProfile?: GlbPoseProfile;
 }
 
+export type VroidMaterialRole =
+  | 'face'
+  | 'mouth'
+  | 'mask'
+  | 'eye_white'
+  | 'eye_iris'
+  | 'eye_highlight'
+  | 'eyelash'
+  | 'hair'
+  | null;
+
+function classifyVroidRole(matName: string, partName: string): VroidMaterialRole {
+  const k = `${matName} ${partName}`.toLowerCase();
+  if (!k.includes('vroid_')) return null;
+  if (k.includes('vroid_mask')) return 'mask';
+  if (k.includes('vroid_mouth')) return 'mouth';
+  if (k.includes('vroid_eyehighlight') || k.includes('vroid_eye_highlight')) return 'eye_highlight';
+  if (k.includes('vroid_eyewhite') || k.includes('vroid_eye_white')) return 'eye_white';
+  if (k.includes('vroid_eyeiris') || k.includes('vroid_eye_iris')) return 'eye_iris';
+  if (
+    k.includes('vroid_eyelash') ||
+    k.includes('vroid_eyebrow') ||
+    k.includes('vroid_eyeline') ||
+    k.includes('vroid_eye_line')
+  ) {
+    return 'eyelash';
+  }
+  if (k.includes('vroid_hair')) return 'hair';
+  if (k.includes('vroid_face') || k.includes('vroid_skin')) return 'face';
+  return 'face';
+}
+
+/**
+ * Applies a 4x4 transform cleanly to base geometry AND all glTF morph targets (`position` & `normal`).
+ * Three.js `BufferGeometry.applyMatrix4()` does NOT transform `morphAttributes`, which would mis-scale
+ * or rotate 3D eyelid blink deltas whenever a GLB node transform or height-normalization matrix is applied!
+ */
+function applyMatrix4ToGeometryAndMorphs(geo: THREE.BufferGeometry, matrix: THREE.Matrix4): void {
+  geo.applyMatrix4(matrix);
+  const posMorphs = geo.morphAttributes?.position;
+  if (posMorphs && posMorphs.length > 0) {
+    const linear3 = new THREE.Matrix3().setFromMatrix4(matrix);
+    const v = new THREE.Vector3();
+    const isRelative = geo.morphTargetsRelative !== false;
+    for (let m = 0; m < posMorphs.length; m++) {
+      const attr = posMorphs[m];
+      for (let i = 0; i < attr.count; i++) {
+        v.fromBufferAttribute(attr, i);
+        if (isRelative) {
+          v.applyMatrix3(linear3);
+        } else {
+          v.applyMatrix4(matrix);
+        }
+        attr.setXYZ(i, v.x, v.y, v.z);
+      }
+      attr.needsUpdate = true;
+    }
+  }
+  const nrmMorphs = geo.morphAttributes?.normal;
+  if (nrmMorphs && nrmMorphs.length > 0) {
+    const nrmMat = new THREE.Matrix3().getNormalMatrix(matrix);
+    const v = new THREE.Vector3();
+    for (let m = 0; m < nrmMorphs.length; m++) {
+      const attr = nrmMorphs[m];
+      for (let i = 0; i < attr.count; i++) {
+        v.fromBufferAttribute(attr, i).applyMatrix3(nrmMat);
+        if (!geo.morphTargetsRelative && v.lengthSq() > 1e-8) v.normalize();
+        attr.setXYZ(i, v.x, v.y, v.z);
+      }
+      attr.needsUpdate = true;
+    }
+  }
+}
+
 export interface HeroGlbStats {
   loaded: boolean;
   failed: boolean;
@@ -48,6 +123,8 @@ export interface HeroGlbStats {
   skinId?: string;
   prototypeId?: string;
   modelUrl?: string;
+  vroidParts?: number;
+  morphTargets?: number;
 }
 
 export const HERO_BONE_NAMES = [
@@ -602,18 +679,20 @@ function resolveCalibratedLandmarks(
 }
 
 /**
- * Computes clean 19-bone anatomical capsule-distance skin weights for a normalized A-pose mesh,
- * welding UV-seam coincident vertices and running topology-aware Laplacian smoothing passes
- * so lowering A-pose arms never pinches ribs, tears armpits, splits UV seams, or rips flowing skirts.
+ * Computes clean 19-bone anatomical capsule-distance skin weights across ALL primitives of a
+ * normalized A-pose character mesh (`Body` + `HD_Face`) simultaneously!
+ * Welding coincident `(x, y, z)` vertices into ONE shared vertex cloud & topology graph guarantees
+ * shared neck/collar seam vertices receive bit-for-bit identical `(skinIndex, skinWeight)` across
+ * primitives so turning the head 90° NEVER opens a 1-pixel neck crack!
  */
-function computeAnatomicalSkinWeights(
-  geo: THREE.BufferGeometry,
+function computeUnifiedAnatomicalSkinWeights(
+  geos: THREE.BufferGeometry[],
   rest: Record<HeroBoneName, THREE.Vector3>,
   lm: HeroGlbLandmarks,
   flowingSkirt = false,
+  geoVroidRoles?: VroidMaterialRole[],
 ): void {
-  const pos = geo.attributes.position as THREE.BufferAttribute;
-  const vCount = pos.count;
+  if (geos.length === 0) return;
   const boneCount = HERO_BONE_NAMES.length;
   const capsules = buildBoneCapsules(rest, lm);
   const h = lm.targetHeight / 1.82;
@@ -624,28 +703,58 @@ function computeAnatomicalSkinWeights(
   const armLenL = Math.max(0.22 * h, rest.LeftHand.distanceTo(rest.LeftUpperArm));
   const armLenR = Math.max(0.22 * h, rest.RightHand.distanceTo(rest.RightUpperArm));
 
-  // Step 1: Weld coincident vertices (1mm spatial hash) so UV seams stay 100% watertight
+  // Step 1: Weld coincident vertices across ALL primitives (1mm spatial hash) so UV seams AND cross-primitive
+  // Body <-> HD_Face / VRoid_Face neck boundary seams stay 100% watertight under any head turn or torso twist!
   const quantScale = 1000;
   const weldedMap = new Map<number, number>();
-  const vertToUnique = new Int32Array(vCount);
+  const vertToUniqueByGeo: Int32Array[] = [];
   const uniqueCoords: number[] = [];
+  const uniqueVroidTag: number[] = []; // 0 = body/generic, 1 = VRoid rigid head (eyes/lashes/brows/upper face/bangs), 2 = VRoid lower neck gradient
   let uniqueCount = 0;
+  const vroidJawCutY = lm.headY - 0.04 * h;
 
-  for (let i = 0; i < vCount; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const ix = Math.round(x * quantScale) + 2048;
-    const iy = Math.round(y * quantScale) + 2048;
-    const iz = Math.round(z * quantScale) + 2048;
-    const key = ix + iy * 4096 + iz * 16777216;
-    let uid = weldedMap.get(key);
-    if (uid === undefined) {
-      uid = uniqueCount++;
-      weldedMap.set(key, uid);
-      uniqueCoords.push(x, y, z);
+  for (let gIdx = 0; gIdx < geos.length; gIdx++) {
+    const geo = geos[gIdx];
+    const role = geoVroidRoles?.[gIdx] ?? null;
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const vCount = pos.count;
+    const vertToUnique = new Int32Array(vCount);
+    for (let i = 0; i < vCount; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const ix = Math.round(x * quantScale) + 2048;
+      const iy = Math.round(y * quantScale) + 2048;
+      const iz = Math.round(z * quantScale) + 2048;
+      const key = ix + iy * 4096 + iz * 16777216;
+      let uid = weldedMap.get(key);
+      if (uid === undefined) {
+        uid = uniqueCount++;
+        weldedMap.set(key, uid);
+        uniqueCoords.push(x, y, z);
+        uniqueVroidTag.push(0);
+      }
+      if (role !== null) {
+        // Eyes, eye-whites, highlights, lashes, brows, mouth, 3D fitted half-mask, upper face & bangs move 100% rigidly with Head!
+        // Lower VRoid_Face neck vertices (y < headY - 0.04) blend smoothly Neck -> Head across the collar seam.
+        const isRigidVroidPart =
+          role === 'eye_white' ||
+          role === 'eye_iris' ||
+          role === 'eye_highlight' ||
+          role === 'eyelash' ||
+          role === 'mouth' ||
+          role === 'mask' ||
+          (role === 'hair' && y >= lm.neckY - 0.01 * h) ||
+          (role === 'face' && y >= vroidJawCutY);
+        if (isRigidVroidPart) {
+          uniqueVroidTag[uid] = 1;
+        } else if (role === 'face' && uniqueVroidTag[uid] === 0) {
+          uniqueVroidTag[uid] = 2;
+        }
+      }
+      vertToUnique[i] = uid;
     }
-    vertToUnique[i] = uid;
+    vertToUniqueByGeo.push(vertToUnique);
   }
 
   // Step 2: Evaluate anatomical region masks & capsule weights per unique vertex
@@ -663,6 +772,25 @@ function computeAnatomicalSkinWeights(
     const z = uniqueCoords[u * 3 + 2];
     const ax = Math.abs(x);
     rawW.fill(0);
+
+    // VRoid Head rigid-unison lock: eyes, lashes, eyebrows, highlights, upper face & bangs follow Head 100% rigidly
+    // so head yaw/pitch/roll NEVER introduces sub-millimeter eye/lash separation; lower VRoid neck blends Neck -> Head!
+    const vTag = uniqueVroidTag[u];
+    if (vTag === 1) {
+      rigidMask[u] = 1;
+      const baseOff = u * boneCount;
+      weightsA[baseOff + BONE_INDEX.Head] = 1.0;
+      continue;
+    } else if (vTag === 2) {
+      const neckT = smoothstep(lm.neckY - 0.030 * h, vroidJawCutY, y);
+      const chestT = clamp(1 - smoothstep(lm.neckY - 0.045 * h, lm.neckY + 0.005 * h, y), 0, 1) * 0.25;
+      const rem = 1 - chestT;
+      const baseOff = u * boneCount;
+      weightsA[baseOff + BONE_INDEX.Head] = rem * neckT;
+      weightsA[baseOff + BONE_INDEX.Neck] = rem * (1 - neckT);
+      weightsA[baseOff + BONE_INDEX.Chest] = chestT;
+      continue;
+    }
 
     // Determine anatomical regions cleanly:
     // (A) Head & Neck region (including back & shoulder-draping long hair smooth transition)
@@ -851,25 +979,30 @@ function computeAnatomicalSkinWeights(
     if (listB.length < 16 && !listB.includes(a)) listB.push(a);
   };
 
-  const indexAttr = geo.index;
-  if (indexAttr) {
-    const arr = indexAttr.array;
-    for (let i = 0; i + 2 < arr.length; i += 3) {
-      const a = vertToUnique[arr[i]];
-      const b = vertToUnique[arr[i + 1]];
-      const c = vertToUnique[arr[i + 2]];
-      addEdge(a, b);
-      addEdge(b, c);
-      addEdge(c, a);
-    }
-  } else {
-    for (let i = 0; i + 2 < vCount; i += 3) {
-      const a = vertToUnique[i];
-      const b = vertToUnique[i + 1];
-      const c = vertToUnique[i + 2];
-      addEdge(a, b);
-      addEdge(b, c);
-      addEdge(c, a);
+  for (let gIdx = 0; gIdx < geos.length; gIdx++) {
+    const geo = geos[gIdx];
+    const vertToUnique = vertToUniqueByGeo[gIdx];
+    const vCount = vertToUnique.length;
+    const indexAttr = geo.index;
+    if (indexAttr) {
+      const arr = indexAttr.array;
+      for (let i = 0; i + 2 < arr.length; i += 3) {
+        const a = vertToUnique[arr[i]];
+        const b = vertToUnique[arr[i + 1]];
+        const c = vertToUnique[arr[i + 2]];
+        addEdge(a, b);
+        addEdge(b, c);
+        addEdge(c, a);
+      }
+    } else {
+      for (let i = 0; i + 2 < vCount; i += 3) {
+        const a = vertToUnique[i];
+        const b = vertToUnique[i + 1];
+        const c = vertToUnique[i + 2];
+        addEdge(a, b);
+        addEdge(b, c);
+        addEdge(c, a);
+      }
     }
   }
 
@@ -959,23 +1092,36 @@ function computeAnatomicalSkinWeights(
     uniqueTopW[u4 + 3] = w3 * inv;
   }
 
-  const skinIndices = new Uint16Array(vCount * 4);
-  const skinWeights = new Float32Array(vCount * 4);
-  for (let i = 0; i < vCount; i++) {
-    const u4 = vertToUnique[i] * 4;
-    const v4 = i * 4;
-    skinIndices[v4] = uniqueTopIdx[u4];
-    skinIndices[v4 + 1] = uniqueTopIdx[u4 + 1];
-    skinIndices[v4 + 2] = uniqueTopIdx[u4 + 2];
-    skinIndices[v4 + 3] = uniqueTopIdx[u4 + 3];
-    skinWeights[v4] = uniqueTopW[u4];
-    skinWeights[v4 + 1] = uniqueTopW[u4 + 1];
-    skinWeights[v4 + 2] = uniqueTopW[u4 + 2];
-    skinWeights[v4 + 3] = uniqueTopW[u4 + 3];
+  for (let gIdx = 0; gIdx < geos.length; gIdx++) {
+    const geo = geos[gIdx];
+    const vertToUnique = vertToUniqueByGeo[gIdx];
+    const vCount = vertToUnique.length;
+    const skinIndices = new Uint16Array(vCount * 4);
+    const skinWeights = new Float32Array(vCount * 4);
+    for (let i = 0; i < vCount; i++) {
+      const u4 = vertToUnique[i] * 4;
+      const v4 = i * 4;
+      skinIndices[v4] = uniqueTopIdx[u4];
+      skinIndices[v4 + 1] = uniqueTopIdx[u4 + 1];
+      skinIndices[v4 + 2] = uniqueTopIdx[u4 + 2];
+      skinIndices[v4 + 3] = uniqueTopIdx[u4 + 3];
+      skinWeights[v4] = uniqueTopW[u4];
+      skinWeights[v4 + 1] = uniqueTopW[u4 + 1];
+      skinWeights[v4 + 2] = uniqueTopW[u4 + 2];
+      skinWeights[v4 + 3] = uniqueTopW[u4 + 3];
+    }
+    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
+    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
   }
+}
 
-  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
-  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
+function computeAnatomicalSkinWeights(
+  geo: THREE.BufferGeometry,
+  rest: Record<HeroBoneName, THREE.Vector3>,
+  lm: HeroGlbLandmarks,
+  flowingSkirt = false,
+): void {
+  computeUnifiedAnatomicalSkinWeights([geo], rest, lm, flowingSkirt);
 }
 
 // ============================================================================
@@ -1641,13 +1787,126 @@ function buildUvPositionAtlas(geo: THREE.BufferGeometry, flipY: boolean, size = 
 const TINTED_ALBEDO_CACHE = new Map<string, THREE.CanvasTexture>();
 const PATTERN_NORMAL_CACHE = new Map<string, THREE.CanvasTexture>();
 
+/**
+ * Subtle portrait micro-contrast & eye-definition polish strictly inside Li Xiaoyao's 3D face zone
+ * (leaves his signature azure-white-gold robes & all 5+ skins 100% untouched!).
+ */
+function getOrCreatePolishedXiaoyaoBaseAlbedo(
+  baseTex: THREE.Texture,
+  posAtlas: UvPositionAtlas | null,
+): THREE.Texture {
+  if (!posAtlas) return baseTex;
+  const cacheKey = `${baseTex.uuid}__xiaoyao_hd_face_v1`;
+  const cached = TINTED_ALBEDO_CACHE.get(cacheKey);
+  if (cached) return cached;
+
+  const img = baseTex.image as HTMLImageElement | HTMLCanvasElement | ImageBitmap | undefined;
+  if (!img || typeof document === 'undefined') return baseTex;
+  const rawW = 'width' in img ? img.width : 0;
+  const rawH = 'height' in img ? img.height : 0;
+  if (!rawW || !rawH) return baseTex;
+
+  const maxDim = 2048;
+  const scale = Math.min(1, maxDim / Math.max(rawW, rawH));
+  const w = Math.max(64, Math.round(rawW * scale));
+  const h = Math.max(64, Math.round(rawH * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return baseTex;
+
+  ctx.drawImage(img as CanvasImageSource, 0, 0, w, h);
+  const imageData = ctx.getImageData(0, 0, w, h);
+  const data = imageData.data;
+  const srcCopy = new Uint8ClampedArray(data);
+
+  const aSize = posAtlas.size;
+  const aData = posAtlas.data;
+
+  for (let py = 1; py < h - 1; py++) {
+    const ay = Math.min(aSize - 1, Math.floor((py / h) * aSize));
+    for (let px = 1; px < w - 1; px++) {
+      const ax = Math.min(aSize - 1, Math.floor((px / w) * aSize));
+      const aOff = (ay * aSize + ax) * 4;
+      if (aData[aOff + 3] < 0.5) continue;
+      const vx = aData[aOff];
+      const vy = aData[aOff + 1];
+      const vz = aData[aOff + 2];
+      const absX = Math.abs(vx);
+      if (vy < 1.49 || vy > 1.69 || vz < 0.012 || absX > 0.096) continue;
+
+      const i = (py * w + px) * 4;
+      const r0 = srcCopy[i] / 255;
+      const g0 = srcCopy[i + 1] / 255;
+      const b0 = srcCopy[i + 2] / 255;
+
+      // Crisp local unsharp mask inside face & eyes (brings out brows, lashes, iris ring & lip edge cleanly)
+      const iL = i - 4;
+      const iR = i + 4;
+      const iU = i - w * 4;
+      const iD = i + w * 4;
+      const blurR = (srcCopy[iL] + srcCopy[iR] + srcCopy[iU] + srcCopy[iD]) / (4 * 255);
+      const blurG = (srcCopy[iL + 1] + srcCopy[iR + 1] + srcCopy[iU + 1] + srcCopy[iD + 1]) / (4 * 255);
+      const blurB = (srcCopy[iL + 2] + srcCopy[iR + 2] + srcCopy[iU + 2] + srcCopy[iD + 2]) / (4 * 255);
+
+      const inEyeBrowBand = vy >= 1.572 && vy <= 1.628 && vz > 0.042 && absX >= 0.012 && absX <= 0.058;
+      const sharpGain = inEyeBrowBand ? 0.64 : 0.28;
+      let r = clamp(r0 + (r0 - blurR) * sharpGain, 0, 1);
+      let g = clamp(g0 + (g0 - blurG) * sharpGain, 0, 1);
+      let b = clamp(b0 + (b0 - blurB) * sharpGain, 0, 1);
+
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (inEyeBrowBand && luma < 0.45) {
+        // Deepen dark lash/brow/pupil micro-contrast so Li Xiaoyao's eyes & heroic brows pop up close
+        const darkBoost = clamp((0.45 - luma) / 0.35, 0, 1) * 0.22;
+        r *= 1 - darkBoost;
+        g *= 1 - darkBoost;
+        b *= 1 - darkBoost * 0.85;
+      } else if (vy >= 1.530 && vy <= 1.558 && vz > 0.055 && absX < 0.022 && r > g + 0.025) {
+        // Subtle healthy vitality on lips
+        r = clamp(r * 1.035, 0, 1);
+        g *= 0.975;
+        b *= 0.975;
+      } else if (luma > 0.60 && r > b + 0.02) {
+        // Softly compress pale cheek/forehead highlight peaks with warm porcelain peach balance
+        const hi = clamp((luma - 0.60) / 0.36, 0, 1);
+        r *= 1 - hi * 0.045;
+        g *= 1 - hi * 0.068;
+        b *= 1 - hi * 0.088;
+      }
+
+      data[i] = Math.round(r * 255);
+      data[i + 1] = Math.round(g * 255);
+      data[i + 2] = Math.round(b * 255);
+    }
+  }
+
+  ctx.putImageData(imageData, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.flipY = baseTex.flipY;
+  tex.wrapS = baseTex.wrapS;
+  tex.wrapT = baseTex.wrapT;
+  tex.repeat.copy(baseTex.repeat);
+  tex.offset.copy(baseTex.offset);
+  tex.anisotropy = 16;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+
+  TINTED_ALBEDO_CACHE.set(cacheKey, tex);
+  return tex;
+}
+
 function getOrCreateTintedAlbedo(
   baseTex: THREE.Texture,
   skinVisual: HeroSkinVisual,
   skinId: string,
   posAtlas: UvPositionAtlas | null,
 ): THREE.Texture {
-  if (skinId === 'skin_xiaoyao') return baseTex;
+  if (skinId === 'skin_xiaoyao') return getOrCreatePolishedXiaoyaoBaseAlbedo(baseTex, posAtlas);
 
   const cacheKey = `${baseTex.uuid}__${skinId}`;
   const cached = TINTED_ALBEDO_CACHE.get(cacheKey);
@@ -1660,7 +1919,7 @@ function getOrCreateTintedAlbedo(
   const rawH = 'height' in img ? img.height : 0;
   if (!rawW || !rawH) return baseTex;
 
-  const maxDim = 1024;
+  const maxDim = 2048;
   const scale = Math.min(1, maxDim / Math.max(rawW, rawH));
   const w = Math.max(64, Math.round(rawW * scale));
   const h = Math.max(64, Math.round(rawH * scale));
@@ -1741,6 +2000,12 @@ function getOrCreateTintedAlbedo(
 
       const luma = 0.299 * r + 0.587 * g + 0.114 * b;
       const absX = Math.abs(vx);
+
+      // Protect Li Xiaoyao's face, hair, headband, and neck skin 100% untouched on ALL alternate skins
+      // (works seamlessly for BOTH dual-primitive HD_Face + Body AND unified single-primitive 2K PBR GLBs!)
+      if (skinId.startsWith('skin_') && ((hasPos && vy >= 1.46) || skinMask > 0.45)) {
+        continue;
+      }
 
       // 3D anatomical zone flags
       const inFaceZone = hasPos && vy >= 1.49 && vy <= 1.69 && vz > 0.012 && absX < 0.096;
@@ -2159,8 +2424,12 @@ function morphGlbGeometryForBuild(
 
 interface HeroGlbTemplatePart {
   name: string;
+  isHdFace: boolean;
+  vroidRole: VroidMaterialRole;
+  hasFullPbrMaps: boolean;
   geometry: THREE.BufferGeometry;
-  baseMaterial: THREE.MeshStandardMaterial;
+  morphTargetDictionary: Record<string, number> | null;
+  baseMaterial: THREE.MeshPhysicalMaterial;
   originalMap: THREE.Texture | null;
   originalNormalMap: THREE.Texture | null;
   posAtlas: UvPositionAtlas | null;
@@ -2230,18 +2499,35 @@ function loadHeroGlbTemplate(spec: TemplateLoadSpec): Promise<HeroGlbTemplate> {
                 name: string;
                 geometry: THREE.BufferGeometry;
                 material: THREE.Material;
+                vroidRole: VroidMaterialRole;
+                morphTargetDictionary: Record<string, number> | null;
               }> = [];
 
               gltf.scene.traverse((obj) => {
                 if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
                 const geo = obj.geometry.clone();
-                geo.applyMatrix4(obj.matrixWorld);
+                // Preserve morph target deltas accurately across GLTF node transforms!
+                applyMatrix4ToGeometryAndMorphs(geo, obj.matrixWorld);
                 const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
                 if (!mat) return;
+                const partName = obj.name || `hero_part_${rawParts.length}`;
+                const vroidRole = classifyVroidRole(mat.name || '', partName);
+                let morphDict: Record<string, number> | null = obj.morphTargetDictionary
+                  ? { ...obj.morphTargetDictionary }
+                  : null;
+                const targetNames = (geo.userData as { targetNames?: unknown } | undefined)?.targetNames;
+                if (!morphDict && Array.isArray(targetNames) && targetNames.length > 0) {
+                  morphDict = {};
+                  for (let ti = 0; ti < targetNames.length; ti++) {
+                    morphDict[String(targetNames[ti])] = ti;
+                  }
+                }
                 rawParts.push({
-                  name: obj.name || `hero_part_${rawParts.length}`,
+                  name: partName,
                   geometry: geo,
                   material: mat,
+                  vroidRole,
+                  morphTargetDictionary: morphDict,
                 });
               });
 
@@ -2304,9 +2590,10 @@ function loadHeroGlbTemplate(spec: TemplateLoadSpec): Promise<HeroGlbTemplate> {
 
               let triangles = 0;
               const normalizedGeos: THREE.BufferGeometry[] = [];
+              const geoVroidRoles: VroidMaterialRole[] = [];
               for (const part of rawParts) {
                 if (normMatrix) {
-                  part.geometry.applyMatrix4(normMatrix);
+                  applyMatrix4ToGeometryAndMorphs(part.geometry, normMatrix);
                 }
                 if (!part.geometry.attributes.normal) {
                   part.geometry.computeVertexNormals();
@@ -2314,6 +2601,7 @@ function loadHeroGlbTemplate(spec: TemplateLoadSpec): Promise<HeroGlbTemplate> {
                 part.geometry.computeBoundingBox();
                 part.geometry.computeBoundingSphere();
                 normalizedGeos.push(part.geometry);
+                geoVroidRoles.push(part.vroidRole);
                 triangles += part.geometry.index
                   ? Math.floor(part.geometry.index.count / 3)
                   : Math.floor(part.geometry.attributes.position.count / 3);
@@ -2325,59 +2613,288 @@ function loadHeroGlbTemplate(spec: TemplateLoadSpec): Promise<HeroGlbTemplate> {
               const landmarks = resolveCalibratedLandmarks(normalizedGeos, baseLandmarks, isLegacyXiaoyao);
               const restPositions = buildRestPositions(landmarks);
 
+              // Cross-Primitive Unified Skin Weight Welding: weld Body + HD_Face / VRoid_Face neck boundary vertices
+              // into ONE shared vertex cloud & adjacency graph, while locking VRoid eyes/lashes/brows/bangs 100% to Head!
+              computeUnifiedAnatomicalSkinWeights(
+                normalizedGeos,
+                restPositions,
+                landmarks,
+                spec.flowingSkirt,
+                geoVroidRoles,
+              );
+
               const templateParts: HeroGlbTemplatePart[] = rawParts.map((part) => {
-                computeAnatomicalSkinWeights(part.geometry, restPositions, landmarks, spec.flowingSkirt);
                 const srcMat = part.material as THREE.MeshStandardMaterial;
-                const stdMat =
-                  srcMat instanceof THREE.MeshStandardMaterial
-                    ? srcMat.clone()
-                    : new THREE.MeshStandardMaterial({
-                        map: 'map' in srcMat ? (srcMat as { map?: THREE.Texture | null }).map ?? null : null,
-                        color: '#ffffff',
-                        roughness: 0.62,
-                        metalness: 0.12,
-                      });
+                const srcMatName = srcMat.name || '';
+                const isHdFace =
+                  srcMatName === 'HD_Face' ||
+                  srcMatName.toLowerCase().includes('hd_face') ||
+                  part.name === 'HD_Face' ||
+                  part.name.toLowerCase().includes('hd_face');
 
-                if (stdMat.map) {
-                  stdMat.map.colorSpace = THREE.SRGBColorSpace;
-                  stdMat.map.anisotropy = 8;
+                const srcIsStd = srcMat instanceof THREE.MeshStandardMaterial;
+                const srcMap = 'map' in srcMat ? ((srcMat as { map?: THREE.Texture | null }).map ?? null) : null;
+                const srcNormalMap = srcIsStd ? (srcMat.normalMap ?? null) : null;
+                const srcRoughnessMap = srcIsStd ? (srcMat.roughnessMap ?? null) : null;
+                const srcMetalnessMap = srcIsStd ? (srcMat.metalnessMap ?? null) : null;
+                const srcAoMap = srcIsStd ? (srcMat.aoMap ?? null) : null;
+                const srcEmissiveMap = srcIsStd ? (srcMat.emissiveMap ?? null) : null;
+                const srcAlphaMap = srcIsStd ? (srcMat.alphaMap ?? null) : null;
+                const srcRoughness = srcIsStd ? srcMat.roughness : 0.62;
+                const srcMetalness = srcIsStd ? srcMat.metalness : 0.10;
+                const hasFullPbrMaps = Boolean(srcRoughnessMap || srcMetalnessMap);
+
+                // Upgrade ALL GLB primitives cleanly to MeshPhysicalMaterial (supports silk sheen, clearcoat,
+                // studio PMREM metallic reflections, and composable Skin SSS + Silhouette Rim with 0 warnings!)
+                const physMat = new THREE.MeshPhysicalMaterial({
+                  name: srcMatName || part.name,
+                  color: '#ffffff',
+                  map: srcMap,
+                  normalMap: srcNormalMap,
+                  roughnessMap: srcRoughnessMap,
+                  metalnessMap: srcMetalnessMap,
+                  aoMap: srcAoMap,
+                  aoMapIntensity: srcIsStd ? srcMat.aoMapIntensity : 1.0,
+                  emissiveMap: srcEmissiveMap,
+                  alphaMap: srcAlphaMap,
+                  alphaTest: srcMat.alphaTest ?? 0,
+                  transparent: srcMat.transparent ?? false,
+                  opacity: srcMat.opacity ?? 1,
+                  roughness: srcRoughness,
+                  metalness: srcMetalness,
+                  side: THREE.FrontSide,
+                });
+                if (srcIsStd && srcMat.normalScale) {
+                  physMat.normalScale.copy(srcMat.normalScale);
                 }
-                stdMat.color.set('#ffffff');
-                stdMat.side = THREE.FrontSide;
 
-                if (spec.nativeTextures) {
-                  // Preserve native Hunyuan3D-2 painted PBR face & outfit texture with ACES-calibrated exposure!
-                  // Gentle 0.86 albedo balance prevents bright Title Lobby 6-light setup from blowing out fair skin & white silk,
-                  // while subtle emissiveMap lift keeps faces warm and readable in dark combat shadows!
-                  stdMat.color.set('#dbd6d2');
-                  stdMat.envMapIntensity = 0.54;
-                  stdMat.roughness = clamp(Math.max(0.68, stdMat.roughness ?? 0.68), 0.66, 0.84);
-                  stdMat.metalness = clamp(stdMat.metalness ?? 0.08, 0.0, 0.16);
-                  if (stdMat.map && !stdMat.emissiveMap) {
-                    stdMat.emissiveMap = stdMat.map;
+                // Maximize sampling crispness across BOTH 2K Body AND HD_Face maps!
+                if (physMat.map) {
+                  physMat.map.colorSpace = THREE.SRGBColorSpace;
+                  physMat.map.anisotropy = 16;
+                  physMat.map.minFilter = THREE.LinearMipmapLinearFilter;
+                  physMat.map.magFilter = THREE.LinearFilter;
+                  physMat.map.generateMipmaps = true;
+                  physMat.map.needsUpdate = true;
+                }
+                if (physMat.normalMap) {
+                  physMat.normalMap.anisotropy = 8;
+                  if (isHdFace) {
+                    physMat.normalScale.set(0.45, 0.45);
+                  } else if (hasFullPbrMaps) {
+                    const ns = clamp(physMat.normalScale.x || 0.72, 0.48, 0.85);
+                    physMat.normalScale.set(ns, ns);
                   }
-                  stdMat.emissive.set(spec.emissiveLiftHex);
-                  stdMat.emissiveIntensity = spec.emissiveLift;
-                } else {
-                  // Calibrated Honor-of-Kings luminous matte-silk PBR response for Li Xiaoyao skins
-                  stdMat.envMapIntensity = 0.68;
-                  stdMat.roughness = clamp(Math.max(0.64, stdMat.roughness ?? 0.64), 0.58, 0.88);
-                  stdMat.metalness = clamp(stdMat.metalness ?? 0.08, 0.0, 0.14);
                 }
-                stdMat.needsUpdate = true;
+                if (physMat.roughnessMap) {
+                  physMat.roughnessMap.anisotropy = 8;
+                }
+                if (physMat.metalnessMap) {
+                  physMat.metalnessMap.anisotropy = 8;
+                }
 
-                // Only build CPU UV-to-3D atlas when Xiaoyao color-remapping is enabled!
+                const vroidRole = part.vroidRole;
+
+                if (vroidRole === 'face') {
+                  // Flagship VRoid Anime/Donghua Luminous Porcelain Skin (receiveShadow=false applied on SkinnedMesh)
+                  physMat.color.set('#f2eae4');
+                  physMat.roughness = 0.72;
+                  physMat.metalness = 0.0;
+                  physMat.envMapIntensity = 0.34;
+                  physMat.sheen = 0.20;
+                  physMat.sheenRoughness = 0.74;
+                  physMat.sheenColor = new THREE.Color('#ffd8c8');
+                  physMat.clearcoat = 0.0;
+                  if (physMat.map && !physMat.emissiveMap) {
+                    physMat.emissiveMap = physMat.map;
+                  }
+                  physMat.emissive.set('#f8e2d8');
+                  physMat.emissiveIntensity = 0.06;
+                } else if (vroidRole === 'mouth') {
+                  // Clean natural matte oral cavity (receiveShadow=false, protected from skin tinting & hit flash!)
+                  physMat.color.set('#ebe4e0');
+                  physMat.roughness = 0.76;
+                  physMat.metalness = 0.0;
+                  physMat.envMapIntensity = 0.25;
+                  if (physMat.map && !physMat.emissiveMap) {
+                    physMat.emissiveMap = physMat.map;
+                  }
+                  physMat.emissive.set('#f5ded8');
+                  physMat.emissiveIntensity = 0.04;
+                } else if (vroidRole === 'mask') {
+                  // Sleek 3D curved metallic obsidian-silver-jade half-mask (honors embedded normal/MR maps 1:1!)
+                  physMat.color.set('#f0f4f8');
+                  physMat.envMapIntensity = 1.05;
+                  physMat.roughness = physMat.roughnessMap
+                    ? clamp(srcRoughness ?? 1.0, 0.85, 1.0)
+                    : clamp(srcRoughness ?? 0.25, 0.18, 0.42);
+                  physMat.metalness = physMat.metalnessMap
+                    ? clamp(srcMetalness ?? 1.0, 0.80, 1.0)
+                    : clamp(srcMetalness ?? 0.85, 0.65, 0.96);
+                  physMat.clearcoat = 0.22;
+                  physMat.clearcoatRoughness = 0.20;
+                  physMat.side = THREE.DoubleSide;
+                  if (physMat.normalMap) {
+                    const ns = clamp(physMat.normalScale.x || 0.75, 0.50, 0.90);
+                    physMat.normalScale.set(ns, ns);
+                  }
+                } else if (vroidRole === 'eye_white') {
+                  // Clean luminous sclera so eye whites NEVER turn muddy gray
+                  physMat.color.set('#ffffff');
+                  physMat.roughness = 0.35;
+                  physMat.metalness = 0.0;
+                  physMat.envMapIntensity = 0.35;
+                  if (physMat.map && !physMat.emissiveMap) {
+                    physMat.emissiveMap = physMat.map;
+                  }
+                  physMat.emissive.set('#ffffff');
+                  physMat.emissiveIntensity = 0.10;
+                } else if (vroidRole === 'eye_iris') {
+                  // Sparkling jewel irises with glossy cornea clearcoat & subtle self-luminance
+                  physMat.color.set('#ffffff');
+                  physMat.roughness = 0.08;
+                  physMat.metalness = 0.0;
+                  physMat.clearcoat = 1.0;
+                  physMat.clearcoatRoughness = 0.05;
+                  physMat.envMapIntensity = 1.1;
+                  if (physMat.map && !physMat.emissiveMap) {
+                    physMat.emissiveMap = physMat.map;
+                  }
+                  physMat.emissive.set('#ffffff');
+                  physMat.emissiveIntensity = 0.22;
+                } else if (vroidRole === 'eye_highlight') {
+                  // Crisp starlight cornea catchlights cleanly layered over iris
+                  physMat.color.set('#ffffff');
+                  physMat.transparent = true;
+                  physMat.alphaTest = 0;
+                  physMat.depthWrite = false;
+                  physMat.roughness = 0.10;
+                  physMat.metalness = 0.0;
+                  physMat.side = THREE.DoubleSide;
+                  if (physMat.map && !physMat.emissiveMap) {
+                    physMat.emissiveMap = physMat.map;
+                  }
+                  physMat.emissive.set('#ffffff');
+                  physMat.emissiveIntensity = 0.55;
+                } else if (vroidRole === 'eyelash') {
+                  // Crisp 3D sculpted eyelashes, eyebrows & eyelines (zero dark alpha fringes!)
+                  const isBlendAlpha = Boolean(srcMat.transparent);
+                  physMat.color.set('#ffffff');
+                  physMat.roughness = 0.65;
+                  physMat.metalness = 0.0;
+                  physMat.envMapIntensity = 0.25;
+                  physMat.side = THREE.DoubleSide;
+                  if (isBlendAlpha) {
+                    physMat.transparent = true;
+                    physMat.depthWrite = false;
+                    physMat.alphaTest = 0.02;
+                  } else {
+                    physMat.transparent = false;
+                    physMat.depthWrite = true;
+                    physMat.alphaTest = 0.35;
+                  }
+                } else if (vroidRole === 'hair') {
+                  // Silky multi-strand VRoid bangs/hair matching Xianxia silk sheen
+                  const isBlendAlpha = Boolean(srcMat.transparent);
+                  physMat.color.set('#ece8e4');
+                  physMat.roughness = 0.42;
+                  physMat.metalness = 0.08;
+                  physMat.envMapIntensity = 0.62;
+                  physMat.sheen = 0.35;
+                  physMat.sheenRoughness = 0.45;
+                  physMat.sheenColor = new THREE.Color('#c8e4ff');
+                  physMat.clearcoat = 0.12;
+                  physMat.clearcoatRoughness = 0.35;
+                  physMat.side = THREE.DoubleSide;
+                  if (isBlendAlpha) {
+                    physMat.transparent = true;
+                    physMat.alphaTest = 0.15;
+                  } else {
+                    physMat.transparent = false;
+                    physMat.alphaTest = 0.38;
+                  }
+                } else if (isHdFace) {
+                  // Dedicated Ultra-HD 1024x1024 Portrait Face PBR:
+                  // Honor baked roughnessMap (0.16 glossy eyes, 0.24 lips, 0.62 skin, 0.46 hair) & metalnessMap
+                  // (0.0 dielectric skin, metallic gold crowns / masks / helmets) at 1:1 fidelity + porcelain sheen!
+                  physMat.color.set('#ece4de');
+                  physMat.envMapIntensity = 0.48;
+                  physMat.roughness = physMat.roughnessMap ? 1.0 : 0.62;
+                  physMat.metalness = physMat.metalnessMap
+                    ? clamp(srcMetalness ?? 0.25, 0.0, 0.45)
+                    : clamp(srcMetalness ?? 0.04, 0.0, 0.08);
+                  physMat.sheen = 0.22;
+                  physMat.sheenRoughness = 0.72;
+                  physMat.sheenColor = new THREE.Color('#ffd8c8');
+                  physMat.clearcoat = 0.0;
+                  if (physMat.map && !physMat.emissiveMap) {
+                    physMat.emissiveMap = physMat.map;
+                  }
+                  physMat.emissive.set('#f5ded4');
+                  physMat.emissiveIntensity = 0.042;
+                } else if (hasFullPbrMaps) {
+                  // Next-Gen Full-Body 2K PBR (TRELLIS.2-4B / Hunyuan3D-2.1):
+                  // Honor real embedded roughnessMap + metalnessMap 1:1 so gold/iron armor, jade buckles & silk shine!
+                  physMat.color.set('#e8e3de');
+                  physMat.envMapIntensity = 0.95;
+                  physMat.roughness = physMat.roughnessMap
+                    ? clamp(srcRoughness ?? 1.0, 0.88, 1.0)
+                    : clamp(srcRoughness ?? 0.64, 0.48, 0.82);
+                  physMat.metalness = physMat.metalnessMap
+                    ? clamp(srcMetalness ?? 1.0, 0.80, 1.0)
+                    : clamp(srcMetalness ?? 0.08, 0.0, 0.18);
+                  physMat.sheen = 0.28;
+                  physMat.sheenRoughness = 0.56;
+                  physMat.sheenColor = new THREE.Color('#eaf2f8');
+                  physMat.clearcoat = 0.08;
+                  physMat.clearcoatRoughness = 0.36;
+                  if (spec.nativeTextures && physMat.map && !physMat.emissiveMap) {
+                    physMat.emissiveMap = physMat.map;
+                    physMat.emissive.set(spec.emissiveLiftHex);
+                    physMat.emissiveIntensity = Math.min(spec.emissiveLift, 0.030);
+                  }
+                } else if (spec.nativeTextures) {
+                  // Legacy body texture without body PBR maps: calibrated matte-silk exposure + soft fabric sheen
+                  physMat.color.set('#dbd6d2');
+                  physMat.envMapIntensity = 0.66;
+                  physMat.roughness = clamp(Math.max(0.66, srcRoughness ?? 0.66), 0.64, 0.84);
+                  physMat.metalness = clamp(srcMetalness ?? 0.08, 0.0, 0.16);
+                  physMat.sheen = 0.24;
+                  physMat.sheenRoughness = 0.62;
+                  physMat.sheenColor = new THREE.Color('#e6eef5');
+                  if (physMat.map && !physMat.emissiveMap) {
+                    physMat.emissiveMap = physMat.map;
+                  }
+                  physMat.emissive.set(spec.emissiveLiftHex);
+                  physMat.emissiveIntensity = Math.min(spec.emissiveLift, 0.032);
+                } else {
+                  // Legacy Li Xiaoyao body skins without embedded body PBR maps: luminous matte-silk response
+                  physMat.color.set('#f0eae5');
+                  physMat.envMapIntensity = 0.66;
+                  physMat.roughness = clamp(Math.max(0.66, srcRoughness ?? 0.66), 0.62, 0.86);
+                  physMat.metalness = clamp(srcMetalness ?? 0.08, 0.0, 0.14);
+                  physMat.sheen = 0.24;
+                  physMat.sheenRoughness = 0.62;
+                  physMat.sheenColor = new THREE.Color('#e6eef5');
+                }
+                physMat.needsUpdate = true;
+
+                // Only build CPU UV-to-3D atlas for non-HD_Face / non-VRoid body primitives when Xiaoyao skin recoloring is enabled!
                 const posAtlas =
-                  !spec.nativeTextures && stdMat.map
-                    ? buildUvPositionAtlas(part.geometry, stdMat.map.flipY, 512)
+                  !spec.nativeTextures && !isHdFace && vroidRole === null && physMat.map
+                    ? buildUvPositionAtlas(part.geometry, physMat.map.flipY, 512)
                     : null;
 
                 return {
                   name: part.name,
+                  isHdFace,
+                  vroidRole,
+                  hasFullPbrMaps,
                   geometry: part.geometry,
-                  baseMaterial: stdMat,
-                  originalMap: stdMat.map ?? null,
-                  originalNormalMap: stdMat.normalMap ?? null,
+                  morphTargetDictionary: part.morphTargetDictionary,
+                  baseMaterial: physMat,
+                  originalMap: physMat.map ?? null,
+                  originalNormalMap: physMat.normalMap ?? null,
                   posAtlas,
                   morphedByBuild: { [spec.bodyBuild]: part.geometry },
                 };
@@ -2464,11 +2981,32 @@ export class HeroGlbRig {
   private skeleton: THREE.Skeleton | null = null;
   private bones = {} as Record<HeroBoneName, THREE.Bone>;
   private skinnedMeshes: THREE.SkinnedMesh[] = [];
-  private materials: THREE.MeshStandardMaterial[] = [];
+  private materials: THREE.MeshPhysicalMaterial[] = [];
+  private partIsHdFace: boolean[] = [];
+  private partVroidRoles: VroidMaterialRole[] = [];
+  private partHasFullPbrMaps: boolean[] = [];
+  private partBaseTransparent: boolean[] = [];
+  private partBaseDepthWrite: boolean[] = [];
+  private partBaseEmissiveColors: THREE.Color[] = [];
+  private partBaseEmissiveIntensities: number[] = [];
+  private partBaseRimStrengths: number[] = [];
   private originalMaps: Array<THREE.Texture | null> = [];
   private originalNormalMaps: Array<THREE.Texture | null> = [];
   private posAtlases: Array<UvPositionAtlas | null> = [];
-  private rimHandles: SilhouetteRimHandle[] = [];
+  private rimHandles: Array<SilhouetteRimHandle | null> = [];
+
+  // Real-time VRoid 3D eyelid blinking & facial expression morph bindings
+  private readonly blinkDriver: VroidBlinkExpressionDriver;
+  private morphBindings: Array<{
+    mesh: THREE.SkinnedMesh;
+    blinkIdx: number[];
+    happyIdx: number[];
+    angryIdx: number[];
+  }> = [];
+  private expressionOverride: { blink?: number; happy?: number; angry?: number } | null = null;
+  private totalMorphTargetCount = 0;
+  private lastPoseName: PoseName = 'idle';
+  private lastElapsed = 0;
 
   private currentBodyBuild: GlbBodyBuild = 'hero_male';
   private currentSkinId = 'skin_xiaoyao';
@@ -2493,6 +3031,8 @@ export class HeroGlbRig {
   private smPelvis = new THREE.Vector3();
   private smTorso = new THREE.Vector3(); // pitch, yaw, roll
   private smHeadYaw = 0;
+  private smHeadPitch = 0;
+  private smHeadRoll = 0;
   private smRHand = new THREE.Vector3(-0.30, 0.92, 0.14);
   private smLHand = new THREE.Vector3(0.28, 0.96, 0.14);
   private smSwordDir = new THREE.Vector3(-0.24, -0.42, 0.86);
@@ -2533,6 +3073,14 @@ export class HeroGlbRig {
       (initialBodyBuild === 'hero_female' ? 1.72 : initialBodyBuild === 'sovereign_boss' ? 1.88 : 1.82);
     this.flowingSkirt = options?.flowingSkirt ?? false;
     this.poseProfile = options?.poseProfile ?? 'default';
+
+    // Per-instance seeded organic blink driver so heroes/NPCs on screen never blink in unison
+    let seedHash = 7331;
+    const seedStr = `${this.modelUrl}:${this.prototypeId ?? initialSkinId}`;
+    for (let si = 0; si < seedStr.length; si++) {
+      seedHash = (seedHash * 31 + seedStr.charCodeAt(si)) & 0x7fffffff;
+    }
+    this.blinkDriver = new VroidBlinkExpressionDriver(seedHash + Math.floor(Math.random() * 997));
 
     if (this.nativeTextures) {
       this.baseRimHex = options?.rimHex ?? '#b4ecfa';
@@ -2619,6 +3167,7 @@ export class HeroGlbRig {
   }
 
   getStats(): HeroGlbStats {
+    const vroidParts = this.partVroidRoles.filter((r) => r !== null).length;
     return {
       loaded: this.loaded,
       failed: this.failed,
@@ -2629,7 +3178,50 @@ export class HeroGlbRig {
       skinId: this.currentSkinId,
       prototypeId: this.prototypeId,
       modelUrl: this.modelUrl,
+      ...(vroidParts > 0 ? { vroidParts } : {}),
+      ...(this.totalMorphTargetCount > 0 ? { morphTargets: this.totalMorphTargetCount } : {}),
     };
+  }
+
+  /** Optional QA / cutscene override for VRoid 3D blink/happy/angry morph weights (pass null to resume organic auto-blink). */
+  setExpressionOverride(override: { blink?: number; happy?: number; angry?: number } | null): void {
+    this.expressionOverride = override;
+    if (override) {
+      this.applyMorphWeights(
+        clamp(override.blink ?? this.blinkDriver.blinkWeight, 0, 1),
+        clamp(override.happy ?? this.blinkDriver.happyWeight, 0, 1),
+        clamp(override.angry ?? this.blinkDriver.angryWeight, 0, 1),
+      );
+    }
+  }
+
+  /** Updates real-time VRoid 3D eyelid blinking & contextual expressions (also called automatically inside applyGlbPose). */
+  update(dt: number, pose: PoseName = this.lastPoseName, elapsed = this.lastElapsed + dt): void {
+    if (!this.loaded || this.morphBindings.length === 0) return;
+    this.blinkDriver.update(dt, pose, elapsed);
+    const ov = this.expressionOverride;
+    this.applyMorphWeights(
+      clamp(ov?.blink ?? this.blinkDriver.blinkWeight, 0, 1),
+      clamp(ov?.happy ?? this.blinkDriver.happyWeight, 0, 1),
+      clamp(ov?.angry ?? this.blinkDriver.angryWeight, 0, 1),
+    );
+  }
+
+  private applyMorphWeights(blink: number, happy: number, angry: number): void {
+    for (let b = 0; b < this.morphBindings.length; b++) {
+      const binding = this.morphBindings[b];
+      const inf = binding.mesh.morphTargetInfluences;
+      if (!inf) continue;
+      for (let i = 0; i < binding.blinkIdx.length; i++) {
+        inf[binding.blinkIdx[i]] = blink;
+      }
+      for (let i = 0; i < binding.happyIdx.length; i++) {
+        inf[binding.happyIdx[i]] = happy;
+      }
+      for (let i = 0; i < binding.angryIdx.length; i++) {
+        inf[binding.angryIdx[i]] = angry;
+      }
+    }
   }
 
   setBodyBuild(build: GlbBodyBuild): void {
@@ -2727,16 +3319,72 @@ export class HeroGlbRig {
     this.root.updateMatrixWorld(true);
     this.skeleton = new THREE.Skeleton(boneList);
 
+    const hasAnyDedicatedFace = tpl.parts.some((p) => p.isHdFace || p.vroidRole === 'face');
+    this.morphBindings.length = 0;
+    this.totalMorphTargetCount = 0;
+
     for (const part of tpl.parts) {
       const mat = part.baseMaterial.clone();
-      applySilhouetteRim(
-        mat,
-        this.nativeTextures ? this.baseRimHex : '#b4ecfa',
-        this.nativeTextures ? this.baseRimStrength : 0.14,
-        3.1,
-        this.rimHandles,
-      );
+      const vRole = part.vroidRole;
+      const isEyeLashOrMouth =
+        vRole === 'eye_white' ||
+        vRole === 'eye_iris' ||
+        vRole === 'eye_highlight' ||
+        vRole === 'eyelash' ||
+        vRole === 'mouth';
+      const rimStrength = isEyeLashOrMouth
+        ? 0
+        : vRole === 'face'
+          ? Math.min(this.baseRimStrength, 0.10)
+          : vRole === 'mask'
+            ? Math.min(this.baseRimStrength, 0.16)
+            : vRole === 'hair'
+              ? Math.min(this.baseRimStrength, 0.14)
+              : part.isHdFace
+                ? Math.min(this.baseRimStrength, 0.12)
+                : this.nativeTextures
+                  ? this.baseRimStrength
+                  : 0.14;
+      const rimPower =
+        vRole === 'face' ? 3.6 : vRole === 'mask' ? 3.0 : vRole === 'hair' ? 3.2 : part.isHdFace ? 3.5 : 3.1;
+
+      // Compose Warm Porcelain Skin SSS BEFORE Silhouette Rim (both chain onBeforeCompile cleanly!):
+      // - VRoid_Face & HD_Face get soft Genshin/HoK porcelain cheek/nose wrap SSS (skin-chroma-masked)
+      // - Unified 2K PBR models & legacy Li Xiaoyao GLB also get skin-chroma-masked SSS so face/hands glow warmly!
+      if (vRole === 'face' || part.isHdFace) {
+        applyHumanSkinSss(mat, '#e87862', 0.22);
+      } else if (vRole === null && (!this.nativeTextures || !hasAnyDedicatedFace)) {
+        applyHumanSkinSss(mat, '#e47258', 0.18);
+      }
+
+      if (!isEyeLashOrMouth) {
+        const tmpRim: SilhouetteRimHandle[] = [];
+        applySilhouetteRim(
+          mat,
+          this.nativeTextures ? this.baseRimHex : '#b4ecfa',
+          rimStrength,
+          rimPower,
+          tmpRim,
+        );
+        this.rimHandles.push(tmpRim[0] ?? null);
+      } else {
+        this.rimHandles.push(null);
+      }
+
+      const partBaseEmissiveCol =
+        vRole !== null || part.isHdFace ? mat.emissive.clone() : this.baseEmissiveColor.clone();
+      const partBaseEmissiveInt =
+        vRole !== null || part.isHdFace ? mat.emissiveIntensity : this.baseEmissiveIntensity;
+
       this.materials.push(mat);
+      this.partIsHdFace.push(part.isHdFace);
+      this.partVroidRoles.push(vRole);
+      this.partHasFullPbrMaps.push(part.hasFullPbrMaps);
+      this.partBaseTransparent.push(mat.transparent);
+      this.partBaseDepthWrite.push(mat.depthWrite);
+      this.partBaseEmissiveColors.push(partBaseEmissiveCol);
+      this.partBaseEmissiveIntensities.push(partBaseEmissiveInt);
+      this.partBaseRimStrengths.push(rimStrength);
       this.originalMaps.push(part.originalMap);
       this.originalNormalMaps.push(part.originalNormalMap);
       this.posAtlases.push(part.posAtlas);
@@ -2744,9 +3392,76 @@ export class HeroGlbRig {
       const geo = getGeometryForBuild(tpl, part, this.currentBodyBuild);
       const skinnedMesh = new THREE.SkinnedMesh(geo, mat);
       skinnedMesh.name = part.name;
-      skinnedMesh.castShadow = true;
-      skinnedMesh.receiveShadow = true;
+      // Disable receiveShadow on VRoid face/mask/eyes/lashes/mouth so delicate anime features & mask never get shadow acne!
+      skinnedMesh.castShadow = !isEyeLashOrMouth;
+      skinnedMesh.receiveShadow = !(vRole === 'face' || vRole === 'mask' || isEyeLashOrMouth);
+      if (vRole === 'eye_highlight') {
+        skinnedMesh.renderOrder = 4;
+      }
       skinnedMesh.frustumCulled = false;
+
+      // Preserve glTF morph targets (VRoid 3D eyelid blink + happy/angry expressions!) on SkinnedMesh
+      const posMorphs = geo.morphAttributes?.position;
+      if (posMorphs && posMorphs.length > 0) {
+        skinnedMesh.updateMorphTargets();
+        if (part.morphTargetDictionary) {
+          skinnedMesh.morphTargetDictionary = { ...part.morphTargetDictionary };
+        }
+        if (!skinnedMesh.morphTargetInfluences || skinnedMesh.morphTargetInfluences.length < posMorphs.length) {
+          skinnedMesh.morphTargetInfluences = new Array(posMorphs.length).fill(0);
+        }
+        this.totalMorphTargetCount = Math.max(this.totalMorphTargetCount, posMorphs.length);
+
+        const dict = skinnedMesh.morphTargetDictionary ?? {};
+        const blinkExact: number[] = [];
+        const blinkSides: number[] = [];
+        const happyIdx: number[] = [];
+        const angryIdx: number[] = [];
+        for (const [mName, idx] of Object.entries(dict)) {
+          if (typeof idx !== 'number' || idx < 0 || idx >= posMorphs.length) continue;
+          const low = mName.toLowerCase();
+          if (
+            low === 'blink' ||
+            low === 'fcl_eye_close' ||
+            low === 'eye_close' ||
+            low === 'eyes_closed' ||
+            low === 'close_eye' ||
+            (low.includes('eye_close') && !low.includes('_l') && !low.includes('_r'))
+          ) {
+            blinkExact.push(idx);
+          } else if (
+            low === 'blink_l' ||
+            low === 'blink_r' ||
+            low === 'fcl_eye_close_l' ||
+            low === 'fcl_eye_close_r' ||
+            low === 'eye_close_l' ||
+            low === 'eye_close_r'
+          ) {
+            blinkSides.push(idx);
+          } else if (
+            low === 'happy' ||
+            low === 'joy' ||
+            low === 'fcl_all_joy' ||
+            low.includes('all_joy') ||
+            low.includes('happy')
+          ) {
+            happyIdx.push(idx);
+          } else if (
+            low === 'angry' ||
+            low === 'fcl_all_angry' ||
+            low.includes('all_angry') ||
+            low.includes('brw_angry') ||
+            low.includes('angry')
+          ) {
+            angryIdx.push(idx);
+          }
+        }
+        const blinkIdx = blinkExact.length > 0 ? blinkExact : blinkSides;
+        if (blinkIdx.length > 0 || happyIdx.length > 0 || angryIdx.length > 0) {
+          this.morphBindings.push({ mesh: skinnedMesh, blinkIdx, happyIdx, angryIdx });
+        }
+      }
+
       skinnedMesh.bind(this.skeleton);
 
       this.root.add(skinnedMesh);
@@ -2770,26 +3485,44 @@ export class HeroGlbRig {
   /**
    * Non-destructive multi-character & boss PBR skin theming:
    * - Bespoke Hunyuan3D-2 character/boss/enemy GLBs (`nativeTextures === true`): preserves 100% native
-   *   painted PBR face & outfit texture (`SRGBColorSpace`) with balanced luminance & rim light!
+   *   painted PBR face (`HD_Face`) & outfit (`Body`) textures (`SRGBColorSpace`) with balanced luminance & rim light!
    * - Legacy `lixiaoyao.glb` (`nativeTextures === false`): supports all Li Xiaoyao skins (`skin_xiaoyao`,
-   *   `skin_shuangxue`, `skin_chiyan`, `skin_zixiao`, `skin_jinwu`, `skin_taixu_xian`).
+   *   `skin_shuangxue`, `skin_chiyan`, `skin_zixiao`, `skin_jinwu`, `skin_taixu_xian`) with HD face contrast polish!
    */
   applySkinTheme(skinVisual: HeroSkinVisual, skinId: string): void {
     this.currentSkinVisual = skinVisual;
     this.currentSkinId = skinId;
 
     if (this.nativeTextures) {
-      // NEVER overwrite native Hunyuan3D-2 painted PBR texture with Xiaoyao recoloring!
+      // NEVER overwrite native Hunyuan3D-2 / VRoid painted PBR texture with Xiaoyao recoloring!
       if (!this.loaded) return;
-      for (const mat of this.materials) {
-        mat.emissive.copy(this.phase2Active ? new THREE.Color('#ff4a2e') : this.baseEmissiveColor);
-        mat.emissiveIntensity = this.phase2Active
-          ? Math.max(0.28, this.baseEmissiveIntensity * 3.2)
-          : this.baseEmissiveIntensity;
+      for (let i = 0; i < this.materials.length; i++) {
+        const mat = this.materials[i];
+        const vRole = this.partVroidRoles[i];
+        const isEyeOrLash =
+          vRole === 'eye_white' ||
+          vRole === 'eye_iris' ||
+          vRole === 'eye_highlight' ||
+          vRole === 'eyelash' ||
+          vRole === 'mouth';
+        const baseCol = this.partBaseEmissiveColors[i] ?? this.baseEmissiveColor;
+        const baseInt = this.partBaseEmissiveIntensities[i] ?? this.baseEmissiveIntensity;
+        if (isEyeOrLash) {
+          mat.emissive.copy(baseCol);
+          mat.emissiveIntensity = baseInt;
+        } else {
+          mat.emissive.copy(this.phase2Active ? new THREE.Color('#ff4a2e') : baseCol);
+          mat.emissiveIntensity = this.phase2Active
+            ? Math.max(this.partIsHdFace[i] || vRole === 'face' ? 0.16 : 0.28, baseInt * 2.8)
+            : baseInt;
+        }
       }
-      for (const h of this.rimHandles) {
+      for (let i = 0; i < this.rimHandles.length; i++) {
+        const h = this.rimHandles[i];
+        if (!h) continue;
+        const baseRim = this.partBaseRimStrengths[i] ?? this.baseRimStrength;
         h.uRimColor.value.set(this.phase2Active ? '#ff5828' : this.baseRimHex);
-        h.uRimStrength.value = this.phase2Active ? Math.max(0.86, this.baseRimStrength * 1.65) : this.baseRimStrength;
+        h.uRimStrength.value = this.phase2Active ? Math.max(0.58, baseRim * 1.65) : baseRim;
       }
       return;
     }
@@ -2809,8 +3542,39 @@ export class HeroGlbRig {
       const origMap = this.originalMaps[i];
       const origNrm = this.originalNormalMaps[i];
       const posAtlas = this.posAtlases[i];
+      const vRole = this.partVroidRoles[i];
+
+      // Protect ALL dedicated HD_Face & VRoid_* primitives across ALL 6 Li Xiaoyao skins (never overwrite face, eyes,
+      // highlights, eyelashes, eyebrows, or VRoid bangs with outfit recoloring or fabric bump patterns!)
+      if (this.partIsHdFace[i] || vRole !== null) {
+        const isEyeOrLash =
+          vRole === 'eye_white' ||
+          vRole === 'eye_iris' ||
+          vRole === 'eye_highlight' ||
+          vRole === 'eyelash' ||
+          vRole === 'mouth';
+        const faceEmissiveCol = this.partBaseEmissiveColors[i] ?? new THREE.Color('#f5ded4');
+        const faceEmissiveInt = this.partBaseEmissiveIntensities[i] ?? 0.045;
+        this.partBaseRimStrengths[i] = isEyeOrLash
+          ? 0
+          : vRole === 'hair'
+            ? Math.min(this.baseRimStrength, 0.14)
+            : Math.min(this.baseRimStrength, 0.12);
+        if (isEyeOrLash) {
+          mat.emissive.copy(faceEmissiveCol);
+          mat.emissiveIntensity = faceEmissiveInt;
+        } else {
+          mat.emissive.copy(this.phase2Active ? new THREE.Color('#4a1014') : faceEmissiveCol);
+          mat.emissiveIntensity = this.phase2Active ? Math.max(0.16, faceEmissiveInt * 2.8) : faceEmissiveInt;
+        }
+        continue;
+      }
+
+      const hasFullPbr = this.partHasFullPbrMaps[i] ?? false;
 
       if (origMap) {
+        // Default skin_xiaoyao ALWAYS preserves pure crisp native 2K PBR texture untouched (zero canvas re-encode!);
+        // alternate skins tint ONLY outfit pixels on Body (preserving face/hair/skin 100% untouched at up to 2048px!)
         const nextMap =
           skinId === 'skin_xiaoyao'
             ? origMap
@@ -2819,13 +3583,13 @@ export class HeroGlbRig {
           mat.map = nextMap;
           mat.needsUpdate = true;
         }
-        mat.color.set('#ffffff');
+        mat.color.set(hasFullPbr ? '#e8e3de' : '#f0eae5');
       } else {
         mat.color.set(skinId === 'skin_xiaoyao' ? '#ffffff' : skinVisual.secondaryHex);
       }
 
       const nextNrm =
-        skinId === 'skin_xiaoyao' || patKind === 'none'
+        skinId === 'skin_xiaoyao' || patKind === 'none' || hasFullPbr
           ? origNrm
           : getOrCreatePatternNormalMap(origNrm, patKind, posAtlas);
       if (mat.normalMap !== nextNrm) {
@@ -2833,17 +3597,29 @@ export class HeroGlbRig {
         mat.needsUpdate = true;
       }
 
-      if (preset.roughness !== undefined) mat.roughness = preset.roughness;
-      if (preset.metalness !== undefined) mat.metalness = preset.metalness;
-      if (preset.envMapIntensity !== undefined) mat.envMapIntensity = preset.envMapIntensity;
+      // NEVER clobber real full-body 2K PBR roughnessMap / metalnessMap / studio envMapIntensity with flat scalars!
+      if (!hasFullPbr) {
+        if (preset.roughness !== undefined) mat.roughness = preset.roughness;
+        if (preset.metalness !== undefined) mat.metalness = preset.metalness;
+        if (preset.envMapIntensity !== undefined) mat.envMapIntensity = preset.envMapIntensity;
+      }
+
+      this.partBaseEmissiveColors[i] = this.baseEmissiveColor.clone();
+      this.partBaseEmissiveIntensities[i] = this.baseEmissiveIntensity;
+      this.partBaseRimStrengths[i] = this.baseRimStrength;
 
       mat.emissive.copy(this.baseEmissiveColor);
       mat.emissiveIntensity = this.phase2Active ? Math.max(0.24, this.baseEmissiveIntensity * 1.7) : this.baseEmissiveIntensity;
     }
 
-    for (const h of this.rimHandles) {
+    for (let i = 0; i < this.rimHandles.length; i++) {
+      const h = this.rimHandles[i];
+      if (!h) continue;
+      const baseRim = this.partBaseRimStrengths[i] ?? this.baseRimStrength;
       h.uRimColor.value.set(this.phase2Active ? '#ff5828' : this.baseRimHex);
-      h.uRimStrength.value = this.phase2Active ? Math.max(0.86, this.baseRimStrength * 1.65) : this.baseRimStrength;
+      h.uRimStrength.value = this.phase2Active
+        ? Math.max(this.partIsHdFace[i] || this.partVroidRoles[i] !== null ? 0.36 : 0.86, baseRim * 1.65)
+        : baseRim;
     }
   }
 
@@ -2851,23 +3627,51 @@ export class HeroGlbRig {
     this.phase2Active = active;
     if (!this.loaded) return;
     const p2Color = this.nativeTextures ? new THREE.Color('#ff4a2e') : new THREE.Color('#4a1014');
-    const p2Intensity = this.nativeTextures
-      ? Math.max(0.28, this.baseEmissiveIntensity * 3.2)
-      : Math.max(0.24, this.baseEmissiveIntensity * 1.7);
-    for (const mat of this.materials) {
-      mat.emissive.copy(active ? p2Color : this.baseEmissiveColor);
-      mat.emissiveIntensity = active ? p2Intensity : this.baseEmissiveIntensity;
+    for (let i = 0; i < this.materials.length; i++) {
+      const mat = this.materials[i];
+      const vRole = this.partVroidRoles[i];
+      const isEyeOrLash =
+        vRole === 'eye_white' || vRole === 'eye_iris' || vRole === 'eye_highlight' || vRole === 'eyelash';
+      const baseCol = this.partBaseEmissiveColors[i] ?? this.baseEmissiveColor;
+      const baseInt = this.partBaseEmissiveIntensities[i] ?? this.baseEmissiveIntensity;
+      if (isEyeOrLash) {
+        mat.emissive.copy(baseCol);
+        mat.emissiveIntensity = baseInt;
+        continue;
+      }
+      const p2Int =
+        this.partIsHdFace[i] || vRole === 'face'
+          ? Math.max(0.16, baseInt * 2.8)
+          : this.nativeTextures
+            ? Math.max(0.28, baseInt * 2.8)
+            : Math.max(0.24, baseInt * 1.7);
+      mat.emissive.copy(active ? p2Color : baseCol);
+      mat.emissiveIntensity = active ? p2Int : baseInt;
     }
-    for (const h of this.rimHandles) {
+    for (let i = 0; i < this.rimHandles.length; i++) {
+      const h = this.rimHandles[i];
+      if (!h) continue;
+      const baseRim = this.partBaseRimStrengths[i] ?? this.baseRimStrength;
       h.uRimColor.value.set(active ? '#ff5828' : this.baseRimHex);
-      h.uRimStrength.value = active ? Math.max(0.86, this.baseRimStrength * 1.65) : this.baseRimStrength;
+      h.uRimStrength.value = active ? Math.max(0.58, baseRim * 1.65) : baseRim;
     }
   }
 
   setHitFlash(strength: number): void {
     if (!this.loaded) return;
     if (strength > 0.01) {
-      for (const mat of this.materials) {
+      for (let i = 0; i < this.materials.length; i++) {
+        const mat = this.materials[i];
+        const vRole = this.partVroidRoles[i];
+        if (
+          vRole === 'eye_white' ||
+          vRole === 'eye_iris' ||
+          vRole === 'eye_highlight' ||
+          vRole === 'eyelash' ||
+          vRole === 'mouth'
+        ) {
+          continue;
+        }
         if (this.nativeTextures) {
           mat.emissive.setRGB(strength * 1.05, strength * 0.24, strength * 0.20);
           mat.emissiveIntensity = 0.92;
@@ -2878,12 +3682,30 @@ export class HeroGlbRig {
       }
     } else {
       const p2Color = this.nativeTextures ? new THREE.Color('#ff4a2e') : new THREE.Color('#4a1014');
-      const p2Intensity = this.nativeTextures
-        ? Math.max(0.28, this.baseEmissiveIntensity * 3.2)
-        : Math.max(0.24, this.baseEmissiveIntensity * 1.7);
-      for (const mat of this.materials) {
-        mat.emissive.copy(this.phase2Active ? p2Color : this.baseEmissiveColor);
-        mat.emissiveIntensity = this.phase2Active ? p2Intensity : this.baseEmissiveIntensity;
+      for (let i = 0; i < this.materials.length; i++) {
+        const mat = this.materials[i];
+        const vRole = this.partVroidRoles[i];
+        const isEyeOrLash =
+          vRole === 'eye_white' ||
+          vRole === 'eye_iris' ||
+          vRole === 'eye_highlight' ||
+          vRole === 'eyelash' ||
+          vRole === 'mouth';
+        const baseCol = this.partBaseEmissiveColors[i] ?? this.baseEmissiveColor;
+        const baseInt = this.partBaseEmissiveIntensities[i] ?? this.baseEmissiveIntensity;
+        if (isEyeOrLash) {
+          mat.emissive.copy(baseCol);
+          mat.emissiveIntensity = baseInt;
+          continue;
+        }
+        const p2Int =
+          this.partIsHdFace[i] || vRole === 'face'
+            ? Math.max(0.16, baseInt * 2.8)
+            : this.nativeTextures
+              ? Math.max(0.28, baseInt * 2.8)
+              : Math.max(0.24, baseInt * 1.7);
+        mat.emissive.copy(this.phase2Active ? p2Color : baseCol);
+        mat.emissiveIntensity = this.phase2Active ? p2Int : baseInt;
       }
     }
   }
@@ -2892,10 +3714,11 @@ export class HeroGlbRig {
     this.currentOpacity = clamp(opacity, 0, 1);
     if (!this.loaded) return;
     const isTransparent = this.currentOpacity < 0.995;
-    for (const mat of this.materials) {
-      mat.transparent = isTransparent;
+    for (let i = 0; i < this.materials.length; i++) {
+      const mat = this.materials[i];
+      mat.transparent = isTransparent || Boolean(this.partBaseTransparent[i]);
       mat.opacity = this.currentOpacity;
-      mat.depthWrite = !isTransparent;
+      mat.depthWrite = isTransparent ? false : Boolean(this.partBaseDepthWrite[i] ?? true);
     }
   }
 
@@ -3329,21 +4152,31 @@ export class HeroGlbRig {
       if (Math.abs(lHand[0]) < minClearX) lHand = [minClearX, lHand[1], lHand[2]];
     }
 
+    // Natural asymmetric breathing & gentle alive gaze micro-motion for Lobby / Showcase idle
+    const isAliveIdle = pose === 'idle' || (pose === 'showcaseFlourish' && t >= 0.70);
+    const aliveMix = pose === 'idle' ? 1.0 : pose === 'showcaseFlourish' ? clamp((t - 0.70) / 0.30, 0, 1) : 0;
+    const breathWave = Math.sin(elapsed * 1.65) * 0.75 + Math.sin(elapsed * 3.30 - 0.55) * 0.20;
+    const microHeadYaw = isAliveIdle ? (Math.sin(elapsed * 0.61) * 0.022 + Math.sin(elapsed * 1.07 + 0.8) * 0.010) * aliveMix : 0;
+    const microHeadPitch = isAliveIdle ? (breathWave * 0.011 + Math.sin(elapsed * 0.73 + 1.4) * 0.008) * aliveMix : 0;
+    const hRoll = isAliveIdle ? (Math.sin(elapsed * 0.43 + 0.5) * 0.015 + Math.sin(elapsed * 0.89) * 0.007) * aliveMix : 0;
+
     // Smoothly damp pose targets (or snap immediately on first frame so A-pose NEVER flashes!)
     const stepDt = this.hasAppliedPose && dt > 0 ? clamp(dt, 0.001, 0.05) : 10;
     const smooth = (cur: number, nxt: number) => (stepDt >= 1 ? nxt : damp(cur, nxt, lambda, stepDt));
 
     this.smPelvis.set(
       smooth(this.smPelvis.x, pelX),
-      smooth(this.smPelvis.y, pelY),
+      smooth(this.smPelvis.y, pelY + (isAliveIdle ? breathWave * 0.005 * aliveMix : 0)),
       smooth(this.smPelvis.z, pelZ),
     );
     this.smTorso.set(
-      smooth(this.smTorso.x, tPitch),
+      smooth(this.smTorso.x, tPitch - (isAliveIdle ? breathWave * 0.009 * aliveMix : 0)),
       smooth(this.smTorso.y, tYaw),
       smooth(this.smTorso.z, tRoll),
     );
-    this.smHeadYaw = smooth(this.smHeadYaw, hYaw);
+    this.smHeadYaw = smooth(this.smHeadYaw, hYaw + microHeadYaw);
+    this.smHeadPitch = smooth(this.smHeadPitch, hPitch + microHeadPitch);
+    this.smHeadRoll = smooth(this.smHeadRoll, hRoll);
     this.smRHand.set(
       smooth(this.smRHand.x, rHand[0]),
       smooth(this.smRHand.y, rHand[1]),
@@ -3384,7 +4217,7 @@ export class HeroGlbRig {
       this.smTorso.z * 0.20,
     );
 
-    // 2. Spine & Chest (smooth anatomical bend distribution prevents waist pinching!)
+    // 2. Spine & Chest (smooth anatomical bend distribution + subtle organic breathing ribcage expansion!)
     this.bones.Spine.rotation.set(
       this.smTorso.x * 0.40,
       this.smTorso.y * 0.36,
@@ -3395,17 +4228,32 @@ export class HeroGlbRig {
       this.smTorso.y * 0.42,
       this.smTorso.z * 0.42,
     );
+    const chestExp = isAliveIdle ? breathWave * aliveMix : 0;
+    this.bones.Chest.scale.set(
+      1.0 + chestExp * 0.008,
+      1.0 + chestExp * 0.007,
+      1.0 + chestExp * 0.013,
+    );
 
-    // 3. Neck & Head (smooth organic gaze follow-through)
-    this.bones.Neck.rotation.set(hPitch * 0.35, this.smHeadYaw * 0.35, -this.smTorso.z * 0.25);
-    this.bones.Head.rotation.set(hPitch * 0.65, this.smHeadYaw * 0.65, -this.smTorso.z * 0.35);
+    // 3. Neck & Head (smooth organic gaze follow-through + gentle alive tilt)
+    this.bones.Neck.rotation.set(
+      this.smHeadPitch * 0.35,
+      this.smHeadYaw * 0.35,
+      -this.smTorso.z * 0.25 + this.smHeadRoll * 0.35,
+    );
+    this.bones.Head.rotation.set(
+      this.smHeadPitch * 0.65,
+      this.smHeadYaw * 0.65,
+      -this.smTorso.z * 0.35 + this.smHeadRoll * 0.65,
+    );
 
-    // 4. Subtle clavicle / shoulder follow-through (14% reach bias, strictly clamped to avoid rib collapse)
-    const rRaise = clamp((this.smRHand.y - this.landmarks.shoulderY) * 0.22, -0.10, 0.20);
+    // 4. Subtle clavicle / shoulder follow-through + gentle inhale shoulder rise (clamped to avoid rib collapse)
+    const shoulderBreath = isAliveIdle ? breathWave * 0.022 * aliveMix : 0;
+    const rRaise = clamp((this.smRHand.y - this.landmarks.shoulderY) * 0.22 + shoulderBreath, -0.10, 0.20);
     const rFwd = clamp((this.smRHand.z - 0.05) * 0.18, -0.14, 0.16);
     this.bones.RightShoulder.rotation.set(0, -rFwd, -rRaise);
 
-    const lRaise = clamp((this.smLHand.y - this.landmarks.shoulderY) * 0.22, -0.10, 0.20);
+    const lRaise = clamp((this.smLHand.y - this.landmarks.shoulderY) * 0.22 + shoulderBreath, -0.10, 0.20);
     const lFwd = clamp((this.smLHand.z - 0.05) * 0.18, -0.14, 0.16);
     this.bones.LeftShoulder.rotation.set(0, lFwd, lRaise);
 
@@ -3490,6 +4338,12 @@ export class HeroGlbRig {
     this.getBoneModelTransform(this.bones.LeftShin, this._vA, this._qWorld);
     this._qParentInv.copy(this._qWorld).invert();
     this.bones.LeftFoot.quaternion.copy(this._qParentInv);
+
+    this.lastPoseName = pose;
+    this.lastElapsed = elapsed;
+    if (this.morphBindings.length > 0) {
+      this.update(dt > 0 ? dt : 1 / 60, pose, elapsed);
+    }
 
     this.root.updateMatrixWorld(true);
   }
